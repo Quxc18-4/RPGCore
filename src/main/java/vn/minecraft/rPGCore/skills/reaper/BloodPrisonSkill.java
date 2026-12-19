@@ -41,11 +41,16 @@ public class BloodPrisonSkill implements ISkill {
 
     @Override public int getMaxLevel() { return 8; }
     @Override public int getUpgradeCost(int currentLevel) { return 1; }
-    @Override public Map<String, Integer> getRequiredSkills() { return Collections.emptyMap(); }
+    @Override public int getRequiredPlayerLevel() { return 21; }
+    @Override public Map<String, Integer> getRequiredSkills() { return Map.of("reaper_blood_aegis", 5); }
 
     @Override
     public double getManaCost(int level) {
-        return 45.0 + (level * 3.0); // 48 -> 69 Thể lực
+        double cost = 40.0;
+        if (level >= 3) cost += 10.0;
+        if (level >= 6) cost += 10.0;
+        if (level >= 9) cost += 10.0;
+        return cost; // Không tốn máu, chỉ tốn Stamina
     }
 
     @Override

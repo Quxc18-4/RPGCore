@@ -13,7 +13,7 @@ import java.util.Map;
 public class ReaperBloodVitality implements ISkill {
 
     @Override public String getId() { return "reaper_blood_vitality"; }
-    @Override public String getName() { return "§4§lHuyết Mạch Trường Sinh"; }
+    @Override public String getName() { return "Huyết Mạch Trường Sinh"; }
     @Override public String getRequiredClass() { return "reaper"; }
     @Override public Material getIcon() { return Material.GLISTERING_MELON_SLICE; }
 

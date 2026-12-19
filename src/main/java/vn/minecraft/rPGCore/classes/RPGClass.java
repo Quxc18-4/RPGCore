@@ -264,4 +264,9 @@ public abstract class RPGClass {
     public double getDynamicHpRegenRate(Player player, RPGPlayer rpgPlayer) {
         return 0.0;
     }
+    /**
+     * Hook 6: Báo cáo đòn đánh hoặc kỹ năng vừa gây Chí mạng (Universal cho mọi Class).
+     * Lưu ý: Không nên tự gọi ngược lại CombatManager.calculateDamage nếu muốn né khóa chống lặp.
+     */
+    public void onCriticalHit(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, boolean isMagic, double finalDamage) { }
 }

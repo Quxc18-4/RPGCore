@@ -164,7 +164,7 @@ public class AuctionGUIListener implements Listener {
 
         inv.setItem(15, createItem(Material.LIME_TERRACOTTA, "§a§lĐỒNG Ý ĐĂNG",
                 "§7Đưa lên sàn giao dịch.",
-                "§c(15 phút đầu không ai có thể mua)"));
+                "§c(5 phút đầu không ai có thể mua)"));
 
         player.openInventory(inv);
     }

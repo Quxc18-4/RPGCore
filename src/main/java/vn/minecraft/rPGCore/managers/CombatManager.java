@@ -65,7 +65,9 @@ public class CombatManager {
         if (isCrossbow) rawDamage *= 1.55;
 
         // Bạo kích
+        boolean isCritical = false;
         if ((Math.random() * 100) <= finalCritRate) {
+            isCritical = true;
             rawDamage *= (1.0 + (finalCritDamage / 100.0));
             target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 15, 0.5, 0.5, 0.5, 0.1);
             attacker.playSound(attacker.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.2f);
@@ -147,6 +149,21 @@ public class CombatManager {
 
         // TÍNH SÁT THƯƠNG CUỐI CÙNG (Cộng lại phần True Damage đã bóc ra lúc nãy)
         double finalDamage = Math.max(1.0, (reducedDamage + trueDamagePortion) * dmgMultiplier);
+
+        // [HOOK 6 - UNIVERSAL]: Gọi sự kiện Chí mạng cho Class hiện tại và ICombatModifier toàn cục
+        if (isCritical && !attacker.hasMetadata("RPG_Crit_Hook_Lock")) {
+            attacker.setMetadata("RPG_Crit_Hook_Lock", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), true));
+            try {
+                if (rpgPlayer.getCurrentClass() != null) {
+                    rpgPlayer.getCurrentClass().onCriticalHit(attacker, rpgPlayer, target, isMagic, finalDamage);
+                }
+                for (ICombatModifier modifier : combatModifiers) {
+                    modifier.onCriticalHit(attacker, rpgPlayer, target, isMagic, finalDamage);
+                }
+            } finally {
+                attacker.removeMetadata("RPG_Crit_Hook_Lock", RPGCore.getInstance());
+            }
+        }
 
         // Code Dummy Test
         if (target.getCustomName() != null && ChatColor.stripColor(target.getCustomName()).contains("Dummy")) {
@@ -499,18 +516,18 @@ public class CombatManager {
             totalHeal += resonanceHealOnHit; // Hồi máu chuẩn từ hệ Light
         }
 
-        if (totalHeal > 0) {
-            double maxHp = owner.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
-            owner.setHealth(Math.min(maxHp, owner.getHealth() + totalHeal));
-            owner.getWorld().spawnParticle(Particle.HEART, owner.getLocation().add(0, 2, 0), 1, 0.3, 0.3, 0.3, 0);
-        }
-
         // [CỘNG HƯỞNG]: Hiệu ứng Nguyên Tố (Thiêu Đốt, Làm Chậm)
         if (resonanceBurnChance > 0 && (Math.random() * 100) <= resonanceBurnChance) {
             target.setFireTicks(60); // Đốt 3s
         }
         if (resonanceSlowChance > 0 && (Math.random() * 100) <= resonanceSlowChance) {
             vn.minecraft.rPGCore.managers.StatusEffectManager.applyEffect(target, org.bukkit.potion.PotionEffectType.SLOWNESS, 40, 1);
+        }
+
+        if (totalHeal > 0 && !StatusEffectManager.isHealingBlocked(owner)) {
+            double maxHp = owner.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+            owner.setHealth(Math.min(maxHp, owner.getHealth() + totalHeal));
+            owner.getWorld().spawnParticle(Particle.HEART, owner.getLocation().add(0, 2, 0), 1, 0.3, 0.3, 0.3, 0);
         }
 
         // 8. KIỂM TRA & XỬ LÝ DUMMY (Báo DMG + Bất tử Dummy)
@@ -606,6 +623,8 @@ public class CombatManager {
     // [HỆ THỐNG HOOK BUFF/DEBUFF SÁT THƯƠNG]
     // ==========================================
     public interface ICombatModifier {
+        // Kích hoạt khi đòn đánh hoặc kỹ năng của Player gây Chí mạng (cho Set đồ, Trinket, Skill dùng chung)
+        default void onCriticalHit(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, boolean isMagic, double finalDamage) {}
         // Trả về lượng % sát thương GÂY RA cộng thêm (VD: +0.2 là tăng 20%)
         default double getOutgoingDamageModifier(LivingEntity attacker, LivingEntity victim) { return 0.0; }
 

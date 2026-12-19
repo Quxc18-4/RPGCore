@@ -16,7 +16,6 @@ import java.util.*;
 public class DeathPactSkill implements ISkill {
 
     private final JavaPlugin plugin;
-    private final Map<UUID, Long> cooldowns = new HashMap<>();
 
     // Các mốc chỉ số theo thiết kế: Cấp 1 -> Cấp 6
     private final double[] costPcts = {10.0, 15.0, 20.0, 25.0, 30.0, 35.0};
@@ -44,11 +43,19 @@ public class DeathPactSkill implements ISkill {
     @Override
     public int getUpgradeCost(int currentLevel) { return 1; }
 
+    @Override public int getRequiredPlayerLevel() { return 16; }
+
     @Override
     public Map<String, Integer> getRequiredSkills() { return Collections.emptyMap(); }
 
     @Override
-    public double getManaCost(int level) { return 40.0 + (level * 10.0); }
+    public double getManaCost(int level) {
+        double cost = 50.0;
+        if (level >= 2) cost += 10.0;
+        if (level >= 4) cost += 15.0;
+        if (level >= 6) cost += 15.0;
+        return cost; // Không tốn máu, chỉ tốn Stamina
+    }
 
     @Override
     public long getCooldown(int level) { return (22 - (level - 1)) * 1000L; }
@@ -60,7 +67,7 @@ public class DeathPactSkill implements ISkill {
 
     public List<String> getDescription(Player player, int level) {
         List<String> lore = new ArrayList<>();
-        int l = Math.min(Math.max(1, level), 6);
+        int l = Math.min(Math.max(1, level), 6  );
 
         int cost = (int) costPcts[l - 1];
         int heal = (int) healPcts[l - 1];

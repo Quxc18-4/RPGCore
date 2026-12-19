@@ -4,6 +4,7 @@ import org.bukkit.Sound;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -318,13 +319,26 @@ public class StatusEffectManager {
     // ==========================================
     // 6. QUẢN LÝ VẾT THƯƠNG SÂU (ANTI-HEAL)
     // ==========================================
+    public static final String META_ANTI_HEAL = "STATUS_ANTI_HEAL";
+    private static final String META_ANTI_HEAL_START = "STATUS_ANTI_HEAL_START";
+    private static final String META_ANTI_HEAL_REFRESHED = "STATUS_ANTI_HEAL_REFRESHED";
+    private static final String META_ANTI_HEAL_PENDING_IMMUNITY = "STATUS_ANTI_HEAL_PENDING_IMMUNITY";
+    private static final String META_ANTI_HEAL_IMMUNE = "STATUS_ANTI_HEAL_IMMUNE";
+
+    public enum AntiHealResult {
+        APPLIED,
+        REFRESHED,
+        BLOCKED_IMMUNE,
+        BLOCKED_MAX_REFRESH
+    }
+
+    // Giữ nguyên hành vi gốc cho toàn bộ skill cũ
     public static void applyAntiHeal(LivingEntity target, int durationTicks) {
         if (target == null) return;
         long expireTime = System.currentTimeMillis() + (durationTicks * 50L);
-        target.setMetadata("STATUS_ANTI_HEAL", new FixedMetadataValue(RPGCore.getInstance(), expireTime));
+        target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(RPGCore.getInstance(), expireTime));
 
-        if (target instanceof Player) {
-            Player p = (Player) target;
+        if (target instanceof Player p) {
             p.sendMessage("§c§l[!] §fBạn đang bị §4Vết thương sâu§f, khả năng hồi phục bị đình trệ!");
             p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.5f);
 
@@ -340,15 +354,175 @@ public class StatusEffectManager {
         }
     }
 
-    public static boolean isHealingBlocked(LivingEntity target) {
-        // NẾU CÓ CỜ "TRUE HEAL" -> CHO PHÉP HỒI MÁU BẤT CHẤP ANTI-HEAL!
-        if (target.hasMetadata("RPG_True_Heal_Priority")) {
-            return false;
+    // Nhánh universal có giới hạn refresh, trần tổng thời gian và miễn nhiễm sau khi hết
+    public static AntiHealResult tryApplyOrRefreshAntiHeal(
+            LivingEntity target,
+            int durationTicks,
+            int maxRefreshes,
+            long maxTotalMs,
+            long immunityMs
+    ) {
+        if (target == null || durationTicks <= 0) return AntiHealResult.BLOCKED_IMMUNE;
+
+        RPGCore core = RPGCore.getInstance();
+        long now = System.currentTimeMillis();
+        long durationMs = durationTicks * 50L;
+
+        // 1. Đang dính Vết Thương Sâu -> xét tái kích hoạt
+        if (isAntiHealActive(target)) {
+            int usedRefreshes = target.hasMetadata(META_ANTI_HEAL_REFRESHED)
+                    ? target.getMetadata(META_ANTI_HEAL_REFRESHED).get(0).asInt() : 0;
+
+            if (usedRefreshes >= maxRefreshes) {
+                return AntiHealResult.BLOCKED_MAX_REFRESH;
+            }
+
+            long start = target.hasMetadata(META_ANTI_HEAL_START)
+                    ? target.getMetadata(META_ANTI_HEAL_START).get(0).asLong() : now;
+            long currentExpire = target.getMetadata(META_ANTI_HEAL).get(0).asLong();
+            long maxExpire = start + maxTotalMs;
+
+            // Không làm cụt nếu skill cũ đã gắn Anti-Heal dài hơn trần maxTotalMs
+            if (currentExpire >= maxExpire) {
+                target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, maxRefreshes));
+                return AntiHealResult.BLOCKED_MAX_REFRESH;
+            }
+
+            long newExpire = Math.min(maxExpire, Math.max(currentExpire, currentExpire + durationMs));
+            target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(core, newExpire));
+            target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, usedRefreshes + 1));
+            target.setMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, new FixedMetadataValue(core, immunityMs));
+
+            if (target instanceof Player p) {
+                p.sendMessage("§4§l[!] §fVết thương sâu bị §cđào sâu thêm§f!");
+                p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.7f);
+            }
+            scheduleAntiHealEnd(target, newExpire, immunityMs);
+            return AntiHealResult.REFRESHED;
         }
 
-        if (!target.hasMetadata("STATUS_ANTI_HEAL")) return false;
-        long expire = target.getMetadata("STATUS_ANTI_HEAL").get(0).asLong();
-        return System.currentTimeMillis() < expire;
+        // 2. Đang trong thời gian miễn nhiễm
+        if (isAntiHealImmune(target)) {
+            return AntiHealResult.BLOCKED_IMMUNE;
+        }
+
+        // 3. Gắn mới Vết Thương Sâu
+        long expireTime = Math.min(now + maxTotalMs, now + durationMs);
+        target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(core, expireTime));
+        target.setMetadata(META_ANTI_HEAL_START, new FixedMetadataValue(core, now));
+        target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, 0));
+        target.setMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, new FixedMetadataValue(core, immunityMs));
+
+        if (target instanceof Player p) {
+            p.sendMessage("§c§l[!] §fBạn đang bị §4Vết thương sâu§f, khả năng hồi phục bị đình trệ!");
+            p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.5f);
+        }
+        scheduleAntiHealEnd(target, expireTime, immunityMs);
+        return AntiHealResult.APPLIED;
+    }
+
+    private static void scheduleAntiHealEnd(LivingEntity target, long expectedExpire, long immunityMs) {
+        long delayTicks = Math.max(1L, (long) Math.ceil((expectedExpire - System.currentTimeMillis()) / 50.0)) + 1L;
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (target instanceof Player p && !p.isOnline()) return;
+                if (!target.isValid() || target.isDead()) return;
+
+                RPGCore core = RPGCore.getInstance();
+
+                // Trường hợp task chạy trước khi isAntiHealActive() kịp dọn
+                if (target.hasMetadata(META_ANTI_HEAL)) {
+                    long currentExpire = target.getMetadata(META_ANTI_HEAL).get(0).asLong();
+                    if (currentExpire != expectedExpire) return; // Đã bị refresh hoặc skill cũ ghi đè
+                    if (System.currentTimeMillis() < currentExpire) return;
+
+                    target.removeMetadata(META_ANTI_HEAL, core);
+                    target.removeMetadata(META_ANTI_HEAL_START, core);
+                    target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
+                    target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
+
+                    if (immunityMs > 0L) {
+                        target.setMetadata(META_ANTI_HEAL_IMMUNE, new FixedMetadataValue(core, expectedExpire + immunityMs));
+                    }
+                    notifyAntiHealRecovered(target, immunityMs);
+                    return;
+                }
+
+                // Trường hợp isAntiHealActive() vừa dọn ngay tick trước đó -> chỉ gửi thông báo nếu đúng mốc miễn nhiễm
+                if (immunityMs > 0L && target.hasMetadata(META_ANTI_HEAL_IMMUNE)) {
+                    long immuneExpire = target.getMetadata(META_ANTI_HEAL_IMMUNE).get(0).asLong();
+                    if (immuneExpire == expectedExpire + immunityMs) {
+                        notifyAntiHealRecovered(target, immunityMs);
+                        return;
+                    }
+                }
+
+                // Bị thanh tẩy hoặc skill cũ removeMetadata tay trước hạn -> dọn rác, không cấp miễn nhiễm
+                target.removeMetadata(META_ANTI_HEAL_START, core);
+                target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
+                target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
+            }
+        }.runTaskLater(RPGCore.getInstance(), delayTicks);
+    }
+
+    private static void notifyAntiHealRecovered(LivingEntity target, long immunityMs) {
+        if (!(target instanceof Player p)) return;
+        int immuneSec = (int) (immunityMs / 1000L);
+        String suffix = immuneSec > 0 ? " (Miễn nhiễm Vết thương sâu §e" + immuneSec + "s§f)." : ".";
+        p.sendMessage("§a§l[!] §fVết thương dần lành lại, khả năng hồi phục được khôi phục" + suffix);
+        p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.2f);
+    }
+
+    public static boolean isAntiHealActive(LivingEntity target) {
+        if (target == null || !target.hasMetadata(META_ANTI_HEAL)) return false;
+        long expire = target.getMetadata(META_ANTI_HEAL).get(0).asLong();
+        if (System.currentTimeMillis() < expire) return true;
+
+        RPGCore core = RPGCore.getInstance();
+        long pendingImmunityMs = target.hasMetadata(META_ANTI_HEAL_PENDING_IMMUNITY)
+                ? target.getMetadata(META_ANTI_HEAL_PENDING_IMMUNITY).get(0).asLong() : 0L;
+
+        target.removeMetadata(META_ANTI_HEAL, core);
+        target.removeMetadata(META_ANTI_HEAL_START, core);
+        target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
+        target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
+
+        if (pendingImmunityMs > 0L && System.currentTimeMillis() < expire + pendingImmunityMs) {
+            target.setMetadata(META_ANTI_HEAL_IMMUNE, new FixedMetadataValue(core, expire + pendingImmunityMs));
+        }
+        return false;
+    }
+
+    public static boolean isAntiHealImmune(LivingEntity target) {
+        if (target == null || isAntiHealActive(target)) return false;
+        if (!target.hasMetadata(META_ANTI_HEAL_IMMUNE)) return false;
+
+        long immuneExpire = target.getMetadata(META_ANTI_HEAL_IMMUNE).get(0).asLong();
+        if (System.currentTimeMillis() < immuneExpire) return true;
+
+        target.removeMetadata(META_ANTI_HEAL_IMMUNE, RPGCore.getInstance());
+        return false;
+    }
+
+    public static boolean isAntiHealRefreshCapped(LivingEntity target, int maxRefreshes) {
+        if (!isAntiHealActive(target)) return false;
+        int used = target.hasMetadata(META_ANTI_HEAL_REFRESHED)
+                ? target.getMetadata(META_ANTI_HEAL_REFRESHED).get(0).asInt() : 0;
+        return used >= maxRefreshes;
+    }
+
+    public static boolean isHealingBlocked(LivingEntity target) {
+        if (target == null) return false;
+        if (target.hasMetadata("RPG_True_Heal_Priority")) {
+            long priorityExpire = target.getMetadata("RPG_True_Heal_Priority").get(0).asLong();
+            if (System.currentTimeMillis() < priorityExpire) {
+                return false;
+            }
+            target.removeMetadata("RPG_True_Heal_Priority", RPGCore.getInstance());
+        }
+
+        return isAntiHealActive(target);
     }
 
     // ==========================================
@@ -428,7 +602,12 @@ public class StatusEffectManager {
         target.setFireTicks(0);
 
         // Xóa hiệu ứng Vết thương sâu (Anti-heal) do chính Manager này quản lý
-        target.removeMetadata("STATUS_ANTI_HEAL", vn.minecraft.rPGCore.RPGCore.getInstance());
+        RPGCore core = RPGCore.getInstance();
+        target.removeMetadata(META_ANTI_HEAL, core);
+        target.removeMetadata(META_ANTI_HEAL_START, core);
+        target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
+        target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
+        target.removeMetadata(META_ANTI_HEAL_IMMUNE, core);
     }
     // ==========================================
     // [HÀM MỚI]: BUFF TỐC ĐỘ CHẠY THÔNG QUA STATS
@@ -462,17 +641,26 @@ public class StatusEffectManager {
     // [HÀM MỚI]: MIỄN SÁT THƯƠNG RƠI TẠM THỜI (DÙNG CHO KỸ NĂNG NẢY/LƯỚT)
     // ==========================================
     public static void grantTemporarySafeFall(Player player, int durationTicks) {
-        // Cấp cờ an toàn (Hệ thống Event Listener của bạn sẽ đọc cờ này để hủy sát thương rơi)
-        player.setMetadata("RPGCore_SafeFall", new FixedMetadataValue(RPGCore.getInstance(), true));
+        JavaPlugin core = RPGCore.getInstance();
+        long now = System.currentTimeMillis();
+        long currentExpire = player.hasMetadata("RPGCore_SafeFall_Expire")
+                ? player.getMetadata("RPGCore_SafeFall_Expire").get(0).asLong() : 0L;
+        long myExpire = Math.max(currentExpire, now + (durationTicks * 50L));
+
+        player.setMetadata("RPGCore_SafeFall", new FixedMetadataValue(core, true));
+        player.setMetadata("RPGCore_SafeFall_Expire", new FixedMetadataValue(core, myExpire));
 
         new BukkitRunnable() {
             @Override
             public void run() {
-                if (player.isOnline() && player.hasMetadata("RPGCore_SafeFall")) {
-                    player.setFallDistance(0f); // Reset khoảng cách rơi ảo trước khi gỡ cờ
-                    player.removeMetadata("RPGCore_SafeFall", RPGCore.getInstance());
+                if (!player.isOnline() || !player.hasMetadata("RPGCore_SafeFall_Expire")) return;
+                long latestExpire = player.getMetadata("RPGCore_SafeFall_Expire").get(0).asLong();
+                if (myExpire >= latestExpire) {
+                    player.setFallDistance(0f);
+                    player.removeMetadata("RPGCore_SafeFall", core);
+                    player.removeMetadata("RPGCore_SafeFall_Expire", core);
                 }
             }
-        }.runTaskLater(RPGCore.getInstance(), durationTicks);
+        }.runTaskLater(core, durationTicks);
     }
 }

@@ -34,11 +34,16 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
     @Override public Material getIcon() { return Material.REDSTONE; }
     @Override public int getMaxLevel() { return 10; }
     @Override public int getUpgradeCost(int currentLevel) { return 1; }
-    @Override public Map<String, Integer> getRequiredSkills() { return Collections.emptyMap(); }
+    @Override public int getRequiredPlayerLevel() { return 18; }
+    @Override public Map<String, Integer> getRequiredSkills() { return Map.of("reaper_deaths_reach", 8); }
 
     @Override
     public double getManaCost(int level) {
-        return 30.0 + (level * 2.0);
+        double cost = 50.0;
+        if (level >= 3) cost += 8.0;
+        if (level >= 6) cost += 8.0;
+        if (level >= 9) cost += 8.0;
+        return cost; // Không tốn máu, chỉ tốn Stamina
     }
 
     @Override
@@ -56,8 +61,8 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
         int dotDmg = 35 + (displayLvl * 5); // 40% -> 85% ST Vũ khí mỗi 0.5s
 
         return List.of(
-                "§7Tự hòa tan cơ thể thành một Huyết Trì (Vũng",
-                "§7máu) di động, trốn tránh thực tại.",
+                "§7Tự hòa tan cơ thể thành một Vùng Máu",
+                "§7tăng khả năng cơ động, lẩn trốn kẻ thủ.",
                 "",
                 "§e[Thi Triển - Huyết Độn]",
                 "§f- Tiêu hao §c20% Máu Hiện Tại§f, lặn xuống",
@@ -66,7 +71,7 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
                 "§e  Tốc Độ§f, và được §aMiễn nhiễm sát thương§f.",
                 "",
                 "§4[Nội tại - Lãnh Địa Khát Máu]",
-                "§f- Kẻ địch dẫm lên Huyết Trì sẽ bị §eLàm chậm 30%§f",
+                "§f- Kẻ địch dẫm lên Vùng Máu sẽ bị §eLàm chậm 30%§f",
                 "§f  và chịu §c" + dotDmg + "% ST Vũ Khí§f mỗi 0.5s."
         );
     }

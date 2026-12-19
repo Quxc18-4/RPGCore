@@ -1,13 +1,15 @@
 package vn.minecraft.rPGCore.listeners;
 
+import io.papermc.paper.event.player.PlayerServerFullCheckEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
-import org.bukkit.event.player.PlayerLoginEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import vn.minecraft.rPGCore.managers.VipManager;
+
+import java.util.UUID;
 
 public class VipListener implements Listener {
 
@@ -19,10 +21,12 @@ public class VipListener implements Listener {
 
     // 1. Đặc quyền vào server kể cả khi đầy slot
     @EventHandler(priority = EventPriority.HIGH)
-    public void onPlayerLogin(PlayerLoginEvent event) {
-        if (event.getResult() == PlayerLoginEvent.Result.KICK_FULL) {
-            if (vipManager.checkAndSyncVip(event.getPlayer().getUniqueId())) {
-                event.allow();
+    public void onServerFullCheck(PlayerServerFullCheckEvent event) {
+        // Only check VIP status if the server is currently rejecting the player for being full
+        if (!event.isAllowed()) {
+            UUID uuid = event.getPlayerProfile().getId();
+            if (uuid != null && vipManager.checkAndSyncVip(uuid)) {
+                event.allow(true);
             }
         }
     }
