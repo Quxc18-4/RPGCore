@@ -141,7 +141,7 @@ public class BloodStrikeSkill extends AbstractEnhancementSkill {
             }
             else {
                 player.setMetadata("Reaper_BS_Stage", new FixedMetadataValue(plugin, 3));
-                applyWeaponEnhancement(player, "Reaper_BS_OnHit", 3, 100L, "§4§l[CUỒNG HUYẾT] §fTrạng thái duy trì trong 12s!", null);
+                applyWeaponEnhancement(player, "Reaper_BS_OnHit", 3, 160L, "§4§l[CUỒNG HUYẾT] §fTrạng thái duy trì trong 12s!", null);
 
                 if (!player.hasMetadata("Reaper_Bloodlust_End")) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1.0f, 0.8f);

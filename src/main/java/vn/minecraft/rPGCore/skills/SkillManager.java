@@ -116,6 +116,9 @@ public class SkillManager {
         registerSkill(new BloodDemonSkill(plugin));
         registerSkill(new ReaperBloodVitality());
         registerSkill(new BloodPrisonSkill(plugin));
+        registerSkill(new ReaperMortalWoundSkill(plugin));
+        registerSkill(new BloodSpiderLilySkill(plugin));
+        registerSkill(new CrimsonOathSkill(plugin));
     }
 
     public void registerSkill(ISkill skill) {

@@ -8,6 +8,8 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
@@ -30,10 +32,11 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
 
     @Override public int getMaxLevel() { return 6; }
     @Override public int getUpgradeCost(int currentLevel) { return 1; }
-    @Override public Map<String, Integer> getRequiredSkills() { return Collections.emptyMap(); }
+    @Override public int getRequiredPlayerLevel() { return 16; }
+    @Override public Map<String, Integer> getRequiredSkills() { return Map.of("reaper_blood_siphon", 6); }
 
     @Override
-    public double getManaCost(int level) { return 50.0 + (level * 10.0); }
+    public double getManaCost(int level) { return 40.0 + (level * 5.0); }
 
     @Override
     public long getCooldown(int level) {
@@ -90,7 +93,7 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
         }
 
         // ==========================================
-        // 1. TÍNH TOÁN HIẾN TẾ MÁU
+        // 1. KIỂM TRA ĐIỀU KIỆN HIẾN TẾ & TRẦN GIÁP
         // ==========================================
         double maxHp = rpgPlayer.getTotalMaxHealth();
         double hpCostRatio = 0.20 + (level * 0.05);
@@ -98,6 +101,17 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
 
         if (player.getHealth() <= requiredHp) {
             player.sendMessage("§c§l[!] §fKhông đủ Sinh lực để hiến tế cho Chuyển Hóa Sinh Mệnh!");
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
+            return false;
+        }
+
+        double currentShield = player.hasMetadata("RPG_Absorption_Shield")
+                ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
+        double globalCap = maxHp * 1.0; // Trần 100% HP toàn server
+
+        // Chặn trước khi trừ máu/thể lực nếu giáp đã đầy trần
+        if (currentShield >= globalCap - 0.01) {
+            player.sendMessage("§c§l[!] §fGiáp Ảo đã đạt giới hạn tối đa, không thể Chuyển Hóa thêm!");
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
             return false;
         }
@@ -114,49 +128,42 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
         // ==========================================
         double shieldRatio = 0.12 + (level * 0.03);
         double rawShieldGain = maxHp * shieldRatio;
-
-        double currentShield = player.hasMetadata("RPG_Absorption_Shield") ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
-        double globalCap = maxHp * 1.0; // Trần 100% HP toàn server
-
         double newShield = Math.min(globalCap, currentShield + rawShieldGain);
 
-        // KHAI BÁO BIẾN LƯỢNG GIÁP THỰC NHẬN (Được dùng làm đạn nổ)
+        // Lượng giáp thực nhận từ riêng chiêu này (dùng làm đạn nổ & theo dõi khi tiêu tán)
         double actualShieldGained = newShield - currentShield;
 
         // Bảo vệ giáp không bị tan biến 5%/s trong suốt thời gian hiệu lực
         player.setMetadata("Hard_Shield_Active", new FixedMetadataValue(plugin, true));
-        player.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(plugin, newShield));
-
-        // ÉP CLIENT RENDER UI NGAY LẬP TỨC
-        if (!player.hasPotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION)) {
-            player.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION, Integer.MAX_VALUE, 4, false, false, false));
-        }
-        double uiAmount = (newShield / maxHp) * 20.0;
-        player.setAbsorptionAmount(Math.max(1.0, Math.min(20.0, uiAmount)));
+        syncShieldUi(player, newShield, maxHp);
 
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 1.0f, 0.5f);
         player.getWorld().playSound(player.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.0f, 0.5f);
         player.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, player.getLocation().add(0, 1.5, 0), 50, 0.5, 0.8, 0.5, Material.REDSTONE_BLOCK.createBlockData());
         player.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, player.getLocation().add(0, 1.5, 0), 20, 0.5, 0.5, 0.5, 0.2);
 
-        player.sendMessage("§4§l[CHUYỂN HÓA] §fHiến tế máu, tạo thành công §e" + (int)actualShieldGained + " Giáp Ảo§f!");
+        player.sendMessage("§4§l[CHUYỂN HÓA] §fHiến tế máu, tạo thành công §e" + (int) actualShieldGained + " Giáp Ảo§f!");
 
         // ==========================================
-        // 3. CƠ CHẾ PHẢN CÔNG & TỰ HỦY GIÁP
+        // 3. CƠ CHẾ PHẢN CÔNG & THU HỒI ĐÚNG PHẦN GIÁP CỦA CHIÊU
         // ==========================================
-        startRetaliationTask(player, rpgPlayer, level, actualShieldGained);
+        startRetaliationTask(player, rpgPlayer, level, actualShieldGained, newShield);
 
         return true;
     }
 
-    private void startRetaliationTask(Player player, RPGPlayer rpgPlayer, int level, double shieldGained) {
+    private void startRetaliationTask(Player player, RPGPlayer rpgPlayer, int level,
+                                      double shieldGained, double initialTotalShield) {
         long taskId = System.currentTimeMillis();
         player.setMetadata("Reaper_Aegis_Task", new FixedMetadataValue(plugin, taskId));
 
         new BukkitRunnable() {
             int ticks = 0;
             final int explosionWindow = 100; // 5 giây đầu (Cho phép nổ)
-            final int maxTicks = 200;        // Tối đa 10 giây (Tự xóa giáp)
+            final int maxTicks = 200;        // Tối đa 10 giây (Chỉ trừ phần giáp còn lại của chiêu)
+
+            double aegisRemaining = shieldGained;
+            double lastObservedShield = initialTotalShield;
 
             @Override
             public void run() {
@@ -171,15 +178,22 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
                     return;
                 }
 
-                double currentShield = player.hasMetadata("RPG_Absorption_Shield") ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
+                double currentShield = player.hasMetadata("RPG_Absorption_Shield")
+                        ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
 
-                // TRƯỜNG HỢP 1: BỊ ĐÁNH VỠ KHIÊN
-                if (currentShield <= 0) {
+                // Sát thương (hoặc giảm trần khi đổi đồ) ưu tiên trừ vào lớp giáp của Chuyển Hóa Sinh Mệnh
+                double delta = currentShield - lastObservedShield;
+                if (delta < 0) {
+                    aegisRemaining = Math.max(0.0, aegisRemaining + delta);
+                }
+                aegisRemaining = Math.min(aegisRemaining, Math.max(0.0, currentShield));
+                lastObservedShield = currentShield;
+
+                // TRƯỜNG HỢP 1: LỚP GIÁP CỦA KỸ NĂNG BỊ ĐÁNH VỠ HOÀN TOÀN
+                if (aegisRemaining <= 0.01) {
                     if (ticks <= explosionWindow) {
-                        // Vỡ trong 5 giây đầu -> KÍCH NỔ!
                         explode(player, rpgPlayer, level, shieldGained);
                     } else {
-                        // Vỡ sau 5 giây -> Chỉ thông báo, không nổ
                         player.sendMessage("§8§o(Chuyển Hóa Sinh Mệnh đã ổn định, không còn khả năng bùng nổ...)");
                     }
                     removeTaskState(player);
@@ -187,33 +201,49 @@ public class BloodAegisSkill extends AbstractEnhancementSkill {
                     return;
                 }
 
-                // TRƯỜNG HỢP 2: HẾT 10 GIÂY -> TỰ XÓA BỎ GIÁP
+                // TRƯỜNG HỢP 2: HẾT 10 GIÂY -> CHỈ TRỪ PHẦN CÒN LẠI CỦA KỸ NĂNG
                 if (ticks >= maxTicks) {
                     player.sendMessage("§8§o(Chuyển Hóa Sinh Mệnh đã hết thời gian và tiêu tán...)");
 
-                    // Xóa triệt để giáp và render lại UI
-                    player.removeMetadata("RPG_Absorption_Shield", plugin);
-                    player.setAbsorptionAmount(0.0);
-                    player.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
+                    double remainingShield = currentShield - aegisRemaining;
+                    if (remainingShield <= 0.01) {
+                        remainingShield = 0.0;
+                    }
+                    syncShieldUi(player, remainingShield, rpgPlayer.getTotalMaxHealth());
 
                     removeTaskState(player);
                     this.cancel();
                     return;
                 }
 
-                // Visual vòng tròn: 5s đầu (Màu Đỏ Sẫm - Đang gồng nổ), 5s sau (Màu Xám - Mất tác dụng nổ)
+                // Visual vòng tròn: 5s đầu (Đỏ Sẫm - đang gồng nổ), 5s sau (Xám - mất tác dụng nổ)
                 if (ticks % 5 == 0) {
                     double angle = (ticks * Math.PI / 10);
                     double x = 1.2 * Math.cos(angle);
                     double z = 1.2 * Math.sin(angle);
 
                     org.bukkit.Color particleColor = ticks <= explosionWindow ? org.bukkit.Color.MAROON : org.bukkit.Color.GRAY;
-                    player.getWorld().spawnParticle(Particle.DUST, player.getLocation().add(x, 1.0, z), 1, 0,0,0,0, new Particle.DustOptions(particleColor, 1.5f));
+                    player.getWorld().spawnParticle(Particle.DUST, player.getLocation().add(x, 1.0, z), 1, 0, 0, 0, 0, new Particle.DustOptions(particleColor, 1.5f));
                 }
 
                 ticks++;
             }
         }.runTaskTimer(plugin, 0L, 1L);
+    }
+
+    private void syncShieldUi(Player player, double shieldAmount, double maxHp) {
+        if (shieldAmount > 0.01 && maxHp > 0) {
+            player.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(plugin, shieldAmount));
+            if (!player.hasPotionEffect(PotionEffectType.ABSORPTION)) {
+                player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, Integer.MAX_VALUE, 4, false, false, false));
+            }
+            double uiAmount = (shieldAmount / maxHp) * 20.0;
+            player.setAbsorptionAmount(Math.max(1.0, Math.min(20.0, uiAmount)));
+        } else {
+            player.removeMetadata("RPG_Absorption_Shield", plugin);
+            player.setAbsorptionAmount(0.0);
+            player.removePotionEffect(PotionEffectType.ABSORPTION);
+        }
     }
 
     private void explode(Player player, RPGPlayer rpgPlayer, int level, double shieldGained) {

@@ -34,15 +34,14 @@ public class ReaperClass extends RPGClass {
                 double bonus = 0.0;
 
                 // Buff nội tại cũ
-                if (attacker.hasMetadata("Reaper_Bloodlust")) {
+                if (attacker.hasMetadata("Reaper_Bloodlust_End")) {
                     bonus += 0.05;
                 }
 
-                // [CƠ CHẾ HUYẾT QUỶ]: Cấp thẳng mức Buff Kỹ năng (20% -> 45%) cho TOÀN BỘ sát thương
+                // [CƠ CHẾ HUYẾT QUỶ]: Đọc trực tiếp mức Buff Kỹ năng (20% / 32.5% / 45%) từ BloodDemonSkill
                 if (attacker.hasMetadata("Reaper_BloodDemon_Level")) {
                     int demonLvl = attacker.getMetadata("Reaper_BloodDemon_Level").get(0).asInt();
-                    double skillBuff = 0.15 + (demonLvl * 0.05); // Cấp 1: 20% -> Cấp 6: 45%
-                    bonus += skillBuff;
+                    bonus += vn.minecraft.rPGCore.skills.reaper.BloodDemonSkill.getSkillBuff(demonLvl);
                 }
 
                 return bonus;
@@ -85,10 +84,29 @@ public class ReaperClass extends RPGClass {
     // ==========================================
     // [HOOK TƯƠNG LAI] 2. THAO TÁC VŨ KHÍ & ĐÁNH THƯỜNG
     // ==========================================
+    // Thêm ngay phía trên performMeleeAttack trong ReaperClass.java
+    @Override
+    public boolean onLeftClick(Player player, RPGPlayer rpgPlayer, ItemStack weapon) {
+        if (player.hasMetadata(vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.META_UNSTABLE_ORBS)) {
+            vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.triggerUnstableOrbAttack(
+                    RPGCore.getInstance(), player
+            );
+        }
+        // Trả về super (false) để bắn Huyết Cầu Bất Ổn không bị trừ độ bền cuốc.
+        // Nếu muốn mỗi phát bắn tốn 1 độ bền thì đổi return fired || super.onLeftClick(...);
+        return super.onLeftClick(player, rpgPlayer, weapon);
+    }
 
     // Sửa trong ReaperClass.java
     @Override
     public boolean performMeleeAttack(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, ItemStack weapon) {
+        // Phóng 1 Huyết Cầu Bất Ổn ngay khi chém trúng quái (kể cả khi đang có BloodStrike)
+        if (attacker.hasMetadata(vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.META_UNSTABLE_ORBS)) {
+            vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.triggerUnstableOrbAttack(
+                    RPGCore.getInstance(), attacker, target
+            );
+        }
+
         // [SỬA LỖI 1 DMG]: Hứng đòn đánh Kỹ năng ngay từ bước khởi đầu (Before Combat)
         if (attacker.hasMetadata("Reaper_BS_OnHit")) {
             int stageBuff = attacker.getMetadata("Reaper_BS_OnHit").get(0).asInt();
@@ -117,14 +135,12 @@ public class ReaperClass extends RPGClass {
         // Gọi hàm cha: Đã tự động lặp qua ICombatModifier và cộng sẵn 20%->45% từ Huyết Quỷ ở trên[cite: 12]
         double finalMultiplier = super.onMeleeHit(attacker, rpgAttacker, target, rawDamage);
 
-        // [BÙ TRỪ HUYẾT QUỶ]: Bơm nốt phần sát thương chênh lệch cho Đánh tay
+        // [BÙ TRỪ HUYẾT QUỶ]: Bơm nốt phần sát thương chênh lệch cho Đánh tay (tổng 50% / 70% / 90%)
         if (attacker.hasMetadata("Reaper_BloodDemon_Level")) {
             int demonLvl = attacker.getMetadata("Reaper_BloodDemon_Level").get(0).asInt();
 
-            double targetMeleeBuff = 0.42 + (demonLvl * 0.08); // Tổng mốc cần đạt: 50% -> 90%
-            double alreadyAppliedBuff = 0.15 + (demonLvl * 0.05); // Phần đã nhận từ ICombatModifier: 20% -> 45%
-
-            // Chỉ cộng phần bù (Ví dụ ở Lv6: Cần 90%, đã có 45% -> Cộng thêm 45%)
+            double targetMeleeBuff = vn.minecraft.rPGCore.skills.reaper.BloodDemonSkill.getMeleeBuff(demonLvl);
+            double alreadyAppliedBuff = vn.minecraft.rPGCore.skills.reaper.BloodDemonSkill.getSkillBuff(demonLvl);
             double extraMeleeNeeded = targetMeleeBuff - alreadyAppliedBuff;
 
             finalMultiplier += extraMeleeNeeded;
@@ -139,14 +155,7 @@ public class ReaperClass extends RPGClass {
     @Override
     public void onAttackLanded(Player attacker, LivingEntity target) {
         super.onAttackLanded(attacker, target);
-        // Bắt sự kiện sau khi chém TRÚNG mục tiêu.
-        // Ý tưởng tương lai: Đánh trúng sẽ tích 1 'Huyết Ấn' lên quái. Đủ 5 Ấn quái phát nổ hồi lại máu cho Reaper.
-        // Kích hoạt phóng 1 Huyết Cầu Bất Ổn khi tấn công thường trúng mục tiêu
-        if (attacker.hasMetadata(vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.META_UNSTABLE_ORBS)) {
-            vn.minecraft.rPGCore.skills.reaper.BloodSiphonSkill.triggerUnstableOrbAttack(
-                    RPGCore.getInstance(), attacker, target
-            );
-        }
+        // Đã chuyển sang performMeleeAttack + onLeftClick để không bị gọi trùng
     }
 
     // ==========================================
@@ -155,9 +164,11 @@ public class ReaperClass extends RPGClass {
 
     @Override
     public double onTakeDamage(Player victim, RPGPlayer rpgVictim, LivingEntity attacker, double incomingDamage) {
-        // Nơi can thiệp sát thương trước khi bị trừ vào máu.
-        // Ý tưởng tương lai: Máu càng thấp (dưới 30%), incomingDamage càng bị giảm bớt (Kháng đòn tử vong).
-        return super.onTakeDamage(victim, rpgVictim, attacker, incomingDamage);
+        double finalDamage = super.onTakeDamage(victim, rpgVictim, attacker, incomingDamage);
+        if (vn.minecraft.rPGCore.skills.reaper.CrimsonOathSkill.isImmortal(victim)) {
+            return vn.minecraft.rPGCore.skills.reaper.CrimsonOathSkill.clampIncomingDamage(victim, finalDamage);
+        }
+        return finalDamage;
     }
 
     @Override
@@ -171,13 +182,14 @@ public class ReaperClass extends RPGClass {
     // [HOOK TƯƠNG LAI] 4. ĐIỀU CHỈNH CHỈ SỐ ĐỘNG TRONG COMBAT
     // ==========================================
 
-    // Tăng 20% Hút máu khi đang trong 12s Cuồng Huyết
     @Override
     public double getDynamicLifeSteal(Player attacker, RPGPlayer rpgPlayer) {
         double extraLs = super.getDynamicLifeSteal(attacker, rpgPlayer);
-        // Kiểm tra xem đồng hồ 12s còn chạy không
         if (attacker.hasMetadata("Reaper_Bloodlust_End")) {
             extraLs += 20.0;
+        }
+        if (vn.minecraft.rPGCore.skills.reaper.CrimsonOathSkill.isLifestealBoostActive(attacker)) {
+            extraLs += 50.0; // Cộng thẳng +50% Tỉ lệ hút máu trong 5s đáp đất (0% -> 50%, 20% -> 70%)
         }
         return extraLs;
     }
@@ -224,5 +236,17 @@ public class ReaperClass extends RPGClass {
 
         // Mỗi 1% máu mất = +1% Hồi phục (Tối đa 99%)
         return Math.min(Math.floor(missingHpPercent), 99.0);
+    }
+    @Override
+    public void onCriticalHit(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, boolean isMagic, double finalDamage) {
+        super.onCriticalHit(attacker, rpgAttacker, target, isMagic, finalDamage);
+        if (rpgAttacker == null || rpgAttacker.getSkillData() == null) return;
+
+        int woundLvl = rpgAttacker.getSkillData().getSkillLevel(
+                vn.minecraft.rPGCore.skills.reaper.ReaperMortalWoundSkill.SKILL_ID
+        );
+        if (woundLvl > 0) {
+            vn.minecraft.rPGCore.skills.reaper.ReaperMortalWoundSkill.handleCriticalHit(attacker, target, woundLvl);
+        }
     }
 }

@@ -1,6 +1,7 @@
 package vn.minecraft.rPGCore.skills.reaper;
 
 import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -14,6 +15,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.AbstractEnhancementSkill;
@@ -31,6 +34,18 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
     public static final String META_UNSTABLE_ORBS = "Reaper_Unstable_Orbs";
     private static final Map<UUID, UnstableOrbitState> ACTIVE_ORBITS = new ConcurrentHashMap<>();
 
+    // Mức hồi % Máu Tối Đa / viên từ Lv 1 -> Lv 10 (3.0% -> 7.0%, tổng 3 viên: 9.0% -> 21.0%)
+    private static final double[] HEAL_PCT_PER_ORB = {
+            3.0, 3.4, 3.9, 4.3, 4.8, 5.2, 5.7, 6.1, 6.6, 7.0
+    };
+
+    // Cấu hình phóng Huyết Cầu Bất Ổn khi đánh thường
+    private static final double ORB_PROJECTILE_RANGE = 18.0;
+    private static final double ORB_PROJECTILE_SPEED = 1.35;
+    private static final double ORB_HIT_SUBSTEP = 0.35;
+    private static final double ORB_LOCK_RAY_SIZE = 0.9;
+    private static final long ORB_FIRE_COOLDOWN_MS = 250L;
+
     public BloodSiphonSkill(JavaPlugin plugin) {
         super(plugin);
     }
@@ -42,11 +57,16 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
 
     @Override public int getMaxLevel() { return 10; }
     @Override public int getUpgradeCost(int currentLevel) { return 1; }
-    @Override public Map<String, Integer> getRequiredSkills() { return Map.of(); }
+    @Override public int getRequiredPlayerLevel() { return 8; }
+    @Override public Map<String, Integer> getRequiredSkills() { return Map.of("reaper_blood_strike", 5); }
 
     @Override
     public double getManaCost(int level) {
-        return 35.0 + (level * 2.0);
+        double cost = 30.0;
+        if (level >= 3) cost += 5.0;
+        if (level >= 6) cost += 5.0;
+        if (level >= 9) cost += 5.0;
+        return cost; // Không tốn máu, chỉ tốn Stamina
     }
 
     @Override
@@ -60,10 +80,10 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
 
     @Override
     public List<String> getDescription(Player player, int level) {
-        int displayLvl = Math.max(1, level);
+        int displayLvl = Math.max(1, Math.min(getMaxLevel(), level));
 
         int dmgMulti = 150 + (displayLvl * 15); // 165% -> 300% ST Vũ Khí
-        double healPct = 2.55 + (displayLvl * 0.45); // 3.0% -> 7.0% Max HP / viên
+        double healPct = HEAL_PCT_PER_ORB[displayLvl - 1]; // 3.0% -> 7.0% Max HP / viên
 
         return List.of(
                 "§7Phóng một tia Huyết Hồn vô hình xuyên thấu",
@@ -78,14 +98,16 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
                 "§f- Nếu máu đã đầy §a100%§f, Huyết Cầu bay về sẽ",
                 "§f  chuyển sang trạng thái §cBất Ổn§f xoay quanh người",
                 "§f  trong §c12 giây§f (Tối đa 3 viên).",
-                "§f- Đòn đánh thường sẽ phóng §c1 Huyết Cầu§f phát nổ",
-                "§f  hình cầu, gây sát thương bằng §c50% ST đã hút§f."
+                "§f- Đòn đánh thường sẽ phóng §c1 Huyết Cầu§f bay tới",
+                "§f  mục tiêu/hướng ngắm (tối đa 18 block), phát nổ",
+                "§f  hình cầu gây sát thương bằng §c50% ST đã hút§f."
         );
     }
 
     @Override
     public boolean execute(Player player, RPGPlayer rpgPlayer, int level) {
         if (level <= 0) return false;
+        int safeLevel = Math.min(getMaxLevel(), level);
 
         String cdKey = "CD_" + getId();
         if (player.hasMetadata(cdKey)) {
@@ -96,7 +118,7 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
             }
         }
 
-        double cost = getManaCost(level);
+        double cost = getManaCost(safeLevel);
         if (rpgPlayer.getCurrentResource() < cost) {
             player.sendMessage("§cKhông đủ Thể lực để xuất chiêu!");
             return false;
@@ -128,16 +150,14 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
         // 2. THANH TOÁN TÀI NGUYÊN & GÂY SÁT THƯƠNG GỐC
         // ==========================================
         rpgPlayer.setCurrentResource(rpgPlayer.getCurrentResource() - cost);
-        long finalCd = getFinalCooldown(rpgPlayer, getCooldown(level));
+        long finalCd = getFinalCooldown(rpgPlayer, getCooldown(safeLevel));
         player.setMetadata(cdKey, new FixedMetadataValue(plugin, System.currentTimeMillis() + finalCd));
         startCooldownNotifier(player, finalCd);
 
-        double baseDmgMulti = 1.50 + (level * 0.15); // 165% -> 300%
+        double baseDmgMulti = 1.50 + (safeLevel * 0.15); // 165% -> 300%
         double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, victim, baseDmgMulti, 0.0, false, false);
 
-        player.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
-        CombatManager.applySkillDamage(player, victim, finalDmg);
-        player.removeMetadata("Ghost_L_Blocker", plugin);
+        applySkillDamageSafely(plugin, player, victim, finalDmg);
 
         // Hiệu ứng tia linh hồn mờ khi găm trúng mục tiêu
         renderSoulRayTrace(eyeLoc.clone().subtract(0, 0.15, 0), victim.getLocation().add(0, 1.0, 0));
@@ -148,7 +168,7 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
         // 3. RÚT RA 3 VIÊN BI MÁU RIÊNG BIỆT BAY VỀ
         // ==========================================
         double maxHp = rpgPlayer.getTotalMaxHealth();
-        double healPerOrb = maxHp * (0.0255 + (level * 0.0045)); // 3.0% -> 7.0% Max HP
+        double healPerOrb = maxHp * (HEAL_PCT_PER_ORB[safeLevel - 1] / 100.0); // 3.0% -> 7.0% Max HP
         double unstableExplosionDmg = finalDmg * 0.50; // 1/2 sát thương đã gây cho mục tiêu
 
         spawnReturningOrbsTask(player, rpgPlayer, victim.getLocation().add(0, 1.0, 0), healPerOrb, unstableExplosionDmg);
@@ -268,12 +288,14 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
     // XỬ LÝ TUẦN TỰ KHI TỪNG VIÊN CHẠM VÀO NGƯỜI CHƠI
     // ==========================================
     private void handleOrbArrival(Player player, RPGPlayer rpgPlayer, double healPerOrb, double explosionDmg) {
-        double maxHp = rpgPlayer.getTotalMaxHealth();
+        AttributeInstance maxHpAttr = player.getAttribute(Attribute.MAX_HEALTH);
+        double attrMaxHp = (maxHpAttr != null) ? maxHpAttr.getValue() : rpgPlayer.getTotalMaxHealth();
+        double liveMaxHp = Math.min(rpgPlayer.getTotalMaxHealth(), attrMaxHp);
         double currentHp = player.getHealth();
         Location chestLoc = player.getLocation().add(0, 1.1, 0);
 
         // Chưa đầy 100% Máu -> Ưu tiên hồi máu trước
-        if (currentHp < maxHp - 0.05) {
+        if (currentHp < liveMaxHp - 0.05) {
             rpgPlayer.heal(healPerOrb);
             player.getWorld().playSound(chestLoc, Sound.ENTITY_WITCH_DRINK, 0.6f, 1.8f);
             player.getWorld().spawnParticle(Particle.HEART, chestLoc.clone().add(0, 0.4, 0), 2, 0.25, 0.25, 0.25, 0);
@@ -315,8 +337,8 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
                 if (!player.isOnline() || player.isDead()
                         || state.orbDamages.isEmpty()
                         || System.currentTimeMillis() >= state.expireTimestamp) {
-                    ACTIVE_ORBITS.remove(uuid);
-                    if (player.isOnline()) {
+                    ACTIVE_ORBITS.remove(uuid, state);
+                    if (player.isOnline() && !ACTIVE_ORBITS.containsKey(uuid)) {
                         player.removeMetadata(META_UNSTABLE_ORBS, plugin);
                         if (!state.orbDamages.isEmpty() && !player.isDead()) {
                             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.5f, 1.4f);
@@ -350,89 +372,206 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
     }
 
     // ==========================================
-    // HOOK CHO ĐÒN ĐÁNH THƯỜNG: PHÓNG 1 BI & NỔ HÌNH CẦU
+    // HOOK CHO ĐÒN ĐÁNH THƯỜNG (VUNG TAY / LEFT CLICK): PHÓNG 1 BI & NỔ HÌNH CẦU
     // ==========================================
+    public static boolean triggerUnstableOrbAttack(JavaPlugin plugin, Player attacker) {
+        return triggerUnstableOrbAttackInternal(plugin, attacker, null);
+    }
+
+    // Giữ lại overload 3 tham số để tương thích ngược nếu class khác vẫn đang gọi
     public static void triggerUnstableOrbAttack(JavaPlugin plugin, Player attacker, LivingEntity primaryTarget) {
+        triggerUnstableOrbAttackInternal(plugin, attacker, primaryTarget);
+    }
+
+    private static boolean triggerUnstableOrbAttackInternal(JavaPlugin plugin, Player attacker, LivingEntity forcedTarget) {
+        if (attacker == null || !attacker.isOnline() || attacker.isDead()) return false;
+
         UUID uuid = attacker.getUniqueId();
         UnstableOrbitState state = ACTIVE_ORBITS.get(uuid);
-        if (state == null || state.orbDamages.isEmpty() || System.currentTimeMillis() >= state.expireTimestamp) {
-            ACTIVE_ORBITS.remove(uuid);
+        long now = System.currentTimeMillis();
+
+        if (state == null || state.orbDamages.isEmpty() || now >= state.expireTimestamp) {
+            if (state != null) {
+                ACTIVE_ORBITS.remove(uuid, state);
+            }
             attacker.removeMetadata(META_UNSTABLE_ORBS, plugin);
-            return;
+            return false;
         }
 
+        // Chống double-fire khi 1 cú click kích hoạt cả sự kiện interact lẫn damage
+        if (now - state.lastFiredAt < ORB_FIRE_COOLDOWN_MS) {
+            return false;
+        }
+
+        World world = attacker.getWorld();
+        if (world == null) return false;
+
         Double explosionDmg = state.orbDamages.pollFirst();
-        if (explosionDmg == null) return;
+        if (explosionDmg == null) return false;
+        state.lastFiredAt = now;
 
         if (state.orbDamages.isEmpty()) {
-            ACTIVE_ORBITS.remove(uuid);
+            ACTIVE_ORBITS.remove(uuid, state);
             attacker.removeMetadata(META_UNSTABLE_ORBS, plugin);
         } else {
             attacker.setMetadata(META_UNSTABLE_ORBS, new FixedMetadataValue(plugin, state.orbDamages.size()));
         }
 
-        launchExplosionOrbTask(plugin, attacker, primaryTarget, explosionDmg);
+        Location eyeLoc = attacker.getEyeLocation();
+        Vector aimDir = eyeLoc.getDirection().normalize();
+
+        // Tìm mục tiêu mềm theo tia ngắm (không bị khóa xuyên tường) nếu chưa truyền target sẵn
+        LivingEntity lockedTarget = forcedTarget;
+        double maxSpawnDist = 0.45;
+        if (lockedTarget == null) {
+            RayTraceResult blockHit = world.rayTraceBlocks(
+                    eyeLoc, aimDir, ORB_PROJECTILE_RANGE, FluidCollisionMode.NEVER, true
+            );
+            double maxLockDist = (blockHit != null)
+                    ? blockHit.getHitPosition().distance(eyeLoc.toVector())
+                    : ORB_PROJECTILE_RANGE;
+
+            if (maxLockDist > 0.5) {
+                RayTraceResult entityHit = world.rayTraceEntities(
+                        eyeLoc,
+                        aimDir,
+                        maxLockDist,
+                        ORB_LOCK_RAY_SIZE,
+                        e -> e instanceof LivingEntity && !e.equals(attacker) && CombatManager.canTarget(attacker, e)
+                );
+                if (entityHit != null && entityHit.getHitEntity() instanceof LivingEntity found) {
+                    lockedTarget = found;
+                }
+            }
+        } else {
+            Vector toForced = lockedTarget.getLocation().add(0, lockedTarget.getHeight() * 0.5, 0)
+                    .toVector().subtract(eyeLoc.toVector());
+            double distToForced = toForced.length();
+            if (distToForced > 1e-2) {
+                aimDir = toForced.normalize();
+            }
+            maxSpawnDist = Math.min(0.45, Math.max(0.0, distToForced - 0.15));
+        }
+
+        // Chặn điểm xuất phát không xuyên block trước ngực người chơi
+        Location baseOrigin = eyeLoc.clone().subtract(0, 0.20, 0);
+        RayTraceResult wallNear = world.rayTraceBlocks(
+                baseOrigin, aimDir, Math.max(0.05, maxSpawnDist + 0.1), FluidCollisionMode.NEVER, true
+        );
+        double safeWallOffset = (wallNear != null)
+                ? Math.max(0.0, wallNear.getHitPosition().distance(baseOrigin.toVector()) - 0.1)
+                : maxSpawnDist;
+        double spawnOffset = Math.min(maxSpawnDist, safeWallOffset);
+
+        Location launchOrigin = baseOrigin.add(aimDir.clone().multiply(spawnOffset));
+        launchExplosionOrbTask(plugin, attacker, launchOrigin, aimDir, lockedTarget, explosionDmg);
+        return true;
     }
 
-    private static void launchExplosionOrbTask(JavaPlugin plugin, Player attacker, LivingEntity target, double explosionDmg) {
-        final Location currentLoc = attacker.getLocation().add(0, 1.15, 0);
-        final Location fallbackTargetLoc = target.getLocation().add(0, 1.0, 0);
+    private static void launchExplosionOrbTask(JavaPlugin plugin, Player attacker,
+                                               Location startLoc, Vector initialDir,
+                                               LivingEntity initialTarget, double explosionDmg) {
+        final World world = startLoc.getWorld();
+        if (world == null) return;
+
+        final Location currentLoc = startLoc.clone();
         final Particle.DustOptions missileRed = new Particle.DustOptions(Color.fromRGB(255, 25, 50), 1.5f);
         final Particle.DustOptions missileDark = new Particle.DustOptions(Color.fromRGB(90, 0, 10), 1.0f);
 
-        attacker.getWorld().playSound(currentLoc, Sound.ENTITY_BLAZE_SHOOT, 0.6f, 1.8f);
+        // Hiện ngay viên đạn và âm thanh tại điểm xuất phát (chống nổ tàng hình ở cận chiến)
+        world.playSound(startLoc, Sound.ENTITY_BLAZE_SHOOT, 0.6f, 1.8f);
+        world.spawnParticle(Particle.DUST, startLoc, 3, 0.05, 0.05, 0.05, 0, missileRed);
+        world.spawnParticle(Particle.DUST, startLoc, 2, 0.08, 0.08, 0.08, 0, missileDark);
 
         new BukkitRunnable() {
             int ticks = 0;
-            final double speed = 1.35;
+            double traveled = 0.0;
+            Vector currentDir = initialDir.clone().normalize();
+            LivingEntity activeTarget = initialTarget;
 
             @Override
             public void run() {
-                if (!attacker.isOnline() || ticks > 40) {
+                if (!attacker.isOnline() || ticks > 30 || !world.equals(currentLoc.getWorld())) {
                     this.cancel();
                     return;
                 }
 
-                Location aimLoc = (target.isValid() && !target.isDead() && target.getWorld().equals(currentLoc.getWorld()))
-                        ? target.getLocation().add(0, target.getHeight() * 0.5, 0)
-                        : fallbackTargetLoc;
-
-                if (!aimLoc.getWorld().equals(currentLoc.getWorld())) {
-                    this.cancel();
-                    return;
+                // Nếu có mục tiêu bám mà mục tiêu chết/biến mất -> bay thẳng theo hướng cũ
+                if (activeTarget != null && (!activeTarget.isValid() || activeTarget.isDead() || !world.equals(activeTarget.getWorld()))) {
+                    activeTarget = null;
                 }
 
-                Vector diff = aimLoc.toVector().subtract(currentLoc.toVector());
-                double dist = diff.length();
-
-                if (dist <= 1.1) {
-                    detonateBloodSphere(plugin, attacker, aimLoc, explosionDmg);
-                    this.cancel();
-                    return;
+                if (activeTarget != null) {
+                    Location aimLoc = activeTarget.getLocation().add(0, activeTarget.getHeight() * 0.5, 0);
+                    Vector toTarget = aimLoc.toVector().subtract(currentLoc.toVector());
+                    if (toTarget.lengthSquared() > 1e-4) {
+                        Vector desired = toTarget.normalize();
+                        Vector blended = currentDir.clone().multiply(0.45).add(desired.multiply(0.55));
+                        currentDir = (blended.lengthSquared() > 1e-4) ? blended.normalize() : desired;
+                    }
                 }
 
-                currentLoc.add(diff.normalize().multiply(Math.min(speed, dist)));
-                currentLoc.getWorld().spawnParticle(Particle.DUST, currentLoc, 3, 0.05, 0.05, 0.05, 0, missileRed);
-                currentLoc.getWorld().spawnParticle(Particle.DUST, currentLoc, 2, 0.08, 0.08, 0.08, 0, missileDark);
+                for (double moved = 0.0; moved < ORB_PROJECTILE_SPEED; moved += ORB_HIT_SUBSTEP) {
+                    double actualStep = Math.min(ORB_HIT_SUBSTEP, ORB_PROJECTILE_SPEED - moved);
+                    Location prevLoc = currentLoc.clone();
+                    currentLoc.add(currentDir.clone().multiply(actualStep));
+                    traveled += actualStep;
+
+                    // Vẽ vệt bay theo từng substep TRƯỚC khi xét va chạm
+                    world.spawnParticle(Particle.DUST, currentLoc, 2, 0.04, 0.04, 0.04, 0, missileRed);
+                    world.spawnParticle(Particle.DUST, currentLoc, 1, 0.06, 0.06, 0.06, 0, missileDark);
+
+                    // 1. Va chạm block cứng -> phát nổ trước bề mặt block
+                    if (!currentLoc.getBlock().isPassable()) {
+                        detonateBloodSphere(plugin, attacker, prevLoc, explosionDmg);
+                        this.cancel();
+                        return;
+                    }
+
+                    // 2. Chạm trực tiếp mục tiêu đang khóa
+                    if (activeTarget != null) {
+                        Location targetCenter = activeTarget.getLocation().add(0, activeTarget.getHeight() * 0.5, 0);
+                        if (currentLoc.distanceSquared(targetCenter) <= 1.21) {
+                            detonateBloodSphere(plugin, attacker, currentLoc, explosionDmg);
+                            this.cancel();
+                            return;
+                        }
+                    }
+
+                    // 3. Chạm bất kỳ kẻ địch hợp lệ nào trên đường bay
+                    for (Entity e : world.getNearbyEntities(currentLoc, 0.7, 0.7, 0.7)) {
+                        if (e instanceof LivingEntity && !e.equals(attacker) && CombatManager.canTarget(attacker, e)) {
+                            detonateBloodSphere(plugin, attacker, currentLoc, explosionDmg);
+                            this.cancel();
+                            return;
+                        }
+                    }
+
+                    // 4. Hết tầm bay tối đa -> tự phát nổ tại điểm cuối
+                    if (traveled >= ORB_PROJECTILE_RANGE) {
+                        detonateBloodSphere(plugin, attacker, currentLoc, explosionDmg);
+                        this.cancel();
+                        return;
+                    }
+                }
 
                 ticks++;
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+        }.runTaskTimer(plugin, 1L, 1L);
     }
 
     private static void detonateBloodSphere(JavaPlugin plugin, Player attacker, Location center, double explosionDmg) {
         World world = center.getWorld();
-        if (world == null) return;
+        if (world == null || !attacker.isOnline()) return;
 
         final double explosionRadius = 3.0;
 
-        // Âm thanh & hiệu ứng vụ nổ máu hình cầu 3D
         world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.85f, 1.45f);
         world.spawnParticle(Particle.BLOCK_CRUMBLE, center, 35, 1.2, 1.2, 1.2, Material.REDSTONE_BLOCK.createBlockData());
 
         Particle.DustOptions sphereDust = new Particle.DustOptions(Color.fromRGB(220, 15, 40), 1.3f);
         int samples = 48;
-        double phi = Math.PI * (3.0 - Math.sqrt(5.0)); // Phân bố điểm đều trên mặt cầu (Fibonacci Sphere)
+        double phi = Math.PI * (3.0 - Math.sqrt(5.0));
         for (int i = 0; i < samples; i++) {
             double y = 1.0 - (i / (double) (samples - 1)) * 2.0;
             double radiusAtY = Math.sqrt(Math.max(0.0, 1.0 - y * y));
@@ -443,15 +582,22 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
             world.spawnParticle(Particle.DUST, center.clone().add(x, y * explosionRadius, z), 1, 0, 0, 0, 0, sphereDust);
         }
 
-        // Gây sát thương hình cầu cho kẻ địch xung quanh
+        double hitRadiusSq = (explosionRadius + 0.6) * (explosionRadius + 0.6);
         for (Entity e : world.getNearbyEntities(center, explosionRadius, explosionRadius, explosionRadius)) {
             if (e instanceof LivingEntity victim && !e.equals(attacker) && CombatManager.canTarget(attacker, e)) {
-                if (victim.getLocation().add(0, victim.getHeight() * 0.5, 0).distanceSquared(center) <= (explosionRadius + 0.6) * (explosionRadius + 0.6)) {
-                    attacker.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
-                    CombatManager.applySkillDamage(attacker, victim, explosionDmg);
-                    attacker.removeMetadata("Ghost_L_Blocker", plugin);
+                if (victim.getLocation().add(0, victim.getHeight() * 0.5, 0).distanceSquared(center) <= hitRadiusSq) {
+                    applySkillDamageSafely(plugin, attacker, victim, explosionDmg);
                 }
             }
+        }
+    }
+
+    private static void applySkillDamageSafely(JavaPlugin plugin, Player attacker, LivingEntity victim, double damage) {
+        attacker.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
+        try {
+            CombatManager.applySkillDamage(attacker, victim, damage);
+        } finally {
+            attacker.removeMetadata("Ghost_L_Blocker", plugin);
         }
     }
 
@@ -471,6 +617,7 @@ public class BloodSiphonSkill extends AbstractEnhancementSkill {
     private static class UnstableOrbitState {
         final Deque<Double> orbDamages = new ArrayDeque<>(3);
         long expireTimestamp = 0L;
+        long lastFiredAt = 0L;
         boolean taskRunning = false;
     }
 }

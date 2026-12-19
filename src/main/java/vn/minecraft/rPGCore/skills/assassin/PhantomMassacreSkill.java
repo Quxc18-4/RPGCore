@@ -25,7 +25,7 @@ public class PhantomMassacreSkill implements ISkill {
     }
 
     @Override public String getId() { return "assassin_phantom_massacre"; }
-    @Override public String getName() { return "§4§l[TUYỆT KỸ: TÀN ẢNH ĐỒ SÁT]"; }
+    @Override public String getName() { return "§4§l[TUYỆT KỸ TỐI THƯỢNG: TÀN ẢNH ĐỒ SÁT]"; }
     @Override public String getRequiredClass() { return "assassin"; }
     @Override public Material getIcon() { return Material.NETHERITE_SWORD; }
 

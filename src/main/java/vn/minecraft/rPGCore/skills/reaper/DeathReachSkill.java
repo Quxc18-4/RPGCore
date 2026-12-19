@@ -40,7 +40,11 @@ public class DeathReachSkill implements ISkill {
 
     @Override
     public double getManaCost(int level) {
-        return 25.0 + (level * 2.0); // Không tốn máu, chỉ tốn Stamina
+        double cost = 30.0;
+        if (level >= 3) cost += 5.0;
+        if (level >= 6) cost += 5.0;
+        if (level >= 9) cost += 5.0;
+        return cost; // Không tốn máu, chỉ tốn Stamina
     }
 
     @Override
