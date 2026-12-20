@@ -368,12 +368,7 @@ public class PlayerListener implements Listener {
                 // [BƯỚC 1]: CẢM BIẾN PHÒNG VỆ AI SUMMONER
                 // ==========================================
                 if (attackerEntity != null && rpgVictim.getCurrentClass() instanceof SummonerClass) {
-                    // Kiểm tra bằng CombatManager xem đây có phải thực sự là Địch không
-                    if (CombatManager.canTarget(victim, attackerEntity)) {
-                        // Set mục tiêu phòng vệ với thời hạn 15 giây
-                        victim.setMetadata("Summoner_Defend_Target", new org.bukkit.metadata.FixedMetadataValue(getInstance(), attackerEntity.getUniqueId().toString()));
-                        victim.setMetadata("Summoner_Defend_Expiry", new org.bukkit.metadata.FixedMetadataValue(getInstance(), System.currentTimeMillis() + 15000L));
-                    }
+                    SummonPetManager.recordDefendTarget(victim, attackerEntity);
                 }
 
                 // ==========================================

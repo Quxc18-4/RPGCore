@@ -65,71 +65,129 @@ public class AlphaWolfProfile implements IPetProfile {
 
                 // Ép Vanilla AI phải khóa mục tiêu này để chạy tới cắn
                 if (pet instanceof org.bukkit.entity.Mob) {
-                    ((org.bukkit.entity.Mob) pet).setTarget(smartTarget);
+                    if (!pet.getPassengers().isEmpty()) {
+                        ((org.bukkit.entity.Mob) pet).setTarget(null);
+                    } else {
+                        ((org.bukkit.entity.Mob) pet).setTarget(smartTarget);
+                    }
                 }
             }
         }.runTaskTimer(vn.minecraft.rPGCore.RPGCore.getInstance(), 0L, 5L);
     }
 
     // ==========================================
-    // CƠ CHẾ CƯỠI VÀ LÁI SÓI
+    // CƠ CHẾ CƯỠI, LÁI (WASD + SPACE) & LEO 2 BLOCK
     // ==========================================
     @Override
     public void onInteract(Player player, LivingEntity pet, ItemStack item) {
-        if (item != null && item.getType() == Material.LEAD) {
-            double scale = pet.getAttribute(Attribute.SCALE) != null ? pet.getAttribute(Attribute.SCALE).getValue() : 1.0;
+        if (item == null || item.getType() != Material.LEAD) return;
 
-            if (scale >= 2.5) {
-                if (pet.getPassengers().isEmpty()) {
-                    pet.addPassenger(player);
-                    player.sendMessage("§a§l[!] §fBạn đã trèo lên lưng Linh Lang Vương!");
-                    pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_HORSE_SADDLE, 1.0f, 1.0f);
+        double scale = pet.getAttribute(Attribute.SCALE) != null ? pet.getAttribute(Attribute.SCALE).getValue() : 1.0;
+        if (scale < 2.5) {
+            player.sendMessage("§c§l[!] §fLinh Lang Vương này còn quá nhỏ để cưỡi!");
+            return;
+        }
 
-                    // Truyền 200% tốc độ của chủ cho Sói
-                    RPGPlayer rpgPlayer = vn.minecraft.rPGCore.RPGCore.getInstance().getPlayerManager().getRPGPlayer(player.getUniqueId());
-                    if (rpgPlayer != null && pet.getAttribute(Attribute.MOVEMENT_SPEED) != null) {
-                        double playerSpeedBonus = rpgPlayer.getTotalStatsMap().getOrDefault("Tốc độ di chuyển", 0.0);
-                        double newSpeed = 0.3 * (1.0 + ((playerSpeedBonus * 2.0) / 100.0));
-                        pet.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue(newSpeed);
-                    }
+        if (pet.getPassengers().isEmpty()) {
+            pet.addPassenger(player);
+            player.sendMessage("§a§l[!] §fBạn đã trèo lên lưng Linh Lang Vương! §7(WASD: Di chuyển | Space: Nhảy | Shift: Xuống)");
+            pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_HORSE_SADDLE, 1.0f, 1.0f);
 
-                    // [FIX LỖI ĐIỀU KHIỂN]: Vòng lặp lái sói bằng Góc nhìn
-                    new BukkitRunnable() {
-                        @Override
-                        public void run() {
-                            // Hủy vòng lặp nếu sói chết hoặc người chơi xuống xe
-                            if (pet.isDead() || !pet.isValid() || pet.getPassengers().isEmpty() || !pet.getPassengers().contains(player)) {
-                                this.cancel();
-                                return;
-                            }
-
-                            // Chỉ chạy khi người chơi đang cầm Dây Dắt trên tay
-                            if (player.getInventory().getItemInMainHand().getType() == Material.LEAD) {
-                                org.bukkit.util.Vector dir = player.getLocation().getDirection().setY(0).normalize();
-                                double speed = pet.getAttribute(Attribute.MOVEMENT_SPEED).getValue();
-
-                                // Ép sói xoay đầu theo hướng người chơi nhìn
-                                pet.setRotation(player.getLocation().getYaw(), pet.getLocation().getPitch());
-
-                                // Di chuyển sói tới trước mặt (Giữ nguyên gia tốc Y để sói vẫn rớt xuống khi qua mép núi)
-                                pet.setVelocity(new org.bukkit.util.Vector(dir.getX() * speed * 2.5, pet.getVelocity().getY(), dir.getZ() * speed * 2.5));
-
-                                // Bắn hạt lấp lánh dưới chân để tạo cảm giác "Đang tăng tốc"
-                                pet.getWorld().spawnParticle(Particle.CLOUD, pet.getLocation(), 1, 0.2, 0.1, 0.2, 0.01);
-                            }
-                        }
-                    }.runTaskTimer(vn.minecraft.rPGCore.RPGCore.getInstance(), 0L, 1L);
-
-                } else {
-                    pet.eject();
-                    // Trả lại tốc độ gốc
-                    if (pet.getAttribute(Attribute.MOVEMENT_SPEED) != null) {
-                        pet.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue(0.3);
-                    }
-                }
-            } else {
-                player.sendMessage("§c§l[!] §fLinh Lang Vương này còn quá nhỏ để cưỡi!");
+            // Bật bước vượt 2 block giống Camel
+            if (pet.getAttribute(Attribute.STEP_HEIGHT) != null) {
+                pet.getAttribute(Attribute.STEP_HEIGHT).setBaseValue(2.0);
             }
+
+            // Truyền 200% tốc độ của chủ cho Sói
+            RPGPlayer rpgPlayer = RPGCore.getInstance().getPlayerManager().getRPGPlayer(player.getUniqueId());
+            if (rpgPlayer != null && pet.getAttribute(Attribute.MOVEMENT_SPEED) != null) {
+                double playerSpeedBonus = rpgPlayer.getTotalStatsMap().getOrDefault("Tốc độ di chuyển", 0.0);
+                double newSpeed = 0.3 * (1.0 + ((playerSpeedBonus * 2.0) / 100.0));
+                pet.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue(newSpeed);
+            }
+
+            new BukkitRunnable() {
+                int jumpCooldownTicks = 0;
+
+                @Override
+                public void run() {
+                    // Hủy vòng lặp và trả chỉ số gốc nếu sói chết hoặc người chơi xuống xe
+                    if (pet.isDead() || !pet.isValid() || !player.isOnline()
+                            || pet.getPassengers().isEmpty() || !pet.getPassengers().contains(player)) {
+                        resetRideAttributes(pet);
+                        this.cancel();
+                        return;
+                    }
+
+                    if (jumpCooldownTicks > 0) jumpCooldownTicks--;
+
+                    org.bukkit.Input input = player.getCurrentInput();
+                    double speed = pet.getAttribute(Attribute.MOVEMENT_SPEED) != null
+                            ? pet.getAttribute(Attribute.MOVEMENT_SPEED).getValue()
+                            : 0.3;
+
+                    // Xoay đầu sói theo góc nhìn người chơi
+                    pet.setRotation(player.getLocation().getYaw(), player.getLocation().getPitch());
+
+                    // 1. Tính vector di chuyển từ phím WASD (không cầm LEAD cũng có thể dừng ngay)
+                    double forwardInput = 0.0;
+                    double sideInput = 0.0;
+                    if (player.getInventory().getItemInMainHand().getType() == Material.LEAD) {
+                        if (input.isForward()) forwardInput += 1.0;
+                        if (input.isBackward()) forwardInput -= 0.6;
+                        if (input.isLeft()) sideInput += 0.6;
+                        if (input.isRight()) sideInput -= 0.6;
+                    }
+
+                    Vector forward = player.getLocation().getDirection().setY(0);
+                    if (forward.lengthSquared() > 0.0001) {
+                        forward.normalize();
+                    }
+                    Vector left = new Vector(forward.getZ(), 0, -forward.getX());
+
+                    Vector move = forward.multiply(forwardInput).add(left.multiply(sideInput));
+                    boolean isMoving = move.lengthSquared() > 0.0001;
+
+                    double vx = 0.0;
+                    double vz = 0.0;
+                    if (isMoving) {
+                        move.normalize();
+                        vx = move.getX() * speed * 2.5;
+                        vz = move.getZ() * speed * 2.5;
+                        pet.getWorld().spawnParticle(Particle.CLOUD, pet.getLocation(), 1, 0.2, 0.1, 0.2, 0.01);
+                    } else {
+                        // Buông phím -> phanh đứng yên mượt (không trượt tự do)
+                        vx = pet.getVelocity().getX() * 0.2;
+                        vz = pet.getVelocity().getZ() * 0.2;
+                    }
+
+                    // 2. Nhảy khi bấm Space (khi sói chạm đất)
+                    double vy = pet.getVelocity().getY();
+                    if (player.getInventory().getItemInMainHand().getType() == Material.LEAD
+                            && input.isJump() && pet.isOnGround() && jumpCooldownTicks <= 0) {
+                        vy = 0.65;
+                        jumpCooldownTicks = 10;
+                        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_WOLF_STEP, 0.8f, 1.3f);
+                        pet.getWorld().spawnParticle(Particle.CLOUD, pet.getLocation(), 6, 0.25, 0.05, 0.25, 0.03);
+                    }
+
+                    pet.setVelocity(new Vector(vx, vy, vz));
+                }
+            }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
+
+        } else {
+            pet.eject();
+            resetRideAttributes(pet);
+        }
+    }
+
+    private void resetRideAttributes(LivingEntity pet) {
+        if (pet == null) return;
+        if (pet.getAttribute(Attribute.MOVEMENT_SPEED) != null) {
+            pet.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue(0.3);
+        }
+        if (pet.getAttribute(Attribute.STEP_HEIGHT) != null) {
+            pet.getAttribute(Attribute.STEP_HEIGHT).setBaseValue(0.6);
         }
     }
 
@@ -175,7 +233,7 @@ public class AlphaWolfProfile implements IPetProfile {
             java.util.List<LivingEntity> markedTargets = new java.util.ArrayList<>();
 
             for (org.bukkit.entity.Entity e : pet.getNearbyEntities(radius, 3, radius)) {
-                if (e instanceof LivingEntity && e != owner && !e.hasMetadata("Summoner_Pet")) {
+                if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
                     LivingEntity victim = (LivingEntity) e;
                     org.bukkit.util.Vector push = victim.getLocation().toVector().subtract(pet.getLocation().toVector()).normalize().multiply(1.5).setY(0.5);
                     victim.setVelocity(push);
@@ -201,7 +259,7 @@ public class AlphaWolfProfile implements IPetProfile {
                     } else {
                         pet.getWorld().strikeLightningEffect(pet.getLocation());
                         for (LivingEntity markedVictim : markedTargets) {
-                            if (markedVictim.isValid() && !markedVictim.isDead()) {
+                            if (markedVictim.isValid() && !markedVictim.isDead() && CombatManager.canTarget(owner, markedVictim)) {
                                 markedVictim.getWorld().strikeLightningEffect(markedVictim.getLocation());
                                 CombatManager.applySkillDamage(owner, markedVictim, baseDamage * 3.0);
                                 StatusEffectManager.applyEffect(markedVictim, org.bukkit.potion.PotionEffectType.SLOWNESS, 40, 7);
@@ -241,7 +299,7 @@ public class AlphaWolfProfile implements IPetProfile {
                     pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.2f);
 
                     for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(pet.getLocation(), radius, 2, radius)) {
-                        if (e instanceof LivingEntity && e != owner && e != target && !e.hasMetadata("Summoner_Pet")) {
+                        if (e instanceof LivingEntity && e != target && CombatManager.canTarget(owner, e)) {
                             LivingEntity aoeTarget = (LivingEntity) e;
                             CombatManager.applySkillDamage(owner, aoeTarget, baseDamage * 1.4);
                             aoeTarget.setVelocity(aoeTarget.getVelocity().add(new org.bukkit.util.Vector(0, 0.6 + (scale * 0.2), 0)));
@@ -294,7 +352,7 @@ public class AlphaWolfProfile implements IPetProfile {
                 @Override
                 public void run() {
                     for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(pet.getLocation(), 4, 2, 4)) {
-                        if (e instanceof LivingEntity && e != owner && e != target && !e.hasMetadata("Summoner_Pet")) {
+                        if (e instanceof LivingEntity && e != target && CombatManager.canTarget(owner, e)) {
                             org.bukkit.util.Vector toTarget = e.getLocation().toVector().subtract(pet.getLocation().toVector()).setY(0).normalize();
                             if (dir.dot(toTarget) >= 0) {
                                 CombatManager.applySkillDamage(owner, (LivingEntity) e, baseDamage * 1.6);

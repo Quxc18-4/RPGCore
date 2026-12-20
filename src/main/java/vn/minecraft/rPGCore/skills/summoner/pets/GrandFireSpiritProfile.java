@@ -89,6 +89,13 @@ public class GrandFireSpiritProfile implements IPetProfile {
                     return;
                 }
 
+                if (owner.isDead()) {
+                    if (pet instanceof org.bukkit.entity.Mob) {
+                        ((org.bukkit.entity.Mob) pet).setTarget(null);
+                    }
+                    return;
+                }
+
                 // 1. Kìm chân (Nếu dùng Blaze làm model)
                 if (!pet.isOnGround() && pet.getLocation().getBlock().getRelative(org.bukkit.block.BlockFace.DOWN).getType().isAir()) {
                     pet.setVelocity(pet.getVelocity().setY(-0.4));
@@ -132,55 +139,56 @@ public class GrandFireSpiritProfile implements IPetProfile {
                 // ==========================================
                 // TÌM MỤC TIÊU CHO ĐẠN & THIÊN THẠCH
                 // ==========================================
+                // Đặt giảm cooldown bên ngoài để không bị đóng băng khi mục tiêu khuất tường/quá 25 block
+                if (attackCooldown > 0) {
+                    attackCooldown--;
+                }
+
+                // ==========================================
+                // TÌM MỤC TIÊU CHO ĐẠN & THIÊN THẠCH
+                // ==========================================
                 LivingEntity targetToShoot = SummonPetManager.getSmartTarget(owner);
 
-                if (targetToShoot != null) {
-                    // [BỔ SUNG]: THÊM KHỐI CHẶN KHOẢNG CÁCH NÀY VÀO
-                    if (!targetToShoot.getWorld().equals(pet.getWorld()) || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0 || !pet.hasLineOfSight(targetToShoot)) {
-                        return; // Nếu xa quá hoặc bị khuất tường -> Ngừng bắn, chờ chủ tới gần
+                if (targetToShoot == null) {
+                    if (pet instanceof org.bukkit.entity.Mob) {
+                        ((org.bukkit.entity.Mob) pet).setTarget(null);
                     }
-                    Location shootLoc = pet.getLocation().add(0, pet.getHeight() * 0.8, 0);
-                    Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2, 0);
+                    return;
+                }
 
-                    // ==========================================
-                    // KỸ NĂNG 2: THIÊN THẠCH (METEOR) - Cooldown 15s
-                    // ==========================================
-                    if (System.currentTimeMillis() - lastMeteorTime >= 15000) {
-                        lastMeteorTime = System.currentTimeMillis();
+                if (!targetToShoot.getWorld().equals(pet.getWorld())
+                        || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0
+                        || !pet.hasLineOfSight(targetToShoot)) {
+                    return;
+                }
 
-                        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_GHAST_WARN, 1.5f, 0.8f);
+                Location shootLoc = pet.getLocation().add(0, pet.getHeight() * 0.8, 0);
+                Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2, 0);
 
-                        // Khóa mục tiêu và gọi thiên thạch rớt xuống từ độ cao 15 block
-                        Location meteorSpawn = targetToShoot.getLocation().add(0, 15, 0);
-                        Vector dropDir = new Vector(0, -1, 0); // Rớt thẳng đứng
+                // KỸ NĂNG 2: THIÊN THẠCH (METEOR) - Cooldown 15s
+                if (System.currentTimeMillis() - lastMeteorTime >= 15000) {
+                    lastMeteorTime = System.currentTimeMillis();
+                    pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_GHAST_WARN, 1.5f, 0.8f);
+                    shootMeteor(owner, rpgOwner, pet, targetToShoot.getLocation().add(0, 15, 0), new Vector(0, -1, 0));
+                    attackCooldown = 20;
+                    return;
+                }
 
-                        // Bắn viên đạn đặc biệt (Thiên thạch)
-                        shootMeteor(owner, rpgOwner, pet, meteorSpawn, dropDir);
+                // KỸ NĂNG 3: BẮN ĐẠN 5 TIA CHÙM (Mỗi 2s)
+                if (attackCooldown <= 0) {
+                    Vector diff = targetCenter.toVector().subtract(shootLoc.toVector());
+                    if (diff.lengthSquared() <= 0.0001) return;
 
-                        // Hãm lại không cho bắn đạn thường ngay lập tức để tránh trùng animation
-                        attackCooldown = 20;
-                        return;
-                    }
+                    pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.5f, 1.2f);
+                    Vector centerDir = diff.normalize().multiply(1.2);
 
-                    // ==========================================
-                    // KỸ NĂNG 3: BẮN ĐẠN 5 TIA CHÙM (Mỗi 2s)
-                    // ==========================================
-                    if (attackCooldown > 0) {
-                        attackCooldown--;
-                    } else {
-                        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.5f, 1.2f);
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, -30));
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, -15));
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, centerDir);
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, 15));
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, 30));
 
-                        Vector centerDir = targetCenter.toVector().subtract(shootLoc.toVector()).normalize().multiply(1.2);
-
-                        // Bẻ vector thành 5 hướng (Góc: -30, -15, 0, 15, 30)
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, -30));
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, -15));
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, centerDir);
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, 15));
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rotateVectorAroundY(centerDir, 30));
-
-                        attackCooldown = 40;
-                    }
+                    attackCooldown = 40;
                 }
             }
         }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
@@ -215,7 +223,11 @@ public class GrandFireSpiritProfile implements IPetProfile {
 
             @Override
             public void run() {
-                if (ticks++ > 30 || !pet.isValid() || !owner.isOnline()) { this.cancel(); return; }
+                if (ticks++ > 30 || !pet.isValid() || pet.isDead() || !owner.isOnline() || owner.isDead()
+                        || !current.getWorld().equals(pet.getWorld()) || !current.getWorld().equals(owner.getWorld())) {
+                    this.cancel();
+                    return;
+                }
 
                 current.add(dir);
                 pet.getWorld().spawnParticle(Particle.FLAME, current, 4, 0.2, 0.2, 0.2, 0.02);
@@ -260,7 +272,11 @@ public class GrandFireSpiritProfile implements IPetProfile {
 
             @Override
             public void run() {
-                if (ticks++ > 40 || !pet.isValid() || !owner.isOnline()) { this.cancel(); return; }
+                if (ticks++ > 40 || !pet.isValid() || pet.isDead() || !owner.isOnline() || owner.isDead()
+                        || !current.getWorld().equals(pet.getWorld()) || !current.getWorld().equals(owner.getWorld())) {
+                    this.cancel();
+                    return;
+                }
 
                 current.add(dir.clone().multiply(1.5)); // Rớt nhanh
 

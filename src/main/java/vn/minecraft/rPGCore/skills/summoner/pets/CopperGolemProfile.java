@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public class CopperGolemProfile implements IPetProfile, Listener {
+    private static boolean isReflecting = false;
 
     public CopperGolemProfile() {
         Bukkit.getPluginManager().registerEvents(this, RPGCore.getInstance());
@@ -47,6 +48,7 @@ public class CopperGolemProfile implements IPetProfile, Listener {
             @Override
             public void run() {
                 if (ticks >= 60 || golem.isDead() || !golem.isValid()) {
+                    golem.removeMetadata("Golem_Reflect_Active", RPGCore.getInstance());
                     this.cancel();
                     return;
                 }
@@ -76,6 +78,16 @@ public class CopperGolemProfile implements IPetProfile, Listener {
         pet.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 999999, 255, false, false));
         pet.setCollidable(false);
 
+        if (!pet.hasMetadata("Summoner_Pet")) {
+            pet.setMetadata("Summoner_Pet", new FixedMetadataValue(RPGCore.getInstance(), owner.getUniqueId().toString()));
+        }
+        if (!pet.hasMetadata("Pet_Type")) {
+            pet.setMetadata("Pet_Type", new FixedMetadataValue(RPGCore.getInstance(), getId()));
+        }
+        if (!pet.hasMetadata("Summon_Level")) {
+            pet.setMetadata("Summon_Level", new FixedMetadataValue(RPGCore.getInstance(), level));
+        }
+
         RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
         double weaponDmgBonus = 0;
         if (rpgOwner != null) {
@@ -95,7 +107,15 @@ public class CopperGolemProfile implements IPetProfile, Listener {
             int timer = 0;
             @Override
             public void run() {
-                if (pet.isDead() || !pet.isValid()) { this.cancel(); return; }
+                if (pet.isDead() || !pet.isValid() || !owner.isOnline()) {
+                    pet.removeMetadata("Golem_Reflect_Active", RPGCore.getInstance());
+                    this.cancel();
+                    return;
+                }
+
+                if (owner.isDead()) {
+                    return;
+                }
 
                 if (timer % 20 == 0) addRage(pet, 1);
 
@@ -106,7 +126,8 @@ public class CopperGolemProfile implements IPetProfile, Listener {
                     int count = 0;
 
                     for (org.bukkit.entity.Entity e : pet.getNearbyEntities(12, 5, 12)) {
-                        if (e instanceof Mob && e != owner && !e.hasMetadata("Summoner_Pet")) {
+                        if (e instanceof Mob && !e.isDead() && e.isValid() && !e.hasMetadata("Summoner_Pet")
+                                && vn.minecraft.rPGCore.managers.CombatManager.canTarget(owner, e)) {
                             ((Mob) e).setTarget(pet);
                             e.setMetadata("Taunted_By_Golem", new FixedMetadataValue(RPGCore.getInstance(), pet.getUniqueId().toString()));
                             count++;
@@ -120,7 +141,11 @@ public class CopperGolemProfile implements IPetProfile, Listener {
     }
 
     public static void addRage(LivingEntity golem, int amount) {
-        if (golem.hasMetadata("Golem_Reflect_Active")) return;
+        if (golem.hasMetadata("Golem_Reflect_Active") && !golem.getMetadata("Golem_Reflect_Active").isEmpty()) {
+            long expire = golem.getMetadata("Golem_Reflect_Active").get(0).asLong();
+            if (System.currentTimeMillis() < expire) return;
+            golem.removeMetadata("Golem_Reflect_Active", RPGCore.getInstance());
+        }
 
         int currentRage = golem.hasMetadata("Golem_Rage") ? golem.getMetadata("Golem_Rage").get(0).asInt() : 0;
         currentRage += amount;
@@ -142,15 +167,23 @@ public class CopperGolemProfile implements IPetProfile, Listener {
         if (event.isCancelled() || !(event.getEntity() instanceof LivingEntity)) return;
         LivingEntity victim = (LivingEntity) event.getEntity();
 
-        if (!victim.hasMetadata("Pet_Type") || !victim.getMetadata("Pet_Type").get(0).asString().equals("CopperGolem")) return;
+        if (!victim.hasMetadata("Pet_Type") || victim.getMetadata("Pet_Type").isEmpty()
+                || !victim.getMetadata("Pet_Type").get(0).asString().equals("CopperGolem")) return;
 
-        // ==========================================
-        // [FIX LỖI 1]: XÓA I-FRAMES (Cho phép nhận sát thương liên tục từ Mưa Tên, Liên Hoàn Tên)
-        // ==========================================
-        victim.setNoDamageTicks(0);
+        // Chỉ xóa i-frames với đòn đánh từ entity để tránh lửa/độc/lava rút 20 tick/giây
+        if (event instanceof EntityDamageByEntityEvent) {
+            victim.setNoDamageTicks(0);
+        }
 
         double realIncomingDamage = event.getDamage();
         LivingEntity attacker = null;
+        Player owner = null;
+
+        if (victim.hasMetadata("Summoner_Pet") && !victim.getMetadata("Summoner_Pet").isEmpty()) {
+            try {
+                owner = Bukkit.getPlayer(UUID.fromString(victim.getMetadata("Summoner_Pet").get(0).asString()));
+            } catch (IllegalArgumentException ignored) {}
+        }
 
         if (event instanceof EntityDamageByEntityEvent) {
             EntityDamageByEntityEvent edbe = (EntityDamageByEntityEvent) event;
@@ -165,52 +198,64 @@ public class CopperGolemProfile implements IPetProfile, Listener {
             }
         }
 
+        boolean canReflect = !isReflecting
+                && attacker != null
+                && !attacker.equals(victim)
+                && attacker.isValid() && !attacker.isDead()
+                && attacker.getWorld().equals(victim.getWorld())
+                && owner != null && owner.isOnline() && !owner.isDead()
+                && vn.minecraft.rPGCore.managers.CombatManager.canTarget(owner, attacker);
+
         // 3.1. KHIÊN GAI (ACTIVE): GIẢM 95% DMG & PHẢN ST THEO CẤP ĐỘ
-        if (victim.hasMetadata("Golem_Reflect_Active")) {
+        if (victim.hasMetadata("Golem_Reflect_Active") && !victim.getMetadata("Golem_Reflect_Active").isEmpty()) {
             long expire = victim.getMetadata("Golem_Reflect_Active").get(0).asLong();
             if (System.currentTimeMillis() < expire) {
                 event.setDamage(realIncomingDamage * 0.05);
 
-                if (attacker != null) {
-                    // Lấy Cấp độ của Golem để tính % phản sát thương
+                if (canReflect) {
                     int petLevel = 1;
-                    if (victim.hasMetadata("Summon_Level")) {
+                    if (victim.hasMetadata("Summon_Level") && !victim.getMetadata("Summon_Level").isEmpty()) {
                         petLevel = victim.getMetadata("Summon_Level").get(0).asInt();
                     }
-
-                    // Công thức: Cấp 1 = 1.1x (110%), Cấp 10 = 2.0x (200%)
                     double reflectMultiplier = 1.0 + (petLevel * 0.1);
                     double reflectDmg = realIncomingDamage * reflectMultiplier;
 
-                    attacker.setNoDamageTicks(0);
-                    attacker.damage(reflectDmg);
-
-//                    if (victim.hasMetadata("Summoner_Pet")) {
-//                        String ownerUUID = victim.getMetadata("Summoner_Pet").get(0).asString();
-//                        Player owner = Bukkit.getPlayer(UUID.fromString(ownerUUID));
-//                        if (owner != null && owner.isOnline()) {
-//                            owner.sendMessage("§e[Debug] Khiên Golem (Lv." + petLevel + ") vừa phản §c" + String.format("%.1f", reflectDmg) + " DMG §evào " + attacker.getName() + " §7(" + (int)(reflectMultiplier * 100) + "%)");
-//                        }
-//                    }
+                    isReflecting = true;
+                    owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                    try {
+                        vn.minecraft.rPGCore.managers.CombatManager.applySkillDamage(owner, attacker, reflectDmg);
+                    } finally {
+                        owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                        isReflecting = false;
+                    }
                 }
                 victim.getWorld().playSound(victim.getLocation(), Sound.ENCHANT_THORNS_HIT, 1.0f, 0.8f);
                 return;
+            } else {
+                victim.removeMetadata("Golem_Reflect_Active", RPGCore.getInstance());
             }
         }
 
-        // 3.2. NỘI TẠI (PASSIVE): LUÔN TỰ ĐỘNG PHẢN LẠI 10% SÁT THƯƠNG
+        // 3.2. NỘI TẠI (PASSIVE): PHẢN 10% SÁT THƯƠNG
         event.setDamage(realIncomingDamage);
-        if (attacker != null) {
+        if (canReflect) {
             double passiveReflect = realIncomingDamage * 0.10;
             if (passiveReflect > 0) {
-                attacker.setNoDamageTicks(0);
-                attacker.damage(passiveReflect); // TRUE DAMAGE
+                isReflecting = true;
+                owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                try {
+                    vn.minecraft.rPGCore.managers.CombatManager.applySkillDamage(owner, attacker, passiveReflect);
+                } finally {
+                    owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                    isReflecting = false;
+                }
             }
         }
 
-        // 3.3. TÍCH NỘ
+        // 3.3. TÍCH NỘ (so đúng UUID Golem đang khiêu khích)
         int rageGain = 1;
-        if (attacker != null && attacker.hasMetadata("Taunted_By_Golem")) {
+        if (attacker != null && attacker.hasMetadata("Taunted_By_Golem") && !attacker.getMetadata("Taunted_By_Golem").isEmpty()
+                && attacker.getMetadata("Taunted_By_Golem").get(0).asString().equals(victim.getUniqueId().toString())) {
             rageGain = 2;
         }
         addRage(victim, rageGain);
@@ -222,5 +267,29 @@ public class CopperGolemProfile implements IPetProfile, Listener {
     public void onDeath(Player owner, LivingEntity pet) {
         pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 1.0f, 0.8f);
         pet.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, pet.getLocation().add(0, 1, 0), 50, 0.5, 0.5, 0.5, 0, Material.COPPER_BLOCK.createBlockData());
+    }
+    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+    public void onPetHitOwner(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player)) return;
+        Player victim = (Player) event.getEntity();
+
+        org.bukkit.entity.Entity damager = event.getDamager();
+        if (damager instanceof org.bukkit.entity.Projectile) {
+            Object shooter = ((org.bukkit.entity.Projectile) damager).getShooter();
+            if (shooter instanceof org.bukkit.entity.Entity) {
+                damager = (org.bukkit.entity.Entity) shooter;
+            }
+        }
+
+        if (!damager.hasMetadata("Pet_Type") || damager.getMetadata("Pet_Type").isEmpty()
+                || !damager.getMetadata("Pet_Type").get(0).asString().equals(getId())) return;
+        if (!damager.hasMetadata("Summoner_Pet") || damager.getMetadata("Summoner_Pet").isEmpty()) return;
+
+        if (damager.getMetadata("Summoner_Pet").get(0).asString().equals(victim.getUniqueId().toString())) {
+            event.setCancelled(true);
+            if (damager instanceof org.bukkit.entity.Mob) {
+                ((org.bukkit.entity.Mob) damager).setTarget(null);
+            }
+        }
     }
 }

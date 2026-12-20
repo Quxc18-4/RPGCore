@@ -115,6 +115,7 @@ public class GrandLightSpiritProfile implements IPetProfile {
             public void run() {
                 if (!pet.isValid() || pet.isDead() || !owner.isOnline()
                         || pet.hasMetadata("GrandLight_Sacrificed")) {
+                    LightSpiritProfile.clearActiveMetaIfMatch(owner, pet, plugin);
                     owner.removeMetadata(META_IMMUNITY_ACTIVE, plugin);
                     if (!owner.isOnline()) {
                         clearEmergencyShield(owner, plugin);

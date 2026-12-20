@@ -97,6 +97,7 @@ public class LightSpiritProfile implements IPetProfile {
                         || pet.hasMetadata("Light_Evolved")
                         || pet.hasMetadata("Light_Sacrificed")
                         || pet.hasMetadata("Light_Expired")) {
+                    clearActiveMetaIfMatch(owner, pet, plugin);
                     this.cancel();
                     return;
                 }
@@ -288,7 +289,7 @@ public class LightSpiritProfile implements IPetProfile {
     }
 
     public static void clearActiveMetaIfMatch(Player owner, Entity pet, RPGCore plugin) {
-        if (!owner.hasMetadata(SummonLightSpiritSkill.META_ACTIVE_ALLAY)) return;
+        if (owner == null || pet == null || !owner.hasMetadata(SummonLightSpiritSkill.META_ACTIVE_ALLAY)) return;
         List<MetadataValue> meta = owner.getMetadata(SummonLightSpiritSkill.META_ACTIVE_ALLAY);
         if (meta != null && !meta.isEmpty() && meta.get(0).asString().equals(pet.getUniqueId().toString())) {
             owner.removeMetadata(SummonLightSpiritSkill.META_ACTIVE_ALLAY, plugin);

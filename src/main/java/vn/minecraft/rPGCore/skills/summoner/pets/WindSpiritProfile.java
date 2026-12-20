@@ -150,7 +150,8 @@ public class WindSpiritProfile implements IPetProfile, Listener {
                 }
 
                 // 3. XẢ ĐẠN
-                if (target != null && !pet.isOnGround()) {
+                if (target != null && petOwner != null && petOwner.isOnline()
+                        && target.getWorld().equals(pet.getWorld()) && !pet.isOnGround()) {
                     if (shootCooldown <= 0) {
                         org.bukkit.Location startLoc = pet.getLocation().add(0, pet.getHeight() / 2, 0);
                         org.bukkit.Location targetLoc = target.getLocation().add(0, target.getHeight() / 2, 0);
@@ -168,10 +169,15 @@ public class WindSpiritProfile implements IPetProfile, Listener {
                             }
 
                             if (isEnhanced) {
-                                org.bukkit.entity.WindCharge wc = pet.launchProjectile(org.bukkit.entity.WindCharge.class, dir.multiply(1.5));
-                                wc.setMetadata("Pet_Projectile", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                wc.setMetadata("Enhanced_WindCharge", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                pet.setMetadata("Breeze_Enhanced_CD", new FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis()));
+                                pet.setMetadata("Bypass_Vanilla_Check", new FixedMetadataValue(RPGCore.getInstance(), true));
+                                try {
+                                    org.bukkit.entity.WindCharge wc = pet.launchProjectile(org.bukkit.entity.WindCharge.class, dir.multiply(1.5));
+                                    wc.setMetadata("Pet_Projectile", new FixedMetadataValue(RPGCore.getInstance(), true));
+                                    wc.setMetadata("Enhanced_WindCharge", new FixedMetadataValue(RPGCore.getInstance(), true));
+                                    pet.setMetadata("Breeze_Enhanced_CD", new FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis()));
+                                } finally {
+                                    pet.removeMetadata("Bypass_Vanilla_Check", RPGCore.getInstance());
+                                }
 
                                 pet.getWorld().spawnParticle(Particle.GUST, startLoc, 3, 0.3, 0.3, 0.3, 0.05);
                                 pet.getWorld().playSound(startLoc, Sound.ENTITY_BREEZE_SHOOT, 1.5f, 0.5f);
@@ -185,11 +191,12 @@ public class WindSpiritProfile implements IPetProfile, Listener {
 
                                 if (petOwner != null && petOwner.isOnline()) {
                                     RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(petOwner.getUniqueId());
-                                    double finalDmg = CombatManager.calculatePetDamage(petOwner, rpgOwner, pet, target, 0);
-
-                                    petOwner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                    CombatManager.applySkillDamage(petOwner, target, finalDmg);
-                                    petOwner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                                    if (rpgOwner != null) {
+                                        double finalDmg = CombatManager.calculatePetDamage(petOwner, rpgOwner, pet, target, 0);
+                                        petOwner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                                        CombatManager.applySkillDamage(petOwner, target, finalDmg);
+                                        petOwner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                                    }
                                 }
                             }
                             shootCooldown = attackSpeed;
@@ -241,6 +248,9 @@ public class WindSpiritProfile implements IPetProfile, Listener {
             if (event.getEntity().getShooter() instanceof LivingEntity) {
                 LivingEntity shooter = (LivingEntity) event.getEntity().getShooter();
                 if (shooter.hasMetadata("Pet_Type") && shooter.getMetadata("Pet_Type").get(0).asString().equals("WindSpirit")) {
+                    if (shooter.hasMetadata("Bypass_Vanilla_Check")) {
+                        return;
+                    }
                     if (!event.getEntity().hasMetadata("Pet_Projectile")) {
                         event.setCancelled(true);
                         event.getEntity().remove();
@@ -255,63 +265,60 @@ public class WindSpiritProfile implements IPetProfile, Listener {
     // ==========================================
     @EventHandler
     public void onWindChargeHit(ProjectileHitEvent event) {
-        if (event.getEntity().hasMetadata("Enhanced_WindCharge")) {
-            event.setCancelled(true);
-            org.bukkit.entity.Projectile proj = event.getEntity();
-            org.bukkit.Location hitLoc = proj.getLocation();
+        if (!event.getEntity().hasMetadata("Enhanced_WindCharge")) return;
+        event.setCancelled(true);
+        org.bukkit.entity.Projectile proj = event.getEntity();
+        org.bukkit.Location hitLoc = proj.getLocation();
 
-            // Tìm chủ nhân để tính sát thương
-            LivingEntity pet = null;
-            if (proj.getShooter() instanceof LivingEntity) {
-                pet = (LivingEntity) proj.getShooter();
-            }
-            proj.remove();
+        LivingEntity pet = (proj.getShooter() instanceof LivingEntity) ? (LivingEntity) proj.getShooter() : null;
+        proj.remove();
 
-            Player owner = null;
-            RPGPlayer rpgOwner = null;
-            if (pet != null && pet.hasMetadata("Summoner_Pet")) {
-                String ownerId = pet.getMetadata("Summoner_Pet").get(0).asString();
-                owner = Bukkit.getPlayer(UUID.fromString(ownerId));
+        Player owner = null;
+        RPGPlayer rpgOwner = null;
+        if (pet != null && pet.hasMetadata("Summoner_Pet") && !pet.getMetadata("Summoner_Pet").isEmpty()) {
+            try {
+                owner = Bukkit.getPlayer(UUID.fromString(pet.getMetadata("Summoner_Pet").get(0).asString()));
                 if (owner != null) {
                     rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
                 }
-            }
+            } catch (IllegalArgumentException ignored) {}
+        }
 
-            if (event.getHitEntity() != null) {
-                proj.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, hitLoc, 1);
-                proj.getWorld().playSound(hitLoc, Sound.ENTITY_BREEZE_WIND_BURST, 1.0f, 1.0f);
+        if (event.getHitEntity() != null) {
+            proj.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, hitLoc, 1);
+            proj.getWorld().playSound(hitLoc, Sound.ENTITY_BREEZE_WIND_BURST, 1.0f, 1.0f);
 
+            if (owner != null && owner.isOnline() && rpgOwner != null && pet != null) {
                 for (org.bukkit.entity.Entity e : proj.getWorld().getNearbyEntities(hitLoc, 4.0, 4.0, 4.0)) {
-                    if (e instanceof LivingEntity && !e.hasMetadata("Summoner_Pet") && !(e instanceof Player)) {
+                    if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
                         LivingEntity target = (LivingEntity) e;
-                        Vector push = e.getLocation().toVector().subtract(hitLoc.toVector()).normalize().multiply(1.5).setY(0.5);
+                        Vector diff = e.getLocation().toVector().subtract(hitLoc.toVector());
+                        Vector push = diff.lengthSquared() > 0.0001
+                                ? diff.normalize().multiply(1.5).setY(0.5)
+                                : new Vector(0, 0.5, 0);
                         e.setVelocity(push);
 
-                        // [MỚI]: Gây 140% Sát thương trực tiếp
-                        if (owner != null && rpgOwner != null) {
-                            double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0) * 1.4;
-                            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                            CombatManager.applySkillDamage(owner, target, finalDmg);
-                            owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                        }
+                        double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0) * 1.4;
+                        owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                        CombatManager.applySkillDamage(owner, target, finalDmg);
+                        owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
                     }
                 }
-            } else if (event.getHitBlock() != null) {
-                proj.getWorld().spawnParticle(Particle.CLOUD, hitLoc, 50, 2.0, 0.5, 2.0, 0.2);
-                proj.getWorld().playSound(hitLoc, Sound.ENTITY_BREEZE_WIND_BURST, 1.0f, 0.5f);
+            }
+        } else if (event.getHitBlock() != null) {
+            proj.getWorld().spawnParticle(Particle.CLOUD, hitLoc, 50, 2.0, 0.5, 2.0, 0.2);
+            proj.getWorld().playSound(hitLoc, Sound.ENTITY_BREEZE_WIND_BURST, 1.0f, 0.5f);
 
+            if (owner != null && owner.isOnline() && rpgOwner != null && pet != null) {
                 for (org.bukkit.entity.Entity e : proj.getWorld().getNearbyEntities(hitLoc, 3.0, 3.0, 3.0)) {
-                    if (e instanceof LivingEntity && !e.hasMetadata("Summoner_Pet") && !(e instanceof Player)) {
+                    if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
                         LivingEntity target = (LivingEntity) e;
                         e.setVelocity(new Vector(0, 1.2, 0));
 
-                        // [MỚI]: Gây 140% Sát thương trực tiếp
-                        if (owner != null && rpgOwner != null) {
-                            double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0) * 1.4;
-                            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                            CombatManager.applySkillDamage(owner, target, finalDmg);
-                            owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                        }
+                        double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0) * 1.4;
+                        owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                        CombatManager.applySkillDamage(owner, target, finalDmg);
+                        owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
                     }
                 }
             }
@@ -320,31 +327,33 @@ public class WindSpiritProfile implements IPetProfile, Listener {
 
     @EventHandler
     public void onWindChargeDamage(EntityDamageByEntityEvent event) {
-        if (event.getDamager().hasMetadata("Pet_Projectile")) {
-            event.setCancelled(true);
+        if (!event.getDamager().hasMetadata("Pet_Projectile")) return;
+        event.setCancelled(true);
 
-            // Cản những sát thương rác còn sót lại
-            if (event.getEntity() instanceof LivingEntity) {
-                LivingEntity target = (LivingEntity) event.getEntity();
-                org.bukkit.entity.Projectile proj = (org.bukkit.entity.Projectile) event.getDamager();
-                LivingEntity pet = (LivingEntity) proj.getShooter();
+        if (!(event.getEntity() instanceof LivingEntity) || !(event.getDamager() instanceof org.bukkit.entity.Projectile)) return;
+        org.bukkit.entity.Projectile proj = (org.bukkit.entity.Projectile) event.getDamager();
+        if (!(proj.getShooter() instanceof LivingEntity)) return;
 
-                if (target instanceof Player) return;
+        LivingEntity pet = (LivingEntity) proj.getShooter();
+        // Chỉ xử lý đạn thường của chính WindSpirit (không chạm vào BlackHole_Seed hay Enhanced_WindCharge)
+        if (!pet.hasMetadata("Pet_Type") || pet.getMetadata("Pet_Type").isEmpty()
+                || !"WindSpirit".equals(pet.getMetadata("Pet_Type").get(0).asString())) return;
+        if (proj.hasMetadata("Enhanced_WindCharge") || proj.hasMetadata("BlackHole_Seed")) return;
 
-                if (pet != null && pet.hasMetadata("Summoner_Pet") && !proj.hasMetadata("Enhanced_WindCharge")) {
-                    String ownerId = pet.getMetadata("Summoner_Pet").get(0).asString();
-                    Player owner = Bukkit.getPlayer(UUID.fromString(ownerId));
+        LivingEntity target = (LivingEntity) event.getEntity();
+        if (!pet.hasMetadata("Summoner_Pet") || pet.getMetadata("Summoner_Pet").isEmpty()) return;
 
-                    if (owner != null) {
-                        RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
-                        double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
-
-                        owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                        CombatManager.applySkillDamage(owner, target, finalDmg);
-                        owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                    }
+        try {
+            Player owner = Bukkit.getPlayer(UUID.fromString(pet.getMetadata("Summoner_Pet").get(0).asString()));
+            if (owner != null && owner.isOnline() && CombatManager.canTarget(owner, target)) {
+                RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
+                if (rpgOwner != null) {
+                    double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
+                    owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
+                    CombatManager.applySkillDamage(owner, target, finalDmg);
+                    owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
                 }
             }
-        }
+        } catch (IllegalArgumentException ignored) {}
     }
 }

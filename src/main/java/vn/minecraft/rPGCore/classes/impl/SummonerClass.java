@@ -500,7 +500,7 @@ public class SummonerClass extends RPGClass {
         return true;
     }
 
-    private List<LivingEntity> pruneOwnerTargets(Player owner, boolean clearAggroForRemoved) {
+    public List<LivingEntity> pruneOwnerTargets(Player owner, boolean clearAggroForRemoved) {
         UUID ownerId = owner.getUniqueId();
         RPGCore plugin = RPGCore.getInstance();
         LinkedList<TargetRecord> records = targetStacks.get(ownerId);
@@ -531,6 +531,8 @@ public class SummonerClass extends RPGClass {
 
             if (expired || invalidEntity || outOfRange || playerRespawnedOrOffline) {
                 it.remove();
+                vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager
+                        .clearDefendIfMatch(owner, rec.targetId);
                 if (ent instanceof LivingEntity) {
                     ent.removeMetadata(markKey, plugin);
                     removedTargets.add((LivingEntity) ent);
@@ -559,6 +561,7 @@ public class SummonerClass extends RPGClass {
         if (owner == null) return;
         targetStacks.remove(owner.getUniqueId());
         owner.removeMetadata("Summoner_Target_Stack", RPGCore.getInstance());
+        vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.clearDefendTarget(owner); // <-- thêm dòng này
     }
 
     private void assignPetsToTargets(Player owner, List<LivingEntity> activeTargets) {

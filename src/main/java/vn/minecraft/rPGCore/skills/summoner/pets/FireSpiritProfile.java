@@ -75,6 +75,13 @@ public class FireSpiritProfile implements IPetProfile {
                     return;
                 }
 
+                if (owner.isDead()) {
+                    if (pet instanceof org.bukkit.entity.Mob) {
+                        ((org.bukkit.entity.Mob) pet).setTarget(null);
+                    }
+                    return;
+                }
+
                 // 1. Kìm chân xuống đất
                 if (!pet.isOnGround() && pet.getLocation().getBlock().getRelative(org.bukkit.block.BlockFace.DOWN).getType().isAir()) {
                     pet.setVelocity(pet.getVelocity().setY(-0.3));
@@ -126,31 +133,34 @@ public class FireSpiritProfile implements IPetProfile {
                 } else {
                     LivingEntity targetToShoot = SummonPetManager.getSmartTarget(owner);
 
-                    if (targetToShoot != null) {
-                        // [BỔ SUNG]: THÊM KHỐI CHẶN KHOẢNG CÁCH NÀY VÀO
-                        if (!targetToShoot.getWorld().equals(pet.getWorld()) || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0 || !pet.hasLineOfSight(targetToShoot)) {
-                            return; // Nếu xa quá hoặc bị khuất tường -> Ngừng bắn, chờ chủ tới gần
+                    if (targetToShoot == null) {
+                        if (pet instanceof org.bukkit.entity.Mob) {
+                            ((org.bukkit.entity.Mob) pet).setTarget(null);
                         }
-
-                        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.2f, 1.5f);
-
-                        Location shootLoc = pet.getLocation().add(0, pet.getHeight() / 2, 0);
-                        Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2, 0);
-
-                        // Vector hướng thẳng vào mục tiêu
-                        Vector centerDir = targetCenter.toVector().subtract(shootLoc.toVector()).normalize().multiply(1.0);
-
-                        // Bẻ vector sang trái 15 độ và phải 15 độ
-                        Vector leftDir = rotateVectorAroundY(centerDir, -15);
-                        Vector rightDir = rotateVectorAroundY(centerDir, 15);
-
-                        // Bắn 3 viên đạn tàng hình (Mỗi viên gây 33% dmg)
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, centerDir);
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, leftDir);
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rightDir);
-
-                        attackCooldown = 40;
+                        return;
                     }
+
+                    if (!targetToShoot.getWorld().equals(pet.getWorld())
+                            || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0
+                            || !pet.hasLineOfSight(targetToShoot)) {
+                        return;
+                    }
+
+                    Location shootLoc = pet.getLocation().add(0, pet.getHeight() / 2, 0);
+                    Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2, 0);
+                    Vector diff = targetCenter.toVector().subtract(shootLoc.toVector());
+                    if (diff.lengthSquared() <= 0.0001) return;
+
+                    pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.2f, 1.5f);
+                    Vector centerDir = diff.normalize().multiply(1.0);
+                    Vector leftDir = rotateVectorAroundY(centerDir, -15);
+                    Vector rightDir = rotateVectorAroundY(centerDir, 15);
+
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, centerDir);
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, leftDir);
+                    shootCustomFireball(owner, rpgOwner, pet, shootLoc, rightDir);
+
+                    attackCooldown = 40;
                 }
             }
         }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
@@ -178,7 +188,8 @@ public class FireSpiritProfile implements IPetProfile {
 
             @Override
             public void run() {
-                if (ticks++ > 30 || !pet.isValid() || !owner.isOnline()) { // Bay tối đa 30 block/tick
+                if (ticks++ > 30 || !pet.isValid() || pet.isDead() || !owner.isOnline() || owner.isDead()
+                        || !current.getWorld().equals(pet.getWorld()) || !current.getWorld().equals(owner.getWorld())) {
                     this.cancel();
                     return;
                 }
