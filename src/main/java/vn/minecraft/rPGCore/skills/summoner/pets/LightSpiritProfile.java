@@ -1,7 +1,6 @@
 package vn.minecraft.rPGCore.skills.summoner.pets;
 
 import org.bukkit.Color;
-import org.bukkit.EntityEffect;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -229,7 +228,7 @@ public class LightSpiritProfile implements IPetProfile {
         int tier = getAllayLevel(pet);
         int chancePct = (int) Math.round(SummonLightSpiritSkill.getDeathDefyChance(tier) * 100.0);
         player.playSound(pet.getLocation(), Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 0.8f, 1.4f);
-        player.sendMessage("§eTinh Linh Ánh Sáng §6[Cấp " + tier + "/5] §7— Tỉ lệ đỡ mạng hiện tại: §e" + chancePct + "%§7.");
+        player.sendMessage("§eTinh Linh Ánh Sáng §7— Tỉ lệ thế mạng hiện tại: §e" + chancePct + "%§7.");
     }
 
     // ==========================================
@@ -244,7 +243,6 @@ public class LightSpiritProfile implements IPetProfile {
     public static void applyTotemSave(Player player, double targetHp, double maxHp) {
         player.setHealth(Math.min(maxHp, Math.max(1.0, targetHp)));
         player.setFireTicks(0);
-        player.playEffect(EntityEffect.PROTECTED_FROM_DEATH);
         player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, player.getLocation().add(0, 1.0, 0), 45, 0.6, 0.8, 0.6, 0.2);
         player.getWorld().playSound(player.getLocation(), Sound.ITEM_TOTEM_USE, 0.9f, 1.1f);
     }
@@ -269,8 +267,13 @@ public class LightSpiritProfile implements IPetProfile {
         return false;
     }
 
-    public static void updateDisplayName(LivingEntity pet, int allayLevel, int remainingSeconds) {
-        pet.setCustomName("§eTinh Linh Ánh Sáng §6[★" + allayLevel + "/5] §7(" + remainingSeconds + "s)");
+    public static void updateDisplayName(LivingEntity pet, int allayTier, int remainingSec) {
+        int skillLevel = 1;
+        if (pet.hasMetadata("Summon_Level") && !pet.getMetadata("Summon_Level").isEmpty()) {
+            skillLevel = pet.getMetadata("Summon_Level").get(0).asInt();
+        }
+        String stars = SummonLightSpiritSkill.getTierStars(allayTier);
+        pet.setCustomName("§eTinh Linh Ánh Sáng §7[LV. " + skillLevel + "] " + stars + " §7(" + Math.max(0, remainingSec) + "s)");
         pet.setCustomNameVisible(true);
     }
 

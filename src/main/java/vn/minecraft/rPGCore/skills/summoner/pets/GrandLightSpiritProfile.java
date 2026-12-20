@@ -116,6 +116,9 @@ public class GrandLightSpiritProfile implements IPetProfile {
                 if (!pet.isValid() || pet.isDead() || !owner.isOnline()
                         || pet.hasMetadata("GrandLight_Sacrificed")) {
                     owner.removeMetadata(META_IMMUNITY_ACTIVE, plugin);
+                    if (!owner.isOnline()) {
+                        clearEmergencyShield(owner, plugin);
+                    }
                     this.cancel();
                     return;
                 }
@@ -186,7 +189,7 @@ public class GrandLightSpiritProfile implements IPetProfile {
                     new FixedMetadataValue(plugin, System.currentTimeMillis() + IMMUNITY_COOLDOWN_MS)
             );
 
-            owner.sendMessage("§6§l[Thánh Quang Miễn Nhiễm] §fNgăn chặn tử vong và hồi §a30% HP tối đa§f! §7(Hồi lại sau 30s)");
+            owner.sendMessage("§6§l[Thánh Quang Miễn Nhiễm] §fNgăn chặn tử vong và hồi §a30% Máu tối đa§f! §7(Hồi lại sau 30s)");
             return true;
         }
 
@@ -215,7 +218,9 @@ public class GrandLightSpiritProfile implements IPetProfile {
 
     @Override
     public void onOwnerDeath(Player owner, RPGPlayer rpgOwner, LivingEntity pet) {
-        owner.removeMetadata(META_IMMUNITY_ACTIVE, RPGCore.getInstance());
+        RPGCore plugin = RPGCore.getInstance();
+        owner.removeMetadata(META_IMMUNITY_ACTIVE, plugin);
+        clearEmergencyShield(owner, plugin);
     }
 
     @Override
@@ -257,7 +262,14 @@ public class GrandLightSpiritProfile implements IPetProfile {
     public void onInteract(Player player, LivingEntity pet, ItemStack item) {
         boolean ready = player.hasMetadata(META_IMMUNITY_ACTIVE);
         long cdLeft = Math.max(0L, getLongMeta(player, META_IMMUNITY_CD) - System.currentTimeMillis());
-        String status = ready ? "§aSẵn sàng" : "§7Hồi sau " + String.format("%.1f", cdLeft / 1000.0) + "s";
+        String status;
+        if (ready) {
+            status = "§aSẵn sàng";
+        } else if (cdLeft <= 0L) {
+            status = "§eĐang kích hoạt lại...";
+        } else {
+            status = "§7Hồi sau " + String.format("%.1f", cdLeft / 1000.0) + "s";
+        }
         player.playSound(pet.getLocation(), Sound.ENTITY_ALLAY_AMBIENT_WITH_ITEM, 0.9f, 1.0f);
         player.sendMessage("§6§lĐại Tinh Linh Ánh Sáng §7— Miễn nhiễm: " + status);
     }
@@ -319,7 +331,7 @@ public class GrandLightSpiritProfile implements IPetProfile {
             owner.setMetadata(META_IMMUNITY_ACTIVE, new FixedMetadataValue(plugin, true));
             owner.getWorld().spawnParticle(Particle.END_ROD, owner.getLocation().add(0, 1.2, 0), 18, 0.5, 0.6, 0.5, 0.04);
             owner.playSound(owner.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.5f, 1.7f);
-            owner.sendMessage("§6§l[Thánh Quang Miễn Nhiễm] §fĐã sẵn sàng ngăn chặn 1 lần tử vong và hồi §a30% Max HP§f!");
+            owner.sendMessage("§6§l[Thánh Quang Miễn Nhiễm] §fĐã sẵn sàng ngăn chặn 1 lần tử vong và hồi §a30% Máu tối đa§f!");
         }
     }
 
@@ -335,8 +347,8 @@ public class GrandLightSpiritProfile implements IPetProfile {
 
         double shieldValue = ownerMaxHp * SHIELD_HP_RATIO;
 
-        // Xóa phần khiên ánh sáng cũ nếu còn tồn tại trước khi tính mới
-        cancelExistingLightShield(owner, plugin);
+        // Dọn khiên ánh sáng cũ (nếu còn) trước khi tính lượng cộng thêm
+        clearEmergencyShield(owner, plugin);
 
         double currentShield = getDoubleMeta(owner, "RPG_Absorption_Shield");
         // Khớp trần 100% Max HP hiện tại trong RegenTask.java để actualAdded luôn chính xác khi hết 4s
@@ -348,7 +360,7 @@ public class GrandLightSpiritProfile implements IPetProfile {
         owner.getWorld().playSound(owner.getLocation(), Sound.ITEM_TOTEM_USE, 0.5f, 1.6f);
 
         if (actualAdded <= 0.0) {
-            owner.sendMessage("§6§l[Phước Lành Hộ Thể] §fĐã thanh tẩy hiệu ứng xấu! §7(Khiên Ảo đã đầy)");
+            owner.sendMessage("§6§l[Phước Lành Hộ Thể] §fĐã thanh tẩy hiệu ứng xấu!");
             return;
         }
 
@@ -359,32 +371,19 @@ public class GrandLightSpiritProfile implements IPetProfile {
         BukkitRunnable expireTask = new BukkitRunnable() {
             @Override
             public void run() {
-                if (!owner.isOnline()) return;
-                double added = getDoubleMeta(owner, "Light_Shield_Amount");
-                double cur = getDoubleMeta(owner, "RPG_Absorption_Shield");
-                double remaining = Math.max(0.0, cur - added);
-
-                owner.removeMetadata("Light_Shield_Amount", plugin);
-                owner.removeMetadata("Light_Shield_Task", plugin);
-
-                if (remaining <= 0.0) {
-                    owner.removeMetadata("RPG_Absorption_Shield", plugin);
-                    if (!owner.hasMetadata("Resonance_Stats")) {
-                        owner.removeMetadata("Hard_Shield_Active", plugin);
-                    }
-                } else {
-                    owner.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(plugin, remaining));
-                }
+                clearEmergencyShield(owner, plugin);
             }
         };
         expireTask.runTaskLater(plugin, SHIELD_DURATION_TICKS);
         owner.setMetadata("Light_Shield_Task", new FixedMetadataValue(plugin, expireTask));
 
         owner.sendMessage("§6§l[Phước Lành Hộ Thể] §fNhận §e+" + (int) actualAdded
-                + " Khiên Ảo (20% Max HP, 4s) §fvà thanh tẩy hiệu ứng xấu! §7(CD 60s)");
+                + " Giáp Ảo (Duy trì 4s) §fvà thanh tẩy hiệu ứng xấu! §7(Hồi chiêu: 60s)");
     }
 
-    private void cancelExistingLightShield(Player owner, RPGCore plugin) {
+    public static void clearEmergencyShield(Player owner, RPGCore plugin) {
+        if (owner == null) return;
+
         if (owner.hasMetadata("Light_Shield_Task")) {
             List<MetadataValue> taskMeta = owner.getMetadata("Light_Shield_Task");
             if (taskMeta != null && !taskMeta.isEmpty() && taskMeta.get(0).value() instanceof BukkitRunnable) {
@@ -396,8 +395,17 @@ public class GrandLightSpiritProfile implements IPetProfile {
         double oldAmount = getDoubleMeta(owner, "Light_Shield_Amount");
         if (oldAmount > 0.0) {
             double cur = getDoubleMeta(owner, "RPG_Absorption_Shield");
-            owner.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(plugin, Math.max(0.0, cur - oldAmount)));
+            double remaining = Math.max(0.0, cur - oldAmount);
             owner.removeMetadata("Light_Shield_Amount", plugin);
+
+            if (remaining <= 0.0) {
+                owner.removeMetadata("RPG_Absorption_Shield", plugin);
+                if (!owner.hasMetadata("Resonance_Stats")) {
+                    owner.removeMetadata("Hard_Shield_Active", plugin);
+                }
+            } else {
+                owner.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(plugin, remaining));
+            }
         }
     }
 

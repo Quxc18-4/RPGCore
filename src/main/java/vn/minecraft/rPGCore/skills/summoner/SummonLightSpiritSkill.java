@@ -59,8 +59,8 @@ public class SummonLightSpiritSkill implements ISkill {
     public int getMaxLevel() { return 10; }
 
     /**
-     * Mana duy trì cho mỗi cấp Allay (Lv1: 65 -> Lv10: 110).
-     * Cấp 1..5 khóa (unitMana * cấp), Đại Tinh Linh (vượt cấp 5) khóa (unitMana * 6).
+     * Mana duy trì cho mỗi cấp sao vật triệu hồi (Lv1: 65 -> Lv10: 110).
+     * Cấp sao 1..5 khóa (unitMana * cấp), Đại Tinh Linh khóa (unitMana * 6).
      */
     @Override
     public double getManaCost(int level) {
@@ -68,8 +68,8 @@ public class SummonLightSpiritSkill implements ISkill {
     }
 
     /**
-     * Đã tăng cooldown so với bản cũ (18s -> 15s), nhưng giữ Lv1 < 25s
-     * để người chơi còn cửa sổ tái triệu hồi nâng cấp trước khi Allay tan biến.
+     * Cooldown 21s -> 18s (Lv1 luôn < thời lượng duy trì 25s
+     * để người chơi còn cửa sổ tái triệu hồi nâng cấp trước khi Tinh Linh tan biến).
      */
     @Override
     public long getCooldown(int level) {
@@ -86,7 +86,7 @@ public class SummonLightSpiritSkill implements ISkill {
     public Map<String, Integer> getRequiredSkills() { return new HashMap<>(); }
 
     // ==========================================
-    // HỆ SỐ DÙNG CHUNG (SINGLE SOURCE OF TRUTH)
+    // HỆ SỐ & HIỂN THỊ DÙNG CHUNG
     // ==========================================
     public static double getHealPercentPerTier(int skillLevel) {
         int clamped = Math.max(1, Math.min(10, skillLevel));
@@ -98,9 +98,22 @@ public class SummonLightSpiritSkill implements ISkill {
         return 25.0 + (clamped - 1) * (21.0 / 9.0); // Lv1: 25s -> Lv10: 46s
     }
 
-    public static double getDeathDefyChance(int allayLevel) {
-        int clamped = Math.max(1, Math.min(MAX_LIGHT_SPIRIT_TIER, allayLevel));
-        return clamped * 0.10; // Cấp 1: 10% -> Cấp 5: 50%
+    public static double getDeathDefyChance(int tier) {
+        int clamped = Math.max(1, Math.min(MAX_LIGHT_SPIRIT_TIER, tier));
+        return clamped * 0.10; // 1★: 10% -> 5★: 50%
+    }
+
+    /**
+     * Biểu thị cấp sao hiện tại của vật triệu hồi: Trắng -> Xanh lá -> Xanh dương -> Tím -> Vàng.
+     */
+    public static String getTierStars(int tier) {
+        switch (tier) {
+            case 1: return "§f★";
+            case 2: return "§a★★";
+            case 3: return "§9★★★";
+            case 4: return "§d★★★★";
+            default: return tier >= 5 ? "§e★★★★★" : "§f★";
+        }
     }
 
     public static LivingEntity getActiveAllay(Player owner) {
@@ -127,27 +140,31 @@ public class SummonLightSpiritSkill implements ISkill {
         int unitMana = (int) getManaCost(level);
 
         return Arrays.asList(
-                "§7Triệu hồi tối đa §e1 Tinh Linh Ánh Sáng§7 đi theo.",
-                "§7Tái triệu hồi để §akéo lại gần, hồi máu ngay, gia hạn",
-                "§7và §6+1 cấp độ Allay§7 (tối đa cấp 5).",
+                "§7Ngưng tụ thánh quang gọi ra Tinh Linh hộ mệnh,",
+                "§7tái triệu hồi để cường hóa và tiến hóa thành Đại Tinh Linh.",
                 "",
-                "§8▪ §fHệ phái: §aHỗ Trợ (Support) §8| §fThuộc tính: §eÁnh Sáng (Light)",
-                "§8▪ §fMana duy trì: §b" + unitMana + " x Cấp Allay §7(Cấp 1: " + unitMana + ", Cấp 5: " + (unitMana * 5) + ")",
+                "§8▪ §fHệ phái: §aHỗ Trợ",
+                "§8▪ §fThuộc tính: §eÁnh Sáng",
                 "",
-                "§e[Tinh Linh Ánh Sáng — Cấp 1 → 5]",
-                "§f- Duy trì: §a" + durationSec + "s §7(làm mới khi tái triệu hồi)",
-                "§f- Hồi máu (mỗi 15s, đơn mục tiêu): §a" + String.format("%.1f", perTierPct) + "% x Cấp Allay Max HP",
-                "§f- Miễn tử (Totem): §e10% x Cấp Allay §7(tối đa 50%, tan biến sau khi đỡ)",
+                "§e[Nội tại: Quang Minh Hộ Vệ]",
+                "§f- Giới hạn: §e1 vật triệu hồi §7(tối đa 5★)",
+                "§f- Thời gian tồn tại: §6" + durationSec + " giây §7(làm mới mỗi lần cường hóa)",
+                "§f- Mana duy trì: §b" + unitMana + " §f/ cấp sao §7(1★: " + unitMana + " → 5★: " + (unitMana * 5) + ")",
+                "§f- Tái triệu hồi: Cộng §6+1★§f, kéo về bên cạnh và hồi máu ngay",
+                "§f- Trị liệu (mỗi 15s): §a" + String.format("%.1f", perTierPct) + "% Máu tối đa §f/ cấp sao §7(đơn mục tiêu)",
+                "§f- Hộ mệnh: §e10% tỉ lệ miễn tử §f/ cấp sao §7(tối đa 50%, tan biến sau khi đỡ)",
                 "",
-                "§6[Tiến Hóa Tự Động: Vượt Cấp 5 → Đại Tinh Linh]",
-                "§f- Không giới hạn thời gian §7| Mana khóa: §b" + (unitMana * 6),
-                "§f- Hồi máu (mỗi 10s, §eAoE R=5 quanh chủ§f): §a" + String.format("%.1f", maxGrandPct) + "% Max HP",
-                "§f- §eThánh Quang Miễn Nhiễm (30s): §fNgăn chết, hồi §a30% Max HP",
-                "§f- §cHi Sinh Đỡ Đòn: §fĐột tử lần nữa khi đang hồi → lao vào đỡ & tan biến",
-                "§f- Chủ < 40% HP: Tạo §e+20% Max HP Khiên Ảo (4s) §7(CD 60s)",
+                "§6[Tiến hóa: Đại Tinh Linh Ánh Sáng]",
+                "§f- Điều kiện: Tái triệu hồi khi đạt §e5★ §7(tồn tại vĩnh viễn)",
+                "§f- Mana duy trì: §b" + (unitMana * 6) + " §7| Tái kích hoạt: §b" + (int) (unitMana * 0.5) + " Mana",
+                "§f- §eVòng Sáng Thánh: §fMỗi 10s hồi §a" + String.format("%.1f", maxGrandPct) + "% Máu tối đa §7(AoE R=5)",
+                "§f- §ePhước Lành Hộ Thể: §fChủ <40% HP xóa debuff & nhận §e20% Giáp Ảo (4s) §7(Hồi chiêu: 60s)",
+                "§f- §eThánh Quang Miễn Nhiễm: §fNgăn chết, hồi §a30% Máu tối đa §7(Hồi chiêu: 30s)",
+                "§f- §cHi Sinh Đỡ Đòn: §fĐột tử khi đang hồi chiêu → lao vào đỡ & tan biến",
                 "",
                 "§d[Hiệu ứng Cộng Hưởng]",
-                "§f- §a+5.0 §fTốc độ hồi phục (Support) §8| §e+5.0 §fHồi máu khi đánh (Light)"
+                "§f- §a+5.0 §fTốc độ hồi phục",
+                "§f- §e+5.0 §fHồi máu khi đánh"
         );
     }
 
@@ -196,12 +213,11 @@ public class SummonLightSpiritSkill implements ISkill {
         if (existing != null && "LightSpirit".equals(getPetType(existing))) {
             int currentTier = LightSpiritProfile.getAllayLevel(existing);
 
-            // [MỚI]: Đọc trực tiếp từ SummonerClass.reservedPets để luôn khớp với lúc hoàn Mana
             double oldLockedMana = (rpgPlayer.getCurrentClass() instanceof SummonerClass)
                     ? ((SummonerClass) rpgPlayer.getCurrentClass()).getPetLockedMana(existing.getUniqueId(), unitMana * currentTier)
                     : unitMana * currentTier;
 
-            // 2A. Vượt cấp 5 -> Tự động tiến hóa thành Đại Tinh Linh Ánh Sáng
+            // 2A. Đạt 5★ -> Tiến hóa thành Đại Tinh Linh Ánh Sáng
             if (currentTier >= MAX_LIGHT_SPIRIT_TIER) {
                 double newTotalMana = unitMana * (MAX_LIGHT_SPIRIT_TIER + 1);
                 double deltaMana = Math.max(0.0, newTotalMana - oldLockedMana);
@@ -231,10 +247,15 @@ public class SummonLightSpiritSkill implements ISkill {
                     grandEntity.setMetadata("Pet_Type", new FixedMetadataValue(plugin, "GrandLightSpirit"));
                     grandEntity.setMetadata("Summon_Level", new FixedMetadataValue(plugin, level));
 
-                    // [ĐÃ ĐỔI]: Chuyển khóa mana cũ -> mới qua hàm gộp updateOrTransferPetLock
                     if (rpgPlayer.getCurrentClass() instanceof SummonerClass) {
                         ((SummonerClass) rpgPlayer.getCurrentClass())
-                                .updateOrTransferPetLock(existing.getUniqueId(), grandEntity.getUniqueId(), newTotalMana, "Đại Tinh Linh Ánh Sáng", rpgPlayer);
+                                .updateOrTransferPetLock(
+                                        existing.getUniqueId(),
+                                        grandEntity.getUniqueId(),
+                                        newTotalMana,
+                                        "Đại Tinh Linh Ánh Sáng [LV. " + level + "]",
+                                        rpgPlayer
+                                );
                     }
 
                     existing.setMetadata("Light_Evolved", new FixedMetadataValue(plugin, true));
@@ -251,7 +272,7 @@ public class SummonLightSpiritSkill implements ISkill {
                         }
                     }
 
-                    player.sendMessage("§6§l[Tiến Hóa] §fTinh Linh Ánh Sáng đã vượt cấp 5 và hóa thân thành §6§lĐại Tinh Linh Ánh Sáng §f(vĩnh viễn)!");
+                    player.sendMessage("§6§l[Tiến Hóa] §fTinh Linh Ánh Sáng đã vượt 5★ và hóa thân thành §6§lĐại Tinh Linh Ánh Sáng §7[LV. " + level + "]§f!");
                     return true;
                 } catch (Exception e) {
                     player.sendMessage("§c[!] Lỗi Ngoại lệ khi tiến hóa Đại Tinh Linh!");
@@ -260,13 +281,13 @@ public class SummonLightSpiritSkill implements ISkill {
                 }
             }
 
-            // 2B. Cấp 1..4 -> Tăng +1 cấp độ Allay, kéo lại gần, làm mới thời gian, heal ngay
+            // 2B. Cấp sao 1..4 -> Tăng +1★, kéo lại gần, làm mới thời gian, heal ngay
             int nextTier = currentTier + 1;
             double newTotalMana = unitMana * nextTier;
             double deltaMana = Math.max(0.0, newTotalMana - oldLockedMana);
 
             if (rpgPlayer.getCurrentResource() < deltaMana) {
-                player.sendMessage("§cKhông đủ Năng lượng để nâng cấp Tinh Linh lên Cấp " + nextTier + " (Cần thêm " + (int) deltaMana + " Mana)!");
+                player.sendMessage("§cKhông đủ Năng lượng để cường hóa Tinh Linh lên Cấp " + nextTier + " (Cần thêm " + (int) deltaMana + " Mana)!");
                 return false;
             }
 
@@ -274,10 +295,15 @@ public class SummonLightSpiritSkill implements ISkill {
             cooldowns.put(player.getUniqueId(), currentTime);
             startCooldownNotifier(player, finalCd);
 
-            // [ĐÃ ĐỔI]: Cập nhật khóa mana tại chỗ qua hàm gộp updateOrTransferPetLock
             if (rpgPlayer.getCurrentClass() instanceof SummonerClass) {
                 ((SummonerClass) rpgPlayer.getCurrentClass())
-                        .updateOrTransferPetLock(existing.getUniqueId(), existing.getUniqueId(), newTotalMana, "Tinh Linh Ánh Sáng [Cấp " + nextTier + "]", rpgPlayer);
+                        .updateOrTransferPetLock(
+                                existing.getUniqueId(),
+                                existing.getUniqueId(),
+                                newTotalMana,
+                                "Tinh Linh Ánh Sáng [LV. " + level + "] " + getTierStars(nextTier),
+                                rpgPlayer
+                        );
             }
 
             int maxTicks = (int) Math.round(getMaxDurationSeconds(level) * 20.0);
@@ -301,7 +327,7 @@ public class SummonLightSpiritSkill implements ISkill {
             Location pullLoc = player.getLocation().add(player.getLocation().getDirection().multiply(1.2)).add(0, 1.3, 0);
             existing.teleport(pullLoc);
 
-            // Kích hoạt ngay 1 nhịp hồi máu theo cấp mới
+            // Kích hoạt ngay 1 nhịp hồi máu theo cấp sao mới
             LightSpiritProfile.triggerSingleHeal(player, existing, level, nextTier);
 
             player.getWorld().spawnParticle(Particle.END_ROD, pullLoc, 25, 0.4, 0.4, 0.4, 0.06);
@@ -309,20 +335,19 @@ public class SummonLightSpiritSkill implements ISkill {
 
             int chancePct = (int) Math.round(getDeathDefyChance(nextTier) * 100.0);
             double healPct = getHealPercentPerTier(level) * nextTier * 100.0;
-            player.sendMessage("§e§l[Thăng Cấp] §fTinh Linh Ánh Sáng → §6Cấp " + nextTier + "/5 "
-                    + "§7(Heal: §a" + String.format("%.1f", healPct) + "%§7 | Miễn tử: §e" + chancePct + "%§7 | Mana khóa: §b" + (int) newTotalMana + "§7)");
+            player.sendMessage("§e§l[Thăng Cấp] §fTinh Linh Ánh Sáng → §6Cấp " + nextTier + " " + getTierStars(nextTier)
+                    + " §7| Kỹ năng: Hồi phục §a" + String.format("%.1f", healPct) + "%§7 | Miễn tử: §e" + chancePct + "%");
             return true;
         }
 
         // ==========================================
-        // NHÁNH 3: CHƯA CÓ ALLAY -> TRIỆU HỒI MỚI (CẤP 1)
+        // NHÁNH 3: CHƯA CÓ TINH LINH -> TRIỆU HỒI MỚI (1★)
         // ==========================================
         if (rpgPlayer.getCurrentResource() < unitMana) {
             player.sendMessage("§cKhông đủ Năng lượng (Cần " + (int) unitMana + " Mana)!");
             return false;
         }
 
-        // Dọn metadata cũ nếu có
         player.removeMetadata(META_ACTIVE_ALLAY, plugin);
 
         Location spawnLoc = player.getLocation().add(player.getLocation().getDirection().multiply(1.5)).add(0, 1.2, 0);
@@ -349,6 +374,16 @@ public class SummonLightSpiritSkill implements ISkill {
 
                 player.setMetadata(META_ACTIVE_ALLAY, new FixedMetadataValue(plugin, bukkitEntity.getUniqueId().toString()));
 
+                if (rpgPlayer.getCurrentClass() instanceof SummonerClass) {
+                    ((SummonerClass) rpgPlayer.getCurrentClass())
+                            .registerPet(
+                                    bukkitEntity.getUniqueId(),
+                                    unitMana,
+                                    rpgPlayer,
+                                    "Tinh Linh Ánh Sáng [LV. " + level + "] " + getTierStars(1)
+                            );
+                }
+
                 if (bukkitEntity instanceof LivingEntity) {
                     IPetProfile profile = SummonPetManager.getProfile("LightSpirit");
                     if (profile != null) {
@@ -358,16 +393,12 @@ public class SummonLightSpiritSkill implements ISkill {
                     }
                 }
 
-                if (rpgPlayer.getCurrentClass() instanceof SummonerClass) {
-                    ((SummonerClass) rpgPlayer.getCurrentClass())
-                            .registerPet(bukkitEntity.getUniqueId(), unitMana, rpgPlayer, "Tinh Linh Ánh Sáng [Cấp 1]");
-                }
-
                 player.getWorld().spawnParticle(Particle.END_ROD, spawnLoc, 30, 0.4, 0.4, 0.4, 0.05);
                 player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, spawnLoc, 15, 0.3, 0.3, 0.3, 0.1);
-                player.getWorld().playSound(spawnLoc, Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 1.0f, 1.2f);
+                player.playSound(spawnLoc, Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 1.0f, 1.2f);
 
-                player.sendMessage("§e§l[Triệu Hồi] §fTinh Linh Ánh Sáng §6[Cấp 1/5] §fđã xuất hiện! §7(" + (int) Math.round(maxTicks / 20.0) + "s)");
+                player.sendMessage("§e§l[Triệu Hồi] §fTinh Linh Ánh Sáng §7[LV. " + level + "] " + getTierStars(1)
+                        + " §fđã xuất hiện! §7(" + (int) Math.round(maxTicks / 20.0) + "s)");
                 return true;
             } else {
                 player.sendMessage("§c[!] Lỗi Hệ Thống: MythicMobs không tìm thấy 'LightSpirit'. Kiểm tra file LightSpirit.yml!");

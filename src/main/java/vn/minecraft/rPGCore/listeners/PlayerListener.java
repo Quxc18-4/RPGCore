@@ -302,6 +302,12 @@ public class PlayerListener implements Listener {
         if (event.getEntity() instanceof Player) {
             Player victim = (Player) event.getEntity();
 
+            // Đang trong 2s bất tử sau khi vừa được cứu mạng -> bỏ qua đòn đánh
+            if (victim.hasMetadata("RPG_Death_Save_IFrame")) {
+                event.setCancelled(true);
+                return;
+            }
+
             // ==========================================
             // [BƯỚC 3]: NÉ 100% ĐẠN ĐẠO KHI TÀNG HÌNH
             // ==========================================
@@ -399,25 +405,20 @@ public class PlayerListener implements Listener {
                     if (initialDamage <= 20.0 && !(attackerEntity instanceof org.bukkit.entity.Slime)) {
                         victim.setNoDamageTicks(0);
                     }
-
-                    // 3. Gắn thẻ "VIP" cho nạn nhân
-                    victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(getInstance(), true));
-
-                    // 4. KÍCH NỔ: Tạo ra một sự kiện sát thương mới hoàn toàn ở Tick tiếp theo!
+                    // 3 & 4. Gắn cờ VIP ngay lúc kích nổ và luôn gỡ trong finally
                     new org.bukkit.scheduler.BukkitRunnable() {
                         @Override
                         public void run() {
-                            if (victim.isOnline() && !victim.isDead()) {
-                                // TỰ TAY RA LỆNH CHO BUKKIT TRỪ MÁU BẰNG API CHUẨN MỰC
-                                // Sự kiện này sinh ra sẽ chạy lên đầu hàm, gặp cái Cổng VIP ở Bước 1 và đi thẳng vào máu!
-                                victim.damage(finalDamage);
-
-                                // Gỡ thẻ VIP sau khi trừ máu xong
-                                victim.removeMetadata("RPG_Bypass_Damage", getInstance());
-
-                                // Cập nhật thanh máu Bossbar
-                                bossBarManager.updateBars(victim, rpgVictim);
+                            if (!victim.isOnline() || victim.isDead() || victim.hasMetadata("RPG_Death_Save_IFrame")) {
+                                return;
                             }
+                            victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(getInstance(), true));
+                            try {
+                                victim.damage(finalDamage);
+                            } finally {
+                                victim.removeMetadata("RPG_Bypass_Damage", getInstance());
+                            }
+                            bossBarManager.updateBars(victim, rpgVictim);
                         }
                     }.runTaskLater(getInstance(), 1L);
 
@@ -605,51 +606,54 @@ public class PlayerListener implements Listener {
     // ==========================================
     @EventHandler
     public void onPetDeath(EntityDeathEvent event) {
-        if (event.getEntity().hasMetadata("Summoner_Pet")) {
-            LivingEntity pet = event.getEntity();
+        if (!event.getEntity().hasMetadata("Summoner_Pet")) return;
+        LivingEntity pet = event.getEntity();
 
-            // 1. GỌI PROFILE ĐỂ XỬ LÝ HIỆU ỨNG NỔ/CHẾT (CHUẨN SOLID)
-            if (pet.hasMetadata("Pet_Type")) {
-                String petType = pet.getMetadata("Pet_Type").get(0).asString();
-                IPetProfile profile = SummonPetManager.getProfile(petType);
+        java.util.List<org.bukkit.metadata.MetadataValue> metaList = pet.getMetadata("Summoner_Pet");
+        if (metaList == null || metaList.isEmpty()) return;
 
+        java.util.UUID ownerUuid;
+        try {
+            ownerUuid = java.util.UUID.fromString(metaList.get(0).asString());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+
+        // 1. GỌI PROFILE ĐỂ XỬ LÝ HIỆU ỨNG NỔ/CHẾT (CHUẨN SOLID)
+        if (pet.hasMetadata("Pet_Type")) {
+            java.util.List<org.bukkit.metadata.MetadataValue> typeMeta = pet.getMetadata("Pet_Type");
+            if (typeMeta != null && !typeMeta.isEmpty()) {
+                IPetProfile profile = SummonPetManager.getProfile(typeMeta.get(0).asString());
                 if (profile != null) {
-                    try {
-                        java.util.UUID ownerUuid = java.util.UUID.fromString(pet.getMetadata("Summoner_Pet").get(0).asString());
-                        Player owner = org.bukkit.Bukkit.getPlayer(ownerUuid);
-                        if (owner != null) profile.onDeath(owner, pet); // Gọi quái tự nổ!
-                    } catch (Exception ignored) {}
+                    Player owner = org.bukkit.Bukkit.getPlayer(ownerUuid);
+                    if (owner != null) profile.onDeath(owner, pet);
                 }
             }
+        }
 
-            // 2. HOÀN TRẢ MANA THẾ CHẤP CHO CHỦ NHÂN
-            java.util.List<org.bukkit.metadata.MetadataValue> metaList = pet.getMetadata("Summoner_Pet");
-            if (metaList == null || metaList.isEmpty()) return;
-
-            String ownerUuidStr = metaList.get(0).asString();
-            try {
-                java.util.UUID ownerUuid = java.util.UUID.fromString(ownerUuidStr);
-                RPGPlayer rpgOwner = playerManager.getRPGPlayer(ownerUuid);
-
-                if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass) {
-                    ((SummonerClass) rpgOwner.getCurrentClass())
-                            .unregisterPet(pet.getUniqueId(), rpgOwner);
-                }
-            } catch (Exception ignored) {}
+        // 2. HOÀN TRẢ MANA THẾ CHẤP CHO CHỦ NHÂN
+        RPGPlayer rpgOwner = playerManager.getRPGPlayer(ownerUuid);
+        if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass) {
+            ((SummonerClass) rpgOwner.getCurrentClass()).unregisterPet(pet.getUniqueId(), rpgOwner);
         }
     }
 
-    @org.bukkit.event.EventHandler
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGH)
     public void onPetInteract(org.bukkit.event.player.PlayerInteractEntityEvent event) {
+        if (event.getHand() == EquipmentSlot.OFF_HAND) return;
         Entity ent = event.getRightClicked();
+        if (!ent.isValid() || ent.isDead()) return;
+
         if (ent.hasMetadata("Summoner_Pet") && ent.hasMetadata("Pet_Type")) {
-            String ownerId = ent.getMetadata("Summoner_Pet").get(0).asString();
+            java.util.List<org.bukkit.metadata.MetadataValue> ownerMeta = ent.getMetadata("Summoner_Pet");
+            java.util.List<org.bukkit.metadata.MetadataValue> typeMeta = ent.getMetadata("Pet_Type");
+            if (ownerMeta == null || ownerMeta.isEmpty() || typeMeta == null || typeMeta.isEmpty()) return;
+
+            String ownerId = ownerMeta.get(0).asString();
 
             // Chỉ chủ nhân mới được tương tác
             if (event.getPlayer().getUniqueId().toString().equals(ownerId)) {
-                String petType = ent.getMetadata("Pet_Type").get(0).asString();
-                IPetProfile profile = SummonPetManager.getProfile(petType);
-
+                IPetProfile profile = SummonPetManager.getProfile(typeMeta.get(0).asString());
                 if (profile != null && ent instanceof LivingEntity) {
                     profile.onInteract(event.getPlayer(), (LivingEntity) ent, event.getPlayer().getInventory().getItemInMainHand());
                     event.setCancelled(true); // Chặn hành động mặc định của Vanilla
@@ -848,6 +852,11 @@ public class PlayerListener implements Listener {
             return;
         }
 
+        // Bỏ qua đòn EntityDamageByEntityEvent thô chưa đi qua lọc đồng đội/né/giáp của onDealDamage
+        if (event instanceof EntityDamageByEntityEvent && !player.hasMetadata("RPG_Bypass_Damage")) {
+            return;
+        }
+
         if (event.getFinalDamage() <= 0) return;
         // Không chặn rơi khỏi Void để tránh kẹt rơi vô hạn
         if (event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
@@ -877,9 +886,7 @@ public class PlayerListener implements Listener {
             new org.bukkit.scheduler.BukkitRunnable() {
                 @Override
                 public void run() {
-                    if (player.isOnline()) {
-                        player.removeMetadata("RPG_Death_Save_IFrame", getInstance());
-                    }
+                    player.removeMetadata("RPG_Death_Save_IFrame", getInstance());
                 }
             }.runTaskLater(getInstance(), 40L);
         }
