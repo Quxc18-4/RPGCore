@@ -52,6 +52,7 @@ public class SummonCopperGolemSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
+        int baseHp = 2000 + (level * 300);
         int maxTaunt = 3 + (int) (level * 0.5);
         int reflectPercent = 100 + (level * 10); // Cấp 1: 110% -> Cấp 10: 200%
 
@@ -62,14 +63,20 @@ public class SummonCopperGolemSkill implements ISkill {
                 "§8▪ §fHệ phái: §6Tiên Phong (Vanguard)",
                 "§8▪ §fThuộc tính: §aĐại Địa (Earth)",
                 "",
-                "§e[Nội tại: Pháo Đài kiên cố]",
-                "§f- Máu cơ bản: §a2000 §f(+300/Lv + §e15 HP / 1 ST Vũ Khí§f)",
-                "§f- Khiêu khích: §cThu hút tối đa §e" + maxTaunt + " quái §f(Mỗi 2s)",
-                "§f- Phản đòn: §6Tự động phản §c10% §6sát thương nhận vào",
-                "§f- Tích nộ (Max 50): §6Bật khiên giảm §b95% ST§6, phản §c" + reflectPercent + "% ST",
+                "§e[Triệu hồi - Golem Đồng]",
+                "  §7- Máu cơ bản: §a" + baseHp + " §7(+§e15 HP / 1 ST vũ khí§7)",
+                "  §7- Khiêu khích (CD: 2s): Thu hút tối đa §e" + maxTaunt + " quái §7xung quanh.",
+                "  §7- Nội tại: Tự động phản §c10% ST §7nhận vào.",
+                "  §7- Tích nộ (Tối đa 50): Bật Khiên Gai 3s, giảm §b95% ST§7,",
+                "  §7  phản §c" + reflectPercent + "% ST §7khi bị tấn công.",
+                "  §7- Tái kích hoạt (50% Mana): Gọi về, hồi §a20% máu§7,",
+                "  §7  lập tức khiêu khích và kích hoạt Khiên Gai.",
                 "",
-                "§c[!] Tái kích hoạt: §fGọi Golem về sát bên (tốn §b50% Mana§f),",
-                "§fhồi 20% HP và lập tức khiêu khích + kích hoạt Khiên!"
+                "§6[Dung hợp - ???]",
+                "",
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §6+4% §fGiảm sát thương nhận vào",
+                "  §f- §eKhiên Ảo §fbằng §a15% §fMáu tối đa của thú"
         );
     }
 
@@ -135,7 +142,8 @@ public class SummonCopperGolemSkill implements ISkill {
             int count = 0;
             int maxTaunt = 3 + (int) (level * 0.5);
             for (Entity e : le.getNearbyEntities(12, 5, 12)) {
-                if (e instanceof Mob && e != player && !e.hasMetadata("Summoner_Pet")) {
+                if (e instanceof Mob && !e.isDead() && e.isValid() && !e.hasMetadata("Summoner_Pet")
+                        && vn.minecraft.rPGCore.managers.CombatManager.canTarget(player, e)) {
                     ((Mob) e).setTarget(le);
                     e.setMetadata("Taunted_By_Golem", new FixedMetadataValue(plugin, le.getUniqueId().toString()));
                     count++;

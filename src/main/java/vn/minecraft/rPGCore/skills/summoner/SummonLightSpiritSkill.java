@@ -109,10 +109,10 @@ public class SummonLightSpiritSkill implements ISkill {
     public static String getTierStars(int tier) {
         switch (tier) {
             case 1: return "§f★";
-            case 2: return "§a★★";
-            case 3: return "§9★★★";
-            case 4: return "§d★★★★";
-            default: return tier >= 5 ? "§e★★★★★" : "§f★";
+            case 2: return "§a★";
+            case 3: return "§9★";
+            case 4: return "§d★";
+            default: return tier >= 5 ? "§e★" : "§f★";
         }
     }
 
@@ -134,6 +134,7 @@ public class SummonLightSpiritSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
+        int baseHp = 450 + (level * 70);
         double perTierPct = getHealPercentPerTier(level) * 100.0;
         double maxGrandPct = perTierPct * MAX_LIGHT_SPIRIT_TIER;
         long durationSec = Math.round(getMaxDurationSeconds(level));
@@ -141,30 +142,29 @@ public class SummonLightSpiritSkill implements ISkill {
 
         return Arrays.asList(
                 "§7Ngưng tụ thánh quang gọi ra Tinh Linh hộ mệnh,",
-                "§7tái triệu hồi để cường hóa và tiến hóa thành Đại Tinh Linh.",
+                "§7tái triệu hồi để cường hóa và tiến hóa tối thượng.",
                 "",
-                "§8▪ §fHệ phái: §aHỗ Trợ",
-                "§8▪ §fThuộc tính: §eÁnh Sáng",
+                "§8▪ §fHệ phái: §aHỗ Trợ (Support)",
+                "§8▪ §fThuộc tính: §eÁnh Sáng (Light)",
                 "",
-                "§e[Nội tại: Quang Minh Hộ Vệ]",
-                "§f- Giới hạn: §e1 vật triệu hồi §7(tối đa 5★)",
-                "§f- Thời gian tồn tại: §6" + durationSec + " giây §7(làm mới mỗi lần cường hóa)",
-                "§f- Mana duy trì: §b" + unitMana + " §f/ cấp sao §7(1★: " + unitMana + " → 5★: " + (unitMana * 5) + ")",
-                "§f- Tái triệu hồi: Cộng §6+1★§f, kéo về bên cạnh và hồi máu ngay",
-                "§f- Trị liệu (mỗi 15s): §a" + String.format("%.1f", perTierPct) + "% Máu tối đa §f/ cấp sao §7(đơn mục tiêu)",
-                "§f- Hộ mệnh: §e10% tỉ lệ miễn tử §f/ cấp sao §7(tối đa 50%, tan biến sau khi đỡ)",
+                "§e[Triệu hồi - Tinh Linh Ánh Sáng]",
+                "  §7- Máu: §a" + baseHp + " §7(+150/cấp) §8| §7Tồn tại: §6" + durationSec + "s",
+                "  §7- Giới hạn 1 con (tối đa 5 cấp), duy trí tốn §b" + unitMana + " Mana/cấp§7.",
+                "  §7- Tái triệu hồi: +1 cấp, làm mới thời gian và nhận hồi phục.",
+                "  §7- Trị Liệu (CD: 15s): Hồi §a" + String.format("%.1f", perTierPct) + "% máu/cấp §7(cho bản thân).",
+                "  §7- Hộ Mệnh: §e10%/cấp §7miễn tử, hồi §a20% máu §7rồi tan biến.",
                 "",
-                "§6[Tiến hóa: Đại Tinh Linh Ánh Sáng]",
-                "§f- Điều kiện: Tái triệu hồi khi đạt §e5★ §7(tồn tại vĩnh viễn)",
-                "§f- Mana duy trì: §b" + (unitMana * 6) + " §7| Tái kích hoạt: §b" + (int) (unitMana * 0.5) + " Mana",
-                "§f- §eVòng Sáng Thánh: §fMỗi 10s hồi §a" + String.format("%.1f", maxGrandPct) + "% Máu tối đa §7(AoE R=5)",
-                "§f- §ePhước Lành Hộ Thể: §fChủ <40% HP xóa debuff & nhận §e20% Giáp Ảo (4s) §7(Hồi chiêu: 60s)",
-                "§f- §eThánh Quang Miễn Nhiễm: §fNgăn chết, hồi §a30% Máu tối đa §7(Hồi chiêu: 30s)",
-                "§f- §cHi Sinh Đỡ Đòn: §fĐột tử khi đang hồi chiêu → lao vào đỡ & tan biến",
+                "§6[Tiến hóa - Đại Tinh Linh Ánh Sáng]",
+                "  §7- Tái triệu hồi ở cấp 5, duy trí tốn §b" + (unitMana * 6) + " Mana§7.",
+                "  §7- Vòng Sáng Thánh (CD: 10s): Hồi §a" + String.format("%.1f", maxGrandPct) + "% máu §7(Cho đồng minh xung quanh).",
+                "  §7- Phước Lành Hộ Thể (CD: 60s): Dưới §c40% máu kích hoạt §7thanh tẩy,",
+                "  §7  đồng thời nhận §e20% Giáp Ảo §7duy trì 4s.",
+                "  §7- Thánh Quang (CD: 30s): Miễn tử, hồi §a30% máu§7;",
+                "  §7  đang hồi chiêu sẽ hi sinh đỡ đòn và tan biến.",
                 "",
-                "§d[Hiệu ứng Cộng Hưởng]",
-                "§f- §a+5.0 §fTốc độ hồi phục",
-                "§f- §e+5.0 §fHồi máu khi đánh"
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §a+5.0 §fTốc độ hồi phục",
+                "  §f- §e+5.0 §fHồi máu khi đánh"
         );
     }
 
