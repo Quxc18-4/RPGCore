@@ -35,6 +35,8 @@ public class SkillManager {
         SummonPetManager.register(new FireSpiritProfile());
         SummonPetManager.register(new GrandFireSpiritProfile());
         SummonPetManager.register(new MagmaGolemProfile());
+        SummonPetManager.register(new GrandLightSpiritProfile());
+        SummonPetManager.register(new LightSpiritProfile());
 
         // Nơi đăng ký mọi kỹ năng của Server
         // Archer
@@ -69,6 +71,7 @@ public class SkillManager {
         registerSkill(new SummonWindSpiritSkill(plugin));
         registerSkill(new SummonFireSpiritSkill(plugin));
         registerSkill(new AdvancedFusionSkill());
+        registerSkill(new SummonLightSpiritSkill(plugin));
         // Warrior
         registerSkill(new WarriorAuraSkill());
         registerSkill(new WarriorParrySkill());
