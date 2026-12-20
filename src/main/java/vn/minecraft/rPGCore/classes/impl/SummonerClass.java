@@ -74,13 +74,50 @@ public class SummonerClass extends RPGClass {
         owner.addReservedResource(manaReserved);
     }
 
+    public double getPetLockedMana(java.util.UUID petId, double fallback) {
+        PetInfo info = reservedPets.get(petId);
+        return (info != null) ? info.manaReserved : fallback;
+    }
+
+    /**
+     * Cập nhật khóa Mana tại chỗ (oldPetId == newPetId), chuyển khóa khi tiến hóa
+     * (oldPetId != newPetId), hoặc đăng ký mới (oldPetId == null) mà không hoàn trả/nhảy thanh Mana.
+     */
+    public void updateOrTransferPetLock(java.util.UUID oldPetId, java.util.UUID newPetId,
+                                        double newManaCost, String newName, RPGPlayer owner) {
+        if (newPetId == null || owner == null) return;
+        PetInfo old = (oldPetId != null) ? reservedPets.remove(oldPetId) : null;
+        double oldMana = (old != null) ? old.manaReserved : 0.0;
+        double delta = newManaCost - oldMana;
+        java.util.UUID ownerId = (old != null) ? old.ownerId : owner.getBukkitPlayer().getUniqueId();
+
+        reservedPets.put(newPetId, new PetInfo(ownerId, newManaCost, newName));
+        if (delta > 0) {
+            owner.addReservedResource(delta);
+        } else if (delta < 0) {
+            owner.freeReservedResource(-delta);
+        }
+    }
+
     public void unregisterPet(java.util.UUID petId, RPGPlayer owner) {
         PetInfo info = reservedPets.remove(petId);
+        Player bukkitOwner = (owner != null) ? owner.getBukkitPlayer() : null;
+
+        // Dọn metadata Allay nếu thú bị hủy/chết/hi sinh/unsummon đúng là Allay đang theo dõi
+        if (bukkitOwner != null && bukkitOwner.hasMetadata(vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill.META_ACTIVE_ALLAY)) {
+            List<MetadataValue> meta = bukkitOwner.getMetadata(vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill.META_ACTIVE_ALLAY);
+            if (meta != null && !meta.isEmpty() && meta.get(0).asString().equals(petId.toString())) {
+                vn.minecraft.rPGCore.RPGCore plugin = vn.minecraft.rPGCore.RPGCore.getInstance();
+                bukkitOwner.removeMetadata(vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill.META_ACTIVE_ALLAY, plugin);
+                bukkitOwner.removeMetadata(vn.minecraft.rPGCore.skills.summoner.pets.GrandLightSpiritProfile.META_IMMUNITY_ACTIVE, plugin);
+            }
+        }
+
         if (info != null) {
             owner.freeReservedResource(info.manaReserved);
             owner.setCurrentResource(owner.getCurrentResource() + info.manaReserved);
-            if (owner.getBukkitPlayer().isOnline()) {
-                owner.getBukkitPlayer().sendMessage("§b§l[!] §f" + info.petName + " đã biến mất. Hoàn trả §b" + (int)info.manaReserved + " Mana§f!");
+            if (bukkitOwner != null && bukkitOwner.isOnline()) {
+                bukkitOwner.sendMessage("§b§l[!] §f" + info.petName + " đã biến mất. Hoàn trả §b" + (int) info.manaReserved + " Mana§f!");
             }
         }
     }
@@ -461,6 +498,9 @@ public class SummonerClass extends RPGClass {
         if (count > 0 && player.isOnline()) {
             player.sendMessage("§b§l[!] §fHệ thống đã tự động thu hồi §e" + count + " Linh Thú§f!");
         }
+        vn.minecraft.rPGCore.RPGCore plugin = vn.minecraft.rPGCore.RPGCore.getInstance();
+        player.removeMetadata(vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill.META_ACTIVE_ALLAY, plugin);
+        player.removeMetadata(vn.minecraft.rPGCore.skills.summoner.pets.GrandLightSpiritProfile.META_IMMUNITY_ACTIVE, plugin);
     }
 
     @Override
@@ -554,5 +594,26 @@ public class SummonerClass extends RPGClass {
                 petStats.put("SlowChance", buffs.getOrDefault("SlowChance", 0.0) * 100.0);
             }
         }
+    }
+    private List<java.util.UUID> getOwnerPetIds(java.util.UUID ownerId) {
+        List<java.util.UUID> ids = new ArrayList<>();
+        for (Map.Entry<java.util.UUID, PetInfo> entry : reservedPets.entrySet()) {
+            if (entry.getValue().ownerId.equals(ownerId)) {
+                ids.add(entry.getKey());
+            }
+        }
+        return ids;
+    }
+
+    @Override
+    public boolean onFatalDamage(Player victim, RPGPlayer rpgVictim, org.bukkit.event.entity.EntityDamageEvent event) {
+        return vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager
+                .handleOwnerFatalDamage(victim, rpgVictim, getOwnerPetIds(victim.getUniqueId()), event);
+    }
+
+    @Override
+    public void onPlayerDeath(Player player, RPGPlayer rpgPlayer) {
+        vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager
+                .handleOwnerDeath(player, rpgPlayer, getOwnerPetIds(player.getUniqueId()));
     }
 }

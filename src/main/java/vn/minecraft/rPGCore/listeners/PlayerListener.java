@@ -501,8 +501,14 @@ public class PlayerListener implements Listener {
         if (rpgPlayer != null) { rpgPlayer.updateMaxStats(); bossBarManager.updateBars(event.getPlayer(), rpgPlayer); }
     }
     @EventHandler public void onPlayerDeath(PlayerDeathEvent event) {
-        RPGPlayer rpgPlayer = playerManager.getRPGPlayer(event.getEntity().getUniqueId());
-        if (rpgPlayer != null && event.getEntity().getLevel() > 20) rpgPlayer.loseDeathExp(0.15);
+        Player player = event.getEntity();
+        RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
+        if (rpgPlayer != null) {
+            if (rpgPlayer.getCurrentClass() != null) {
+                rpgPlayer.getCurrentClass().onPlayerDeath(player, rpgPlayer);
+            }
+            if (player.getLevel() > 20) rpgPlayer.loseDeathExp(0.15);
+        }
     }
     @EventHandler public void onEnvironmentDamage(EntityDamageEvent event) {
         // [Toàn bộ logic môi trường lửa/độc/rơi của bạn giữ nguyên, tôi không sửa gì thêm ở đây]
@@ -826,4 +832,57 @@ public class PlayerListener implements Listener {
 //            p.sendMessage("§d[BUKKIT CHỐT SỔ] Sát thương thực tế chuẩn bị trừ: " + event.getDamage());
 //        }
 //    }
+    // ==========================================
+    // CỔNG CHẶN TỬ VONG DÙNG CHUNG CHO MỌI CLASS
+    // ==========================================
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onFatalDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player)) return;
+        Player player = (Player) event.getEntity();
+        if (player.isDead()) return;
+
+        // Cửa sổ bất tử thực tế 2s sau khi vừa kích hoạt cứu mạng (chặn 2 hit runTaskLater dồn cục)
+        if (player.hasMetadata("RPG_Death_Save_IFrame")) {
+            event.setCancelled(true);
+            event.setDamage(0.0);
+            return;
+        }
+
+        if (event.getFinalDamage() <= 0) return;
+        // Không chặn rơi khỏi Void để tránh kẹt rơi vô hạn
+        if (event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
+
+        if (player.getHealth() - event.getFinalDamage() > 0.0) return;
+
+        tryInterceptFatalDamage(player, event);
+    }
+
+    /**
+     * Gọi được trực tiếp từ CombatManager / Skill nếu có hiệu ứng trừ thẳng setHealth()
+     * bỏ qua EntityDamageEvent (truyền event = null).
+     */
+    public static boolean tryInterceptFatalDamage(Player player, EntityDamageEvent event) {
+        RPGPlayer rpgPlayer = getInstance().getPlayerManager().getRPGPlayer(player.getUniqueId());
+        if (rpgPlayer == null || rpgPlayer.getCurrentClass() == null) return false;
+
+        boolean prevented = rpgPlayer.getCurrentClass().onFatalDamage(player, rpgPlayer, event);
+        if (prevented) {
+            if (event != null) {
+                event.setCancelled(true);
+                event.setDamage(0.0);
+            }
+
+            player.setNoDamageTicks(40);
+            player.setMetadata("RPG_Death_Save_IFrame", new org.bukkit.metadata.FixedMetadataValue(getInstance(), true));
+            new org.bukkit.scheduler.BukkitRunnable() {
+                @Override
+                public void run() {
+                    if (player.isOnline()) {
+                        player.removeMetadata("RPG_Death_Save_IFrame", getInstance());
+                    }
+                }
+            }.runTaskLater(getInstance(), 40L);
+        }
+        return prevented;
+    }
 }

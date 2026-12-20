@@ -6,6 +6,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.HashMap;
 import java.util.LinkedList;
@@ -74,5 +75,46 @@ public class SummonPetManager {
 
         // Không có lệnh chủ động, không ai đánh lén -> Đệ tử không đánh ai cả
         return null;
+    }
+    public static boolean handleOwnerFatalDamage(Player owner, RPGPlayer rpgOwner,
+                                                 java.util.Collection<UUID> activePetIds,
+                                                 org.bukkit.event.entity.EntityDamageEvent event) {
+        if (activePetIds == null || activePetIds.isEmpty()) return false;
+
+        for (UUID petId : activePetIds) {
+            Entity ent = Bukkit.getEntity(petId);
+            if (!(ent instanceof LivingEntity) || !ent.isValid() || ent.isDead()) continue;
+            LivingEntity pet = (LivingEntity) ent;
+            if (!pet.hasMetadata("Pet_Type")) continue;
+
+            java.util.List<org.bukkit.metadata.MetadataValue> meta = pet.getMetadata("Pet_Type");
+            if (meta == null || meta.isEmpty()) continue;
+
+            IPetProfile profile = getProfile(meta.get(0).asString());
+            if (profile != null && profile.onOwnerFatalDamage(owner, rpgOwner, pet, event)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void handleOwnerDeath(Player owner, RPGPlayer rpgOwner,
+                                        java.util.Collection<UUID> activePetIds) {
+        if (activePetIds == null || activePetIds.isEmpty()) return;
+
+        for (UUID petId : activePetIds) {
+            Entity ent = Bukkit.getEntity(petId);
+            if (!(ent instanceof LivingEntity) || !ent.isValid()) continue;
+            LivingEntity pet = (LivingEntity) ent;
+            if (!pet.hasMetadata("Pet_Type")) continue;
+
+            java.util.List<org.bukkit.metadata.MetadataValue> meta = pet.getMetadata("Pet_Type");
+            if (meta == null || meta.isEmpty()) continue;
+
+            IPetProfile profile = getProfile(meta.get(0).asString());
+            if (profile != null) {
+                profile.onOwnerDeath(owner, rpgOwner, pet);
+            }
+        }
     }
 }

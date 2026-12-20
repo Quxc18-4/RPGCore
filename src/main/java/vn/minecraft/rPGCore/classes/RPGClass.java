@@ -269,4 +269,17 @@ public abstract class RPGClass {
      * Lưu ý: Không nên tự gọi ngược lại CombatManager.calculateDamage nếu muốn né khóa chống lặp.
      */
     public void onCriticalHit(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, boolean isMagic, double finalDamage) { }
+    /**
+     * Hook 7: Ngăn chặn sát thương chí tử (Universal cho mọi Class: Miễn tử, Totem, Bất tử...).
+     * Được gọi từ PlayerListener ở mức HIGHEST trước khi máu người chơi về 0.
+     * Trả về TRUE nếu Class đã cứu mạng (PlayerListener sẽ tự hủy sát thương và cấp 2s i-frame).
+     */
+    public boolean onFatalDamage(Player victim, RPGPlayer rpgVictim, org.bukkit.event.entity.EntityDamageEvent event) {
+        return false;
+    }
+
+    /**
+     * Hook 8: Dọn dẹp trạng thái/buff tạm thời của Class khi người chơi thực sự tử vong.
+     */
+    public void onPlayerDeath(Player player, RPGPlayer rpgPlayer) { }
 }
