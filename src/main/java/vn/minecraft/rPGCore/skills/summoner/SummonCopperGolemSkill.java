@@ -8,6 +8,7 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -21,6 +22,7 @@ import vn.minecraft.rPGCore.skills.summoner.pets.CopperGolemProfile;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -52,7 +54,10 @@ public class SummonCopperGolemSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
-        int baseHp = 2000 + (level * 300);
+        double hpPercent = 30.0 + (level * 4.5);
+        String hpPercentStr = (hpPercent % 1 == 0)
+                ? String.valueOf((int) hpPercent)
+                : String.format(Locale.ROOT, "%.1f", hpPercent);
         int maxTaunt = 3 + (int) (level * 0.5);
         int reflectPercent = 100 + (level * 10); // Cấp 1: 110% -> Cấp 10: 200%
 
@@ -64,7 +69,7 @@ public class SummonCopperGolemSkill implements ISkill {
                 "§8▪ §fThuộc tính: §aĐại Địa (Earth)",
                 "",
                 "§e[Triệu hồi - Golem Đồng]",
-                "  §7- Máu cơ bản: §a" + baseHp + " §7(+§e15 HP / 1 ST vũ khí§7)",
+                "  §7- Máu tối đa: §a" + hpPercentStr + "% Máu chủ §7(+§e15 HP / 1 Giáp§7, tối đa §a75%§7)",
                 "  §7- Khiêu khích (CD: 2s): Thu hút tối đa §e" + maxTaunt + " quái §7xung quanh.",
                 "  §7- Nội tại: Tự động phản §c10% ST §7nhận vào.",
                 "  §7- Tích nộ (Tối đa 50): Bật Khiên Gai 3s, giảm §b95% ST§7,",
@@ -132,8 +137,11 @@ public class SummonCopperGolemSkill implements ISkill {
 
             existingGolem.teleport(spawnLoc);
             LivingEntity le = (LivingEntity) existingGolem;
-            double maxHp = le.getAttribute(Attribute.MAX_HEALTH).getValue();
-            le.setHealth(Math.min(maxHp, le.getHealth() + (maxHp * 0.2)));
+            AttributeInstance hpAttr = le.getAttribute(Attribute.MAX_HEALTH);
+            if (hpAttr != null) {
+                double maxHp = hpAttr.getValue();
+                le.setHealth(Math.min(maxHp, le.getHealth() + (maxHp * 0.2)));
+            }
 
             CopperGolemProfile.activateReflect(le);
 
@@ -171,21 +179,25 @@ public class SummonCopperGolemSkill implements ISkill {
                 golem.setOwnerUUID(player.getUniqueId());
                 Entity bukkitEntity = golem.getEntity().getBukkitEntity();
 
-                if (bukkitEntity instanceof LivingEntity) {
-                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile = vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("CopperGolem");
-                    if (profile != null) {
-                        profile.onSpawn(player, (LivingEntity) bukkitEntity, level);
-                    }
-                }
-
+                // 1. Tame & đặt chủ TRƯỚC khi gọi onSpawn để tránh reset MAX_HEALTH
                 if (bukkitEntity instanceof org.bukkit.entity.Tameable) {
                     ((org.bukkit.entity.Tameable) bukkitEntity).setTamed(true);
                     ((org.bukkit.entity.Tameable) bukkitEntity).setOwner(player);
                 }
 
+                // 2. Đóng dấu metadata TRƯỚC
                 bukkitEntity.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, player.getUniqueId().toString()));
                 bukkitEntity.setMetadata("Pet_Type", new FixedMetadataValue(plugin, "CopperGolem"));
                 bukkitEntity.setMetadata("Summon_Level", new FixedMetadataValue(plugin, level));
+
+                // 3. Gọi onSpawn SAU CÙNG để chỉ số MAX_HEALTH giữ nguyên
+                if (bukkitEntity instanceof LivingEntity) {
+                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile =
+                            vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("CopperGolem");
+                    if (profile != null) {
+                        profile.onSpawn(player, (LivingEntity) bukkitEntity, level);
+                    }
+                }
 
                 player.setMetadata("Active_Copper_Golem", new FixedMetadataValue(plugin, bukkitEntity.getUniqueId().toString()));
 

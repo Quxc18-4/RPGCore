@@ -146,13 +146,7 @@ public class SummonWolfSkill implements ISkill {
                 wolf.setOwnerUUID(player.getUniqueId());
                 Entity bukkitEntity = wolf.getEntity().getBukkitEntity();
 
-                if (bukkitEntity instanceof org.bukkit.entity.LivingEntity) {
-                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile = vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("SpiritWolf");
-                    if (profile != null) {
-                        profile.onSpawn(player, (org.bukkit.entity.LivingEntity) bukkitEntity, level);
-                    }
-                }
-
+                // 1. Tame & đặt chủ TRƯỚC (vì setTamed(true) trên Wolf sẽ reset MAX_HEALTH về 40.0)
                 if (bukkitEntity instanceof org.bukkit.entity.Tameable) {
                     ((org.bukkit.entity.Tameable) bukkitEntity).setTamed(true);
                     ((org.bukkit.entity.Tameable) bukkitEntity).setOwner(player);
@@ -161,12 +155,21 @@ public class SummonWolfSkill implements ISkill {
                     ((org.bukkit.entity.Sittable) bukkitEntity).setSitting(false);
                 }
 
-                // Đóng dấu kiểm định
+                // 2. Đóng dấu kiểm định (metadata) TRƯỚC
                 bukkitEntity.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, player.getUniqueId().toString()));
                 bukkitEntity.setMetadata("Pet_Type", new FixedMetadataValue(plugin, "SpiritWolf"));
                 bukkitEntity.setMetadata("Summon_Level", new FixedMetadataValue(plugin, level));
 
-                // Lưu vào sổ nợ (Thế chấp Mana)
+                // 3. Gọi onSpawn SAU CÙNG để MAX_HEALTH (1000 + 120 * level) giữ nguyên
+                if (bukkitEntity instanceof org.bukkit.entity.LivingEntity) {
+                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile =
+                            vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("SpiritWolf");
+                    if (profile != null) {
+                        profile.onSpawn(player, (org.bukkit.entity.LivingEntity) bukkitEntity, level);
+                    }
+                }
+
+                // 4. Lưu vào sổ nợ (Thế chấp Mana) — GIỮ NGUYÊN
                 if (rpgPlayer.getCurrentClass() instanceof vn.minecraft.rPGCore.classes.impl.SummonerClass) {
                     ((vn.minecraft.rPGCore.classes.impl.SummonerClass) rpgPlayer.getCurrentClass())
                             .registerPet(bukkitEntity.getUniqueId(), cost, rpgPlayer, "Linh Lang");

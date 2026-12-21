@@ -37,16 +37,16 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
     @Override public String getFusionTargetName() { return null; }
     @Override public String getArchetype() { return "Vanguard"; }
     @Override public String getElement() { return "Fire"; }
+    @Override public String getNameColor() { return "§4"; }
 
     @Override
     public double getBaseFlatDamage(int level) {
-        if (level == 10) return 400.0;
-        return 80.0 + (level - 1) * 35.0;
+        return 50.0 + (level - 1) * 20.0; // Lv1: 50 | Lv10: 230 | Lv20: 430
     }
 
     @Override
     public double getWeaponScaling(int level) {
-        return 2.0 + (level * 0.5); // Max 7.0x Scaling
+        return Math.min(1.0, 0.20 + (level * 0.04)); // Max 1.0x Scaling
     }
 
     @Override
@@ -55,12 +55,19 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
         if (rpgOwner == null) return;
 
         // [TOÁN HỌC]: Đã cộng dồn lượng máu khổng lồ của các thú hiến tế (extraArgs[1])
-        double finalHpBonus = extraArgs.length > 1 ? extraArgs[1] : 0;
-        double baseHp = 15500 + (level * 1050) + finalHpBonus;
+        org.bukkit.attribute.AttributeInstance ownerHpAttr = owner.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        // Đồng bộ nguồn máu tối đa của chủ giống hệt CopperGolemProfile
+        double ownerMaxHp = ownerHpAttr != null ? ownerHpAttr.getValue() : 1000.0;
 
-        if (pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH) != null) {
-            pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).setBaseValue(baseHp);
-            pet.setHealth(baseHp);
+        double finalHpBonus = extraArgs.length > 1 ? extraArgs[1] : 0;
+        double cappedBonusHp = Math.min(finalHpBonus * 0.35, 600_000.0);
+        double rawBaseHp = 15500 + (level * 1050) + cappedBonusHp;
+        double baseHp = Math.max(1.0, Math.min(rawBaseHp, ownerMaxHp));
+
+        org.bukkit.attribute.AttributeInstance hpAttr = pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        if (hpAttr != null) {
+            hpAttr.setBaseValue(baseHp);
+            pet.setHealth(Math.max(1.0, hpAttr.getValue()));
         }
 
         pet.setMetadata("Summoner_Pet", new FixedMetadataValue(RPGCore.getInstance(), owner.getUniqueId().toString()));
@@ -287,15 +294,18 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                         Block bUnder = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
 
                         if (bUnder.getType() == Material.MAGMA_BLOCK && transformationTimestamps.containsKey(bUnder.getLocation())) {
+                            // Giới hạn kép: 0.8% máu tối đa Golem và không vượt quá 35% sát thương cơ bản
+                            org.bukkit.attribute.AttributeInstance hpAttr = pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                            double golemMaxHp = hpAttr != null ? hpAttr.getValue() : 15500.0;
+                            double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
+                            double finalMagmaDmg = Math.min(golemMaxHp * 0.008, baseDmg * 0.35);
 
-                            // [ĐÃ SỬA]: Tính sát thương = 3% Máu tối đa của Golem
-                            double golemMaxHp = pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
-                            double finalMagmaDmg = golemMaxHp * 0.03;
-
-                            // Áp dụng sát thương kèm bọc Ghost L Block
                             owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                            CombatManager.applySkillDamage(owner, target, finalMagmaDmg);
-                            owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                            try {
+                                CombatManager.applySkillDamage(owner, target, finalMagmaDmg);
+                            } finally {
+                                owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                            }
 
                             target.setFireTicks(60); // Bốc cháy 3s
                         }
@@ -404,8 +414,11 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                 double calculatedDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
 
                 owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                CombatManager.applySkillDamage(owner, target, calculatedDmg * 1.80);
-                owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                try {
+                    CombatManager.applySkillDamage(owner, target, calculatedDmg * 1.40);
+                } finally {
+                    owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                }
 
                 target.setFireTicks(100);
             }

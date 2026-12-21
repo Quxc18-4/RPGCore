@@ -89,18 +89,26 @@ public class CopperGolemProfile implements IPetProfile, Listener {
         }
 
         RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
-        double weaponDmgBonus = 0;
+        org.bukkit.attribute.AttributeInstance ownerHpAttr = owner.getAttribute(Attribute.MAX_HEALTH);
+        // Nếu RPGCore lưu máu ảo riêng trong rpgOwner (không sync vào Attribute.MAX_HEALTH của Bukkit),
+        // đổi dòng này sang getter máu tối đa của rpgOwner để tránh đọc thành 20.0.
+        double ownerMaxHp = ownerHpAttr != null ? ownerHpAttr.getValue() : 1000.0;
+
+        double ownerArmor = 0.0;
         if (rpgOwner != null) {
             Map<String, Double> stats = rpgOwner.getTotalStatsMap();
-            double min = stats.getOrDefault("Sát thương phép thuật (Nhỏ nhất)", stats.getOrDefault("Sát thương vật lý (Nhỏ nhất)", 5.0));
-            double max = stats.getOrDefault("Sát thương phép thuật (Lớn nhất)", stats.getOrDefault("Sát thương vật lý (Lớn nhất)", 10.0));
-            weaponDmgBonus = ((min + max) / 2.0) * 15.0;
+            // Đổi "Giáp" nếu trong stats map bạn đặt tên khác (nếu không tìm thấy sẽ tự lấy 0.0)
+            ownerArmor = stats.getOrDefault("Giáp", 0.0);
         }
 
-        double maxHp = 2000 + (level * 300) + weaponDmgBonus;
-        if (pet.getAttribute(Attribute.MAX_HEALTH) != null) {
-            pet.getAttribute(Attribute.MAX_HEALTH).setBaseValue(maxHp);
-            pet.setHealth(maxHp);
+        // Lv 1 -> Lv 10 tăng dần từ 34.5% lên đúng 75% HP chủ (+ Giáp đẩy nhanh tới trần)
+        double rawMaxHp = (ownerMaxHp * (0.30 + (level * 0.045))) + (ownerArmor * 15.0);
+        double maxHp = Math.max(1.0, Math.min(rawMaxHp, ownerMaxHp * 0.75));
+
+        org.bukkit.attribute.AttributeInstance hpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+        if (hpAttr != null) {
+            hpAttr.setBaseValue(maxHp);
+            pet.setHealth(Math.max(1.0, hpAttr.getValue()));
         }
 
         new BukkitRunnable() {

@@ -1,6 +1,7 @@
 package vn.minecraft.rPGCore.skills.summoner.pets;
 
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
@@ -10,7 +11,7 @@ public class SpiritWolfProfile implements IPetProfile {
     public String getId() { return "SpiritWolf"; }
 
     @Override
-    public boolean isMagicDamage() {return false; }
+    public boolean isMagicDamage() { return false; }
 
     @Override
     public String getFusionTargetId() { return "AlphaSpiritWolf"; }
@@ -46,12 +47,14 @@ public class SpiritWolfProfile implements IPetProfile {
         double baseHp = 1000 + (level * 120);
         double baseDmg = 50 + (level * 15);
 
-        if (pet.getAttribute(Attribute.MAX_HEALTH) != null) {
-            pet.getAttribute(Attribute.MAX_HEALTH).setBaseValue(baseHp);
-            pet.setHealth(baseHp);
+        AttributeInstance hpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+        if (hpAttr != null) {
+            hpAttr.setBaseValue(Math.max(1.0, baseHp));
+            pet.setHealth(Math.max(1.0, hpAttr.getValue()));
         }
-        if (pet.getAttribute(Attribute.ATTACK_DAMAGE) != null) {
-            pet.getAttribute(Attribute.ATTACK_DAMAGE).setBaseValue(baseDmg);
+        AttributeInstance dmgAttr = pet.getAttribute(Attribute.ATTACK_DAMAGE);
+        if (dmgAttr != null) {
+            dmgAttr.setBaseValue(baseDmg);
         }
 
         new org.bukkit.scheduler.BukkitRunnable() {
