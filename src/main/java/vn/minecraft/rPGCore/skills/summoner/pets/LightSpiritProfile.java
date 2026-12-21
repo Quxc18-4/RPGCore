@@ -55,6 +55,11 @@ public class LightSpiritProfile implements IPetProfile {
     public double getWeaponScaling(int level) { return 0.0; }
 
     @Override
+    public String getNameColor() {
+        return "§e";
+    }
+
+    @Override
     public void onSpawn(Player owner, LivingEntity pet, int level, double... extraArgs) {
         RPGCore plugin = RPGCore.getInstance();
 
@@ -274,8 +279,7 @@ public class LightSpiritProfile implements IPetProfile {
             skillLevel = pet.getMetadata("Summon_Level").get(0).asInt();
         }
         String stars = SummonLightSpiritSkill.getTierStars(allayTier);
-        pet.setCustomName("§eTinh Linh Ánh Sáng §7[LV. " + skillLevel + "] " + stars + " §7(" + Math.max(0, remainingSec) + "s)");
-        pet.setCustomNameVisible(true);
+        SummonPetManager.updateDisplayName(pet, "Tinh Linh Ánh Sáng", skillLevel, stars, Math.max(0, remainingSec));
     }
 
     public static int getAllayLevel(Entity pet) {

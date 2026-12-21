@@ -33,6 +33,7 @@ public class WindSpiritProfile implements IPetProfile, Listener {
     @Override public String getFusionTargetName() { return "Đại Tinh Linh Gió"; }
     @Override public String getArchetype() { return "Swift"; }
     @Override public String getElement() { return "Wind"; }
+    @Override public String getNameColor() { return "§b"; }
 
     @Override
     public double getBaseFlatDamage(int level) {
@@ -59,6 +60,8 @@ public class WindSpiritProfile implements IPetProfile, Listener {
         // [MỐC ĐỘT PHÁ CẤP 10]: Tăng vọt lên 90s thay vì 85s
         int durationSecs = (level == 10) ? 90 : 40 + ((level - 1) * 5);
         final int maxLifespanTicks = durationSecs * 20;
+        pet.setMetadata("Pet_Type", new FixedMetadataValue(RPGCore.getInstance(), getId()));
+        SummonPetManager.updateDisplayName(pet, "Tinh Linh Gió", level, durationSecs);
 
         new BukkitRunnable() {
             int shootCooldown = 0;
@@ -83,6 +86,11 @@ public class WindSpiritProfile implements IPetProfile, Listener {
                     return;
                 }
 
+                if (ticksLived % 20 == 0) {
+                    int remainSec = Math.max(0, (int) Math.ceil((maxLifespanTicks - ticksLived) / 20.0));
+                    SummonPetManager.updateDisplayName(pet, "Tinh Linh Gió", level, remainSec);
+                }
+
                 // 1. TÌM CHỦ NHÂN TRƯỚC
                 Player petOwner = null;
                 if (pet.hasMetadata("Summoner_Pet")) {
@@ -100,12 +108,6 @@ public class WindSpiritProfile implements IPetProfile, Listener {
                 // 3. ÉP VANILLA MOB XOAY MẶT VỀ ĐÚNG MỤC TIÊU ĐÓ
                 if (pet instanceof Mob) {
                     ((Mob) pet).setTarget(target);
-                }
-
-                if (pet.hasMetadata("Summoner_Pet")) {
-                    try {
-                        petOwner = Bukkit.getPlayer(UUID.fromString(pet.getMetadata("Summoner_Pet").get(0).asString()));
-                    } catch (Exception ignored) {}
                 }
 
                 Vector currentV = pet.getVelocity();

@@ -35,6 +35,7 @@ public class GreatWindSpiritProfile implements IPetProfile, Listener {
     @Override public String getFusionTargetName() { return null; }
     @Override public String getArchetype() { return "Swift"; }
     @Override public String getElement() { return "Wind"; }
+    @Override public String getNameColor() { return "§b"; }
 
     @Override
     public double getBaseFlatDamage(int level) {
@@ -258,13 +259,6 @@ public class GreatWindSpiritProfile implements IPetProfile, Listener {
                                 } finally {
                                     pet.removeMetadata("Bypass_Vanilla_Check", RPGCore.getInstance());
                                 }
-
-                                org.bukkit.entity.WindCharge wc = pet.launchProjectile(org.bukkit.entity.WindCharge.class, dir.multiply(1.8));
-                                wc.setMetadata("Pet_Projectile", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                wc.setMetadata("BlackHole_Seed", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                pet.setMetadata("BlackHole_CD", new FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis()));
-
-                                pet.removeMetadata("Bypass_Vanilla_Check", RPGCore.getInstance()); // Rút thẻ ngay sau khi bắn
 
                                 pet.getWorld().spawnParticle(Particle.SQUID_INK, startLoc, 10, 0.2, 0.2, 0.2, 0.05);
                                 pet.getWorld().playSound(startLoc, Sound.ENTITY_WITHER_SHOOT, 1.0f, 0.8f);

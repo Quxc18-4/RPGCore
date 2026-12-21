@@ -203,4 +203,42 @@ public class SummonPetManager {
             }
         }
     }
+    // ==========================================
+    // HIỂN THỊ TÊN & ĐẾM NGƯỢC DÙNG CHUNG
+    // ==========================================
+    /**
+     * @param rawName      Tên thuần không kèm mã màu (VD: "Tinh Linh Ánh Sáng")
+     * @param suffix       Phần phụ sau [LV. X] (VD: sao cấp), truyền null nếu không có
+     * @param remainingSec Số giây còn lại; truyền số âm (< 0) để ẩn bộ đếm giờ
+     */
+    public static void updateDisplayName(LivingEntity pet, String rawName, int skillLevel, String suffix, long remainingSec) {
+        if (pet == null || rawName == null) return;
+
+        String color = "§f";
+        if (pet.hasMetadata("Pet_Type")) {
+            List<MetadataValue> typeMeta = pet.getMetadata("Pet_Type");
+            if (typeMeta != null && !typeMeta.isEmpty()) {
+                IPetProfile profile = getProfile(typeMeta.get(0).asString());
+                if (profile != null && profile.getNameColor() != null) {
+                    color = profile.getNameColor();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder(color)
+                .append(rawName)
+                .append(" §7[LV. ").append(skillLevel).append("]");
+        if (suffix != null && !suffix.isEmpty()) {
+            sb.append(" ").append(suffix);
+        }
+        if (remainingSec >= 0) {
+            sb.append(" §7(").append(remainingSec).append("s)");
+        }
+        pet.setCustomName(sb.toString());
+        pet.setCustomNameVisible(true);
+    }
+
+    public static void updateDisplayName(LivingEntity pet, String rawName, int skillLevel, long remainingSec) {
+        updateDisplayName(pet, rawName, skillLevel, null, remainingSec);
+    }
 }

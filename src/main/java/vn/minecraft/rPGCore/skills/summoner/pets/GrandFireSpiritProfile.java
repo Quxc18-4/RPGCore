@@ -45,6 +45,7 @@ public class GrandFireSpiritProfile implements IPetProfile {
 
     @Override
     public String getElement() { return "Fire"; }
+    @Override public String getNameColor() { return "§c"; }
 
     @Override
     public void onSpawn(Player owner, LivingEntity pet, int level, double... extraArgs) {

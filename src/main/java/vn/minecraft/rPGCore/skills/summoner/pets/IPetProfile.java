@@ -53,4 +53,7 @@ public interface IPetProfile {
      * Dọn dẹp trạng thái tạm thời gắn với thú khi chủ nhân thực sự tử vong.
      */
     default void onOwnerDeath(Player owner, RPGPlayer rpgOwner, LivingEntity pet) {}
+    default String getNameColor() {
+        return "§f";
+    }
 }
