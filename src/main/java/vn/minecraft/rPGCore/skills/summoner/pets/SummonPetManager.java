@@ -1,7 +1,10 @@
 package vn.minecraft.rPGCore.skills.summoner.pets;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Particle;
 import org.bukkit.Statistic;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -9,16 +12,24 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.metadata.MetadataValue;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.SummonerClass;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public class SummonPetManager {
@@ -28,10 +39,14 @@ public class SummonPetManager {
     public static final String META_DEFEND_EXPIRY = "Summoner_Defend_Expiry";
     public static final String META_DEFEND_DEATHS = "Summoner_Defend_Deaths";
 
+    public static final String META_PET_LIFESTEAL_POOL = "Pet_Lifesteal_Pool";
+    public static final String META_PET_LIFESTEAL_FULL_TIMER = "Pet_Lifesteal_Full_Timer";
+
     private static final long DEFEND_EXPIRE_MS = 15_000L;
     private static final double MAX_TARGET_DISTANCE_SQ = 35.0 * 35.0;
 
     private static final Map<String, IPetProfile> profiles = new HashMap<>();
+    private static final Set<UUID> petsWithLifeStealPool = new HashSet<>();
 
     public static void register(IPetProfile profile) {
         profiles.put(profile.getId(), profile);
@@ -39,6 +54,114 @@ public class SummonPetManager {
 
     public static IPetProfile getProfile(String id) {
         return profiles.get(id);
+    }
+
+    // ==========================================
+    // HỒ CHỨA MÁU DÙNG CHUNG CHO THÚ TRIỆU HỒI (RÚT 20% MAX HP/GIÂY)
+    // ==========================================
+    public static void trackPetWithLifeStealPool(UUID petId) {
+        if (petId != null) {
+            petsWithLifeStealPool.add(petId);
+        }
+    }
+
+    public static void clearPetLifeStealPool(LivingEntity pet) {
+        if (pet == null) return;
+        RPGCore plugin = RPGCore.getInstance();
+        pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+        pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+        petsWithLifeStealPool.remove(pet.getUniqueId());
+    }
+
+    /**
+     * Gọi 1 lần mỗi giây từ RegenTask (không tạo BukkitRunnable riêng cho từng thú).
+     */
+    public static void drainAllPetLifeStealPools() {
+        if (petsWithLifeStealPool.isEmpty()) return;
+
+        RPGCore plugin = RPGCore.getInstance();
+        Iterator<UUID> it = petsWithLifeStealPool.iterator();
+
+        while (it.hasNext()) {
+            UUID petId = it.next();
+            Entity ent = Bukkit.getEntity(petId);
+
+            if (!(ent instanceof LivingEntity pet) || !pet.isValid() || pet.isDead()) {
+                if (ent != null) {
+                    ent.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                    ent.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                }
+                it.remove();
+                continue;
+            }
+
+            if (!pet.hasMetadata(META_PET_LIFESTEAL_POOL) || pet.getMetadata(META_PET_LIFESTEAL_POOL).isEmpty()) {
+                pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                it.remove();
+                continue;
+            }
+
+            // Tạm ngừng rút nếu thú đang dính Vết thương sâu (không xóa mất pool sớm)
+            if (StatusEffectManager.isHealingBlocked(pet)) continue;
+
+            double pool = pet.getMetadata(META_PET_LIFESTEAL_POOL).get(0).asDouble();
+            if (pool <= 0.0001) {
+                pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                it.remove();
+                continue;
+            }
+
+            AttributeInstance hpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+            if (hpAttr == null || hpAttr.getValue() <= 0.0) {
+                pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                it.remove();
+                continue;
+            }
+
+            double maxHp = hpAttr.getValue();
+            double drainAmount = Math.min(pool, maxHp * 0.20);
+            pool = Math.max(0.0, pool - drainAmount);
+            double currentHp = pet.getHealth();
+
+            if (currentHp < maxHp) {
+                double healAmount = Math.min(maxHp - currentHp, drainAmount);
+                pet.setHealth(Math.min(maxHp, currentHp + healAmount));
+                pet.getWorld().spawnParticle(
+                        Particle.HEART,
+                        pet.getLocation().add(0, Math.min(2.5, pet.getHeight() + 0.3), 0),
+                        1, 0.3, 0.3, 0.3, 0
+                );
+
+                if (pool <= 0.0001) {
+                    pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                    pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                    it.remove();
+                } else {
+                    pet.setMetadata(META_PET_LIFESTEAL_POOL, new FixedMetadataValue(plugin, pool));
+                    if (pet.getHealth() >= maxHp - 0.001) {
+                        pet.setMetadata(META_PET_LIFESTEAL_FULL_TIMER, new FixedMetadataValue(plugin, true));
+                    } else {
+                        pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                    }
+                }
+            } else {
+                // Đã đầy máu >= 1 giây (2 nhịp RegenTask) -> xóa sạch pool
+                if (pet.hasMetadata(META_PET_LIFESTEAL_FULL_TIMER)) {
+                    pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                    pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                    it.remove();
+                } else if (pool <= 0.0001) {
+                    pet.removeMetadata(META_PET_LIFESTEAL_POOL, plugin);
+                    pet.removeMetadata(META_PET_LIFESTEAL_FULL_TIMER, plugin);
+                    it.remove();
+                } else {
+                    pet.setMetadata(META_PET_LIFESTEAL_POOL, new FixedMetadataValue(plugin, pool));
+                    pet.setMetadata(META_PET_LIFESTEAL_FULL_TIMER, new FixedMetadataValue(plugin, true));
+                }
+            }
+        }
     }
 
     // ==========================================
@@ -203,6 +326,7 @@ public class SummonPetManager {
             }
         }
     }
+
     // ==========================================
     // HIỂN THỊ TÊN & ĐẾM NGƯỢC DÙNG CHUNG
     // ==========================================
@@ -240,5 +364,90 @@ public class SummonPetManager {
 
     public static void updateDisplayName(LivingEntity pet, String rawName, int skillLevel, long remainingSec) {
         updateDisplayName(pet, rawName, skillLevel, null, remainingSec);
+    }
+    // ==========================================
+    // HELPER DÙNG CHUNG CHO TOÀN BỘ PET PROFILE (DRY)
+    // ==========================================
+    public static boolean isPetType(Entity entity, String expectedType) {
+        if (entity == null || expectedType == null || !entity.hasMetadata("Pet_Type")) return false;
+        List<MetadataValue> meta = entity.getMetadata("Pet_Type");
+        return meta != null && !meta.isEmpty() && expectedType.equals(meta.get(0).asString());
+    }
+
+    public static Player getOwnerPlayer(Entity pet) {
+        if (pet == null || !pet.hasMetadata("Summoner_Pet")) return null;
+        List<MetadataValue> meta = pet.getMetadata("Summoner_Pet");
+        if (meta == null || meta.isEmpty()) return null;
+        try {
+            return Bukkit.getPlayer(UUID.fromString(meta.get(0).asString()));
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    public static boolean isOwnerReady(Player owner) {
+        return owner != null && owner.isOnline() && !owner.isDead();
+    }
+
+    public static long getLongMeta(Entity entity, String key, long defaultValue) {
+        if (entity == null || !entity.hasMetadata(key)) return defaultValue;
+        List<MetadataValue> meta = entity.getMetadata(key);
+        return (meta != null && !meta.isEmpty()) ? meta.get(0).asLong() : defaultValue;
+    }
+
+    public static boolean canSee(Location start, Location end) {
+        if (start == null || end == null || start.getWorld() == null || !start.getWorld().equals(end.getWorld())) {
+            return false;
+        }
+        Vector direction = end.toVector().subtract(start.toVector());
+        double distance = direction.length();
+        if (distance <= 1.0) return true;
+        RayTraceResult result = start.getWorld().rayTraceBlocks(
+                start, direction.multiply(1.0 / distance), distance, FluidCollisionMode.NEVER, true
+        );
+        return result == null;
+    }
+
+    public static void dealPetSkillDamage(Player owner, LivingEntity pet, LivingEntity target,
+                                          double skillMultiplier, boolean applySkillPenalty) {
+        if (!isOwnerReady(owner) || pet == null) return;
+        if (target == null || !target.isValid() || target.isDead()) return;
+        if (!CombatManager.canTarget(owner, target)) return;
+
+        RPGCore plugin = RPGCore.getInstance();
+        RPGPlayer rpgOwner = plugin.getPlayerManager().getRPGPlayer(owner.getUniqueId());
+        if (rpgOwner == null) return;
+
+        double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0, skillMultiplier);
+        if (finalDmg <= 0.0) return;
+
+        boolean hadGhostLock = owner.hasMetadata("Ghost_L_Blocker");
+        if (!hadGhostLock) {
+            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
+        }
+        try {
+            CombatManager.applyPetSkillDamage(owner, pet, target, finalDmg, applySkillPenalty, true);
+        } finally {
+            if (!hadGhostLock) {
+                owner.removeMetadata("Ghost_L_Blocker", plugin);
+            }
+        }
+    }
+
+    public static void unregisterAndCleanupPet(LivingEntity pet) {
+        if (pet == null) return;
+        clearPetLifeStealPool(pet);
+
+        if (!pet.hasMetadata("Summoner_Pet")) return;
+        List<MetadataValue> meta = pet.getMetadata("Summoner_Pet");
+        if (meta == null || meta.isEmpty()) return;
+
+        try {
+            UUID ownerId = UUID.fromString(meta.get(0).asString());
+            RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ownerId);
+            if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass summonerClass) {
+                summonerClass.unregisterPet(pet.getUniqueId(), rpgOwner);
+            }
+        } catch (IllegalArgumentException ignored) {}
     }
 }

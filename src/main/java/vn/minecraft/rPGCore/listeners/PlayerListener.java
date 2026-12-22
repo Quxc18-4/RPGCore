@@ -175,28 +175,41 @@ public class PlayerListener implements Listener {
             if (metaList == null || metaList.isEmpty()) return;
 
             event.setCancelled(true); // Hủy đòn vật lý gốc
-            String ownerUuidStr = metaList.get(0).asString();
+            if (!(event.getDamager() instanceof LivingEntity pet)) return;
+            if (!(event.getEntity() instanceof LivingEntity target) || !target.isValid() || target.isDead()) return;
 
+            String ownerUuidStr = metaList.get(0).asString();
             try {
                 java.util.UUID ownerUuid = java.util.UUID.fromString(ownerUuidStr);
                 RPGPlayer rpgOwner = playerManager.getRPGPlayer(ownerUuid);
+                if (rpgOwner == null) return;
 
-                if (rpgOwner != null && event.getEntity() instanceof LivingEntity) {
-                    LivingEntity target = (LivingEntity) event.getEntity();
-                    Player owner = rpgOwner.getBukkitPlayer();
+                Player owner = rpgOwner.getBukkitPlayer();
+                if (owner == null || !owner.isOnline() || owner.isDead()) return;
+                if (!CombatManager.canTarget(owner, target)) return;
 
-                    double finalPetDamage = CombatManager.calculatePetDamage(
-                            owner, rpgOwner, event.getDamager(), target, event.getDamage()
-                    );
+                double finalPetDamage = CombatManager.calculatePetDamage(
+                        owner, rpgOwner, pet, target, event.getDamage()
+                );
 
-                    // [CHỐNG ĐÁNH ĐÔI]: Chỉ gây sát thương nếu > 0
-                    if (finalPetDamage > 0) {
+                // [CHỐNG ĐÁNH ĐÔI]: Chỉ gây sát thương nếu > 0
+                if (finalPetDamage > 0) {
+                    boolean hadGhostLock = owner.hasMetadata("Ghost_L_Blocker");
+                    if (!hadGhostLock) {
                         owner.setMetadata("Ghost_L_Blocker", new org.bukkit.metadata.FixedMetadataValue(getInstance(), true));
-                        CombatManager.applySkillDamage(owner, target, finalPetDamage);
-                        owner.removeMetadata("Ghost_L_Blocker", getInstance());
+                    }
+                    try {
+                        // applySkillPenalty = false vì đây là đòn cận chiến đơn mục tiêu chính của thú
+                        CombatManager.applyPetSkillDamage(owner, pet, target, finalPetDamage, false, true);
+                    } finally {
+                        if (!hadGhostLock) {
+                            owner.removeMetadata("Ghost_L_Blocker", getInstance());
+                        }
                     }
                 }
-            } catch (IllegalArgumentException e) { return; }
+            } catch (IllegalArgumentException ignored) {
+                return;
+            }
             return;
         }
 
