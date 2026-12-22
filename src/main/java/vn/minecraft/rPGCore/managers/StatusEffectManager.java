@@ -116,6 +116,16 @@ public class StatusEffectManager {
 
         if (target instanceof Player) {
             Player p = (Player) target;
+
+            // Không cho slow yếu hơn (VD: Bão tuyết 0.40) ghi đè slow mạnh đang còn hạn (VD: Đông cứng 2.0)
+            if (p.hasMetadata("STATUS_SLOW_EXPIRE") && p.hasMetadata("STATUS_SLOW_PERCENT")) {
+                long existingExpire = p.getMetadata("STATUS_SLOW_EXPIRE").get(0).asLong();
+                double existingPct = p.getMetadata("STATUS_SLOW_PERCENT").get(0).asDouble();
+                if (System.currentTimeMillis() < existingExpire && slowPercent < existingPct) {
+                    return;
+                }
+            }
+
             long expireTime = System.currentTimeMillis() + (finalDuration * 50L);
 
             // [MỚI]: Nếu bị Root (Slow >= 100%), ép thêm Jump Boost âm để không thể nhảy
@@ -150,6 +160,9 @@ public class StatusEffectManager {
         } else {
             // Đối với quái thì ném PotionEffect Vanilla
             target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, finalDuration, mobAmplifier));
+            if (slowPercent >= 1.0) {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false));
+            }
         }
     }
 
@@ -571,7 +584,7 @@ public class StatusEffectManager {
     }
 
     /**
-     * Giải trừ toàn bộ hiệu ứng xấu (Debuffs) và hỏa thiêu.
+     * Giải trừ toàn bộ hiệu ứng xấu (Debuffs), làm chậm và hỏa thiêu.
      * Không ảnh hưởng đến các chỉ số cộng thêm hoặc cơ chế tăng/giảm sát thương từ Metadata.
      */
     public static void cleanseNegativeEffects(LivingEntity target) {
@@ -580,16 +593,16 @@ public class StatusEffectManager {
         // Danh sách các PotionEffect xấu (Debuffs)
         PotionEffectType[] debuffs = {
                 PotionEffectType.SLOWNESS,            // Chậm chạp
-                PotionEffectType.MINING_FATIGUE,    // Đào chậm
-                PotionEffectType.NAUSEA,       // Chóng mặt
-                PotionEffectType.BLINDNESS,       // Mù lòa
-                PotionEffectType.HUNGER,          // Đói khát
-                PotionEffectType.WEAKNESS,        // Yếu ớt
-                PotionEffectType.POISON,          // Thuốc độc
-                PotionEffectType.WITHER,          // Héo mòn
-                PotionEffectType.DARKNESS,        // Bóng tối (1.19+)
-                PotionEffectType.UNLUCK,          // Xui xẻo
-                PotionEffectType.BAD_OMEN         // Điềm gở
+                PotionEffectType.MINING_FATIGUE,      // Đào chậm
+                PotionEffectType.NAUSEA,              // Chóng mặt
+                PotionEffectType.BLINDNESS,           // Mù lòa
+                PotionEffectType.HUNGER,              // Đói khát
+                PotionEffectType.WEAKNESS,            // Yếu ớt
+                PotionEffectType.POISON,              // Thuốc độc
+                PotionEffectType.WITHER,              // Héo mòn
+                PotionEffectType.DARKNESS,            // Bóng tối (1.19+)
+                PotionEffectType.UNLUCK,              // Xui xẻo
+                PotionEffectType.BAD_OMEN             // Điềm gở
         };
 
         for (PotionEffectType type : debuffs) {
@@ -600,6 +613,9 @@ public class StatusEffectManager {
 
         // Dập lửa ngay lập tức
         target.setFireTicks(0);
+
+        // Gỡ Slow từ stats/metadata và JUMP_BOOST khóa nhảy của applySlow
+        clearSlow(target);
 
         // Xóa hiệu ứng Vết thương sâu (Anti-heal) do chính Manager này quản lý
         RPGCore core = RPGCore.getInstance();
@@ -662,5 +678,28 @@ public class StatusEffectManager {
                 }
             }
         }.runTaskLater(core, durationTicks);
+    }
+
+    public static void clearSlow(LivingEntity target) {
+        if (target == null) return;
+        RPGCore core = RPGCore.getInstance();
+
+        // Chỉ gỡ JUMP_BOOST dạng khóa nhảy (amplifier 250 / >= 128 hoặc âm), tránh xóa nhầm buff nhảy thường
+        PotionEffect jumpBoost = target.getPotionEffect(PotionEffectType.JUMP_BOOST);
+        if (jumpBoost != null && (jumpBoost.getAmplifier() >= 128 || jumpBoost.getAmplifier() < 0)) {
+            target.removePotionEffect(PotionEffectType.JUMP_BOOST);
+        }
+
+        if (target instanceof Player p) {
+            boolean hadSlowMeta = p.hasMetadata("STATUS_SLOW_PERCENT") || p.hasMetadata("STATUS_SLOW_EXPIRE");
+            p.removeMetadata("STATUS_SLOW_PERCENT", core);
+            p.removeMetadata("STATUS_SLOW_EXPIRE", core);
+            if (hadSlowMeta) {
+                RPGPlayer rpgP = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
+                if (rpgP != null) rpgP.updateMoveSpeed();
+            }
+        } else {
+            target.removePotionEffect(PotionEffectType.SLOWNESS);
+        }
     }
 }
