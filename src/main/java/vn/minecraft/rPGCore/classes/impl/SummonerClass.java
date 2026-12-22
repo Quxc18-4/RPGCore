@@ -183,7 +183,7 @@ public class SummonerClass extends RPGClass {
         currentStats.put("Giảm hồi chiêu", totalCdr);
 
         double finalMaxMana = this.getMaxResource() + (rpgPlayer.getAttributeData().getAttribute("INT") * 1.0) + currentStats.getOrDefault("Năng lượng tối đa", 0.0);
-        currentStats.put("Sát thương Triệu hồi", Math.floor(finalMaxMana / 100.0) * 5.0);
+        currentStats.put("Sát thương Triệu hồi", Math.floor(finalMaxMana / 100.0) * 3.0);
 
         Player player = rpgPlayer.getBukkitPlayer();
         if (player.hasMetadata("Resonance_Stats")) {
@@ -397,7 +397,7 @@ public class SummonerClass extends RPGClass {
             }
         }
 
-        return initialDamage;
+        return super.onTakeDamage(victim, rpgPlayer, attacker, initialDamage);
     }
 
     public void clearAllPets(Player player) {

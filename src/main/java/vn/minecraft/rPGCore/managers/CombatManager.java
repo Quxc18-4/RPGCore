@@ -662,10 +662,12 @@ public class CombatManager {
         double minMagic = playerStats.getOrDefault("Sát thương phép thuật (Nhỏ nhất)", 1.0);
         double maxMagic = playerStats.getOrDefault("Sát thương phép thuật (Lớn nhất)", 1.0);
         double avgMasterDamage = (minMagic + maxMagic) / 2.0;
+        double balanceScaling = 0.50;
 
+        // 2. TÍNH TOÁN SÁT THƯƠNG GỐC THEO PROFILE
         double flatBase = profile.getBaseFlatDamage(skillLevel);
         double scaling = profile.getWeaponScaling(skillLevel);
-        double finalBasePetDamage = flatBase + (avgMasterDamage * scaling);
+        double finalBasePetDamage = flatBase + (avgMasterDamage * balanceScaling * scaling);
 
         // Áp dụng Bội số Dung hợp (Nếu có)
         if (pet.hasMetadata("Fusion_Multiplier") && !pet.getMetadata("Fusion_Multiplier").isEmpty()) {
@@ -683,6 +685,22 @@ public class CombatManager {
 
         // 4. ĐẾM THÚ VÀ CHIA SẺ SUB-STATS
         int petCount = countOwnerPets(owner);
+
+        // [CƠ CHẾ MỚI]: Giảm sát thương toàn bộ thú khi gọi quá nhiều (khuyến khích Dung hợp)
+        double swarmPenalty = 1.0;
+        if (petCount >= 12) {
+            swarmPenalty = 0.40;
+        } else if (petCount >= 11) {
+            swarmPenalty = 0.48;
+        } else if (petCount >= 9) {
+            swarmPenalty = 0.56;
+        } else if (petCount >= 7) {
+            swarmPenalty = 0.65;
+        } else if (petCount >= 5) {
+            swarmPenalty = 0.75;
+        } else if (petCount >= 3) {
+            swarmPenalty = 0.85;
+        }
 
         // ==========================================
         // [CHUẨN SOLID] 4.5. LẤY CHỈ SỐ ĐỘNG CHO ĐỆ TỬ TỪ CLASS
@@ -726,7 +744,7 @@ public class CombatManager {
         }
         if (hasMark) rpgMultiplier *= 1.3;
 
-        double rawDamage = finalBasePetDamage * skillMultiplier * rpgMultiplier;
+        double rawDamage = finalBasePetDamage * skillMultiplier * rpgMultiplier * swarmPenalty;
 
         double critRate = playerStats.getOrDefault("Tỉ lệ chí mạng", 5.0) * (1.0 / petCount);
         double critDamage = playerStats.getOrDefault("Sát thương chí mạng", 50.0);

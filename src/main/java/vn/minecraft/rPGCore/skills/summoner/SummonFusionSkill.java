@@ -25,6 +25,12 @@ public class SummonFusionSkill implements ISkill {
     private final JavaPlugin plugin;
     private final Map<UUID, Long> cooldowns = new HashMap<>();
 
+    private static final int MIN_PET_LEVEL_FOR_FUSION = 8; // Đổi thành 10 nếu muốn chỉ thú Lv 10 mới dung hợp được
+    private static final double BASE_NORMAL_MULTIPLIER = 1.35;
+    private static final double BASE_HYBRID_MULTIPLIER = 1.40;
+    private static final double BONUS_MULTIPLIER_PER_STEP = 0.12;
+    private static final double MAX_FUSION_MULTIPLIER = 2.2;
+
     public SummonFusionSkill(JavaPlugin plugin) {
         this.plugin = plugin;
     }
@@ -54,7 +60,7 @@ public class SummonFusionSkill implements ISkill {
                 "§7trên sân để tái tạo nên Thực Thể Tiến Cấp.",
                 "",
                 "§8▪ §fPhạm vi hiệu triệu: §e25 Block §8| §fTụ lực: §b2s",
-                "§8▪ §fYêu cầu: §aTối thiểu 3 Linh Thú cùng loại",
+                "§8▪ §fYêu cầu: §aTối thiểu 3 Linh Thú cùng loại §e(Lv " + MIN_PET_LEVEL_FOR_FUSION + "+)",
                 "",
                 "§e[Thi Triển - Hiệu Triệu]",
                 "  §7- Khi linh thú được gọi về, sấm sét giáng xuống quanh",
@@ -95,9 +101,13 @@ public class SummonFusionSkill implements ISkill {
         // ==========================================
         // QUÉT TOÀN BỘ ĐỆ TỬ CỦA NGƯỜI CHƠI TRÊN SÂN
         // ==========================================
-        List<Entity> fireSpirits = new ArrayList<>();
-        List<Entity> copperGolems = new ArrayList<>();
-        Map<String, List<Entity>> fusableGroups = new HashMap<>();
+        List<Entity> eligibleFireSpirits = new ArrayList<>();
+        List<Entity> eligibleCopperGolems = new ArrayList<>();
+        int rawFireSpiritCount = 0;
+        int rawCopperGolemCount = 0;
+
+        Map<String, List<Entity>> eligibleFusableGroups = new HashMap<>();
+        Map<String, Integer> rawFusableCounts = new HashMap<>();
 
         for (Entity e : player.getNearbyEntities(25, 10, 25)) {
             if (!(e instanceof LivingEntity) || e.isDead() || !e.isValid()) continue;
@@ -108,14 +118,25 @@ public class SummonFusionSkill implements ISkill {
                     ? e.getMetadata("Pet_Type").get(0).asString()
                     : "";
 
+            boolean isEligibleLevel = getPetLevel(e) >= MIN_PET_LEVEL_FOR_FUSION;
+
             // Lọc cho Dung hợp Lai
-            if (petType.equals("FireSpirit")) fireSpirits.add(e);
-            if (petType.equals("CopperGolem")) copperGolems.add(e);
+            if (petType.equals("FireSpirit")) {
+                rawFireSpiritCount++;
+                if (isEligibleLevel) eligibleFireSpirits.add(e);
+            }
+            if (petType.equals("CopperGolem")) {
+                rawCopperGolemCount++;
+                if (isEligibleLevel) eligibleCopperGolems.add(e);
+            }
 
             // Lọc cho Dung hợp Cơ bản
             IPetProfile profile = SummonPetManager.getProfile(petType);
             if (profile != null && profile.getFusionTargetId() != null) {
-                fusableGroups.computeIfAbsent(petType, k -> new ArrayList<>()).add(e);
+                rawFusableCounts.merge(petType, 1, Integer::sum);
+                if (isEligibleLevel) {
+                    eligibleFusableGroups.computeIfAbsent(petType, k -> new ArrayList<>()).add(e);
+                }
             }
         }
 
@@ -126,29 +147,24 @@ public class SummonFusionSkill implements ISkill {
                 ? rpgPlayer.getSkillData().getSkillLevel("summoner_advanced_fusion")
                 : 0;
 
-        if (advancedFusionLevel > 0 && fireSpirits.size() >= 4 && copperGolems.size() >= 1) {
+        boolean hasRawHybrid = advancedFusionLevel > 0 && rawFireSpiritCount >= 4 && rawCopperGolemCount >= 1;
+
+        if (advancedFusionLevel > 0 && eligibleFireSpirits.size() >= 4 && eligibleCopperGolems.size() >= 1) {
             List<Entity> hybridSacrifices = new ArrayList<>();
             for (int i = 0; i < 4; i++) {
-                hybridSacrifices.add(fireSpirits.get(i));
+                hybridSacrifices.add(eligibleFireSpirits.get(i));
             }
-            hybridSacrifices.add(copperGolems.get(0));
+            hybridSacrifices.add(eligibleCopperGolems.get(0));
 
-            double totalHpBonus = 0.0;
-            for (Entity sac : hybridSacrifices) {
-                LivingEntity le = (LivingEntity) sac;
-                if (le.getAttribute(Attribute.MAX_HEALTH) != null) {
-                    totalHpBonus += le.getAttribute(Attribute.MAX_HEALTH).getValue();
-                }
-            }
-
-            // 4 Tinh Linh Lửa + 1 Golem Đồng (5 tế phẩm) tương đương tổng trọng số 4.0
-            final double hybridMultiplier = 4.0;
+            double totalHpBonus = getTotalMaxHp(hybridSacrifices);
+            int n = hybridSacrifices.size(); // 5 con -> (5 - 3) / 2 = 1 bậc dư -> 1.52x
+            final double hybridMultiplier = calculateFusionMultiplier(BASE_HYBRID_MULTIPLIER, n);
 
             final double exactManaFreed = sacrificeAndExplode(player, sClass, rpgPlayer, hybridSacrifices, level);
             final double totalRequiredMana = cost + exactManaFreed;
 
             startRitual(player, rpgPlayer, level, "MagmaGolem", "Golem Nham Thạch",
-                    hybridSacrifices.size(), hybridMultiplier, totalHpBonus,
+                    n, hybridMultiplier, totalHpBonus,
                     totalRequiredMana, exactManaFreed, currentTime, finalCd);
             return true;
         }
@@ -157,47 +173,71 @@ public class SummonFusionSkill implements ISkill {
         // LUỒNG 2: DUNG HỢP CƠ BẢN (TRUYỀN THỐNG)
         // ==========================================
         String bestGroupType = null;
-        int maxCount = 0;
-        for (Map.Entry<String, List<Entity>> entry : fusableGroups.entrySet()) {
-            if (entry.getValue().size() > maxCount) {
-                maxCount = entry.getValue().size();
+        int maxEligibleCount = 0;
+        for (Map.Entry<String, List<Entity>> entry : eligibleFusableGroups.entrySet()) {
+            if (entry.getValue().size() > maxEligibleCount) {
+                maxEligibleCount = entry.getValue().size();
                 bestGroupType = entry.getKey();
             }
         }
 
-        if (bestGroupType == null || maxCount < 3) {
-            player.sendMessage("§c§l[!] §fBạn cần ít nhất 3 Linh Thú cùng loại để thực hiện Nghi thức này!");
+        if (bestGroupType == null || maxEligibleCount < 3) {
+            if (hasRawHybrid) {
+                player.sendMessage("§c§l[!] §fTất cả Linh Thú triệu hồi phải đạt tối thiểu §eLv " + MIN_PET_LEVEL_FOR_FUSION + " §fđể Dung Hợp Lai!");
+                return false;
+            }
+            int maxRawCount = rawFusableCounts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            if (maxRawCount >= 3) {
+                player.sendMessage("§c§l[!] §fBạn cần ít nhất 3 Linh Thú cùng loại đạt tối thiểu §eLv " + MIN_PET_LEVEL_FOR_FUSION + " §fđể thực hiện Nghi thức!");
+            } else {
+                player.sendMessage("§c§l[!] §fBạn cần ít nhất 3 Linh Thú cùng loại (tối thiểu §eLv " + MIN_PET_LEVEL_FOR_FUSION + "§f) để thực hiện Nghi thức này!");
+            }
             return false;
         }
 
-        List<Entity> validPets = fusableGroups.get(bestGroupType);
+        List<Entity> validPets = eligibleFusableGroups.get(bestGroupType);
         IPetProfile baseProfile = SummonPetManager.getProfile(bestGroupType);
         if (baseProfile == null || baseProfile.getFusionTargetId() == null) return false;
 
         final String targetFusionId = baseProfile.getFusionTargetId();
         final String targetFusionName = baseProfile.getFusionTargetName();
 
-        double totalSacrificeHp = 0.0;
-        for (Entity pet : validPets) {
-            LivingEntity lp = (LivingEntity) pet;
-            if (lp.getAttribute(Attribute.MAX_HEALTH) != null) {
-                totalSacrificeHp += lp.getAttribute(Attribute.MAX_HEALTH).getValue();
-            }
-        }
-
-        double fusionMultiplier = 0.0;
-        for (int i = 0; i < validPets.size(); i++) {
-            double weight = Math.max(0.1, 1.0 - (i * 0.1));
-            fusionMultiplier += weight;
-        }
+        double totalSacrificeHp = getTotalMaxHp(validPets);
+        int n = validPets.size();
+        double fusionMultiplier = calculateFusionMultiplier(BASE_NORMAL_MULTIPLIER, n);
 
         final double exactManaFreed = sacrificeAndExplode(player, sClass, rpgPlayer, validPets, level);
         final double totalRequiredMana = cost + exactManaFreed;
 
         startRitual(player, rpgPlayer, level, targetFusionId, targetFusionName,
-                validPets.size(), fusionMultiplier, totalSacrificeHp,
+                n, fusionMultiplier, totalSacrificeHp,
                 totalRequiredMana, exactManaFreed, currentTime, finalCd);
         return true;
+    }
+
+    // ==========================================
+    // HELPER
+    // ==========================================
+    private int getPetLevel(Entity pet) {
+        if (pet != null && pet.hasMetadata("Summon_Level") && !pet.getMetadata("Summon_Level").isEmpty()) {
+            return pet.getMetadata("Summon_Level").get(0).asInt();
+        }
+        return 1;
+    }
+
+    private double getTotalMaxHp(List<Entity> pets) {
+        double totalHp = 0.0;
+        for (Entity pet : pets) {
+            if (pet instanceof LivingEntity le && le.getAttribute(Attribute.MAX_HEALTH) != null) {
+                totalHp += le.getAttribute(Attribute.MAX_HEALTH).getValue();
+            }
+        }
+        return totalHp;
+    }
+
+    private double calculateFusionMultiplier(double baseMultiplier, int petCount) {
+        int bonusSteps = Math.max(0, petCount - 3) / 2;
+        return Math.min(MAX_FUSION_MULTIPLIER, baseMultiplier + (bonusSteps * BONUS_MULTIPLIER_PER_STEP));
     }
 
     // ==========================================
@@ -239,11 +279,12 @@ public class SummonFusionSkill implements ISkill {
     // ==========================================
     // HÀM CHUNG: THỰC THI ANIMATION VÀ GỌI THÚ TIẾN HÓA RA SÂN
     // ==========================================
-    private void startRitual(Player player, RPGPlayer rpgPlayer, int skillLevel, String targetFusionId, String targetFusionName,
+    private void startRitual(Player player, RPGPlayer rpgPlayer, int skillLevel,
+                             String targetFusionId, String targetFusionName,
                              int petsConsumed, double finalFusionMultiplier, double finalHpBonus,
                              double totalRequiredMana, double exactManaFreed, long currentTime, long finalCd) {
 
-        final int finalFusionLevel = Math.min(skillLevel + ((petsConsumed - 3) / 2), 20);
+        final int finalFusionLevel = Math.min(skillLevel + Math.max(0, (petsConsumed - 3) / 2), 20);
         // Thời gian tồn tại theo số lượng tế phẩm: mặc định 180s, cứ 2 con dư ra (+1 cấp) thì +45s
         final int bonusLevels = Math.max(0, finalFusionLevel - skillLevel);
         final long totalSeconds = 180L + (bonusLevels * 45L);
