@@ -1,13 +1,19 @@
 package vn.minecraft.rPGCore.skills.summoner.pets;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
@@ -22,12 +28,28 @@ import vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill;
 
 import java.util.List;
 
-public class LightSpiritProfile implements IPetProfile {
+public class LightSpiritProfile implements IPetProfile, Listener {
+
+    public static final String META_TOTEM_INVULN_UNTIL = "Light_Totem_Invuln_Until";
+    public static final int TOTEM_IFRAME_TICKS = 40;      // 2 giây Vanilla I-frames
+    private static final long TOTEM_IFRAME_MS = 2000L;    // 2 giây bất tử thật (chống xuyên i-frame)
 
     private static final double FOLLOW_RANGE_TELEPORT = 20.0;
     private static final double HEAL_SEARCH_RADIUS = 12.0;
-    public static final int HEAL_INTERVAL_TICKS = 300; // 15 giây
-    private static final long TASK_PERIOD_TICKS = 10L; // 0.5 giây/nhịp (tối ưu TPS)
+    public static final int HEAL_INTERVAL_TICKS = 300;    // 15 giây
+    private static final long TASK_PERIOD_TICKS = 10L;    // 0.5 giây/nhịp (tối ưu TPS)
+
+    private static boolean listenerRegistered = false;
+
+    public LightSpiritProfile() {
+        if (!listenerRegistered) {
+            RPGCore plugin = RPGCore.getInstance();
+            if (plugin != null) {
+                Bukkit.getPluginManager().registerEvents(this, plugin);
+                listenerRegistered = true;
+            }
+        }
+    }
 
     @Override
     public String getId() { return "LightSpirit"; }
@@ -59,15 +81,42 @@ public class LightSpiritProfile implements IPetProfile {
         return "§e";
     }
 
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onTotemInvulnDamage(EntityDamageEvent event) {
+        if (event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
+        if (!(event.getEntity() instanceof Player player)) return;
+
+        if (isTotemInvulnerable(player)) {
+            event.setCancelled(true);
+        }
+    }
+
+    public static boolean isTotemInvulnerable(Player player) {
+        if (player == null || !player.hasMetadata(META_TOTEM_INVULN_UNTIL)) return false;
+        List<MetadataValue> meta = player.getMetadata(META_TOTEM_INVULN_UNTIL);
+        if (meta == null || meta.isEmpty()) {
+            player.removeMetadata(META_TOTEM_INVULN_UNTIL, RPGCore.getInstance());
+            return false;
+        }
+        long invulnUntil = meta.get(0).asLong();
+        if (System.currentTimeMillis() < invulnUntil) {
+            return true;
+        }
+        player.removeMetadata(META_TOTEM_INVULN_UNTIL, RPGCore.getInstance());
+        return false;
+    }
+
     @Override
     public void onSpawn(Player owner, LivingEntity pet, int level, double... extraArgs) {
+        if (owner == null || pet == null || !owner.isOnline()) return;
         RPGCore plugin = RPGCore.getInstance();
 
         int allayLevel = getAllayLevel(pet);
         double baseHp = 450.0 + (level * 70.0) + ((allayLevel - 1) * 150.0);
-        if (pet.getAttribute(Attribute.MAX_HEALTH) != null) {
-            pet.getAttribute(Attribute.MAX_HEALTH).setBaseValue(baseHp);
-            pet.setHealth(baseHp);
+        AttributeInstance hpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+        if (hpAttr != null) {
+            hpAttr.setBaseValue(Math.max(1.0, baseHp));
+            pet.setHealth(Math.max(1.0, hpAttr.getValue()));
         }
 
         pet.setCollidable(false);
@@ -93,6 +142,8 @@ public class LightSpiritProfile implements IPetProfile {
         int initSec = (int) Math.round(getIntMeta(pet, SummonLightSpiritSkill.META_REMAINING_TICKS, 500) / 20.0);
         updateDisplayName(pet, allayLevel, initSec);
 
+        final double teleportDistSq = FOLLOW_RANGE_TELEPORT * FOLLOW_RANGE_TELEPORT;
+
         new BukkitRunnable() {
             int cycle = 0;
 
@@ -117,16 +168,19 @@ public class LightSpiritProfile implements IPetProfile {
                     pet.setMetadata("Light_Expired", new FixedMetadataValue(plugin, true));
                     clearActiveMetaIfMatch(owner, pet, plugin);
 
-                    pet.getWorld().spawnParticle(Particle.END_ROD, pet.getLocation().add(0, 0.4, 0), 20, 0.4, 0.4, 0.4, 0.05);
-                    pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 0.6f, 0.8f);
+                    World petWorld = pet.getWorld();
+                    if (petWorld != null) {
+                        petWorld.spawnParticle(Particle.END_ROD, pet.getLocation().add(0, 0.4, 0), 20, 0.4, 0.4, 0.4, 0.05);
+                        petWorld.playSound(pet.getLocation(), Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 0.6f, 0.8f);
+                    }
                     owner.sendMessage("§7[Tinh Linh Ánh Sáng] Đã hết thời gian duy trì và tan biến.");
 
                     pet.remove();
 
                     // Hoàn trả Mana ngay lập tức thay vì chờ task dọn rác 8 giây
                     RPGPlayer rpgOwner = plugin.getPlayerManager().getRPGPlayer(owner.getUniqueId());
-                    if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass) {
-                        ((SummonerClass) rpgOwner.getCurrentClass()).unregisterPet(pet.getUniqueId(), rpgOwner);
+                    if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass summonerClass) {
+                        summonerClass.unregisterPet(pet.getUniqueId(), rpgOwner);
                     }
 
                     this.cancel();
@@ -143,8 +197,12 @@ public class LightSpiritProfile implements IPetProfile {
 
                 if (owner.isDead()) return;
 
+                World petWorld = pet.getWorld();
+                World ownerWorld = owner.getWorld();
+                if (petWorld == null || ownerWorld == null) return;
+
                 // 2. Teleport cứu hộ khi rớt xa hoặc khác thế giới
-                if (!pet.getWorld().equals(owner.getWorld()) || pet.getLocation().distance(owner.getLocation()) > FOLLOW_RANGE_TELEPORT) {
+                if (!petWorld.equals(ownerWorld) || pet.getLocation().distanceSquared(owner.getLocation()) > teleportDistSq) {
                     pet.teleport(owner.getLocation().add(0, 1.5, 0));
                 }
 
@@ -170,7 +228,10 @@ public class LightSpiritProfile implements IPetProfile {
 
     @Override
     public boolean onOwnerFatalDamage(Player owner, RPGPlayer rpgOwner, LivingEntity pet, EntityDamageEvent event) {
-        if (pet.hasMetadata("Light_Evolved") || pet.hasMetadata("Light_Sacrificed") || pet.hasMetadata("Light_Expired")) {
+        if (owner == null || pet == null || !pet.isValid() || pet.isDead()
+                || pet.hasMetadata("Light_Evolved")
+                || pet.hasMetadata("Light_Sacrificed")
+                || pet.hasMetadata("Light_Expired")) {
             return false;
         }
 
@@ -183,7 +244,7 @@ public class LightSpiritProfile implements IPetProfile {
 
             Location from = pet.getLocation().add(0, 0.4, 0);
             Location to = owner.getLocation().add(0, 1.0, 0);
-            if (from.getWorld() != null && from.getWorld().equals(to.getWorld())) {
+            if (from.getWorld() != null && to.getWorld() != null && from.getWorld().equals(to.getWorld())) {
                 drawHealBeam(from, to, new Particle.DustOptions(Color.fromRGB(255, 240, 120), 1.5f));
             }
 
@@ -192,8 +253,8 @@ public class LightSpiritProfile implements IPetProfile {
             clearActiveMetaIfMatch(owner, pet, plugin);
             pet.remove();
 
-            if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass) {
-                ((SummonerClass) rpgOwner.getCurrentClass()).unregisterPet(pet.getUniqueId(), rpgOwner);
+            if (rpgOwner != null && rpgOwner.getCurrentClass() instanceof SummonerClass summonerClass) {
+                summonerClass.unregisterPet(pet.getUniqueId(), rpgOwner);
             }
 
             owner.sendMessage("§6§l[Tinh Linh Hộ Mệnh] §eTinh Linh Ánh Sáng (Cấp " + tier + ") §fđã hy sinh đỡ cho bạn 1 mạng chí tử!");
@@ -204,7 +265,15 @@ public class LightSpiritProfile implements IPetProfile {
     }
 
     @Override
+    public void onOwnerDeath(Player owner, RPGPlayer rpgOwner, LivingEntity pet) {
+        if (owner != null) {
+            owner.removeMetadata(META_TOTEM_INVULN_UNTIL, RPGCore.getInstance());
+        }
+    }
+
+    @Override
     public void onDeath(Player owner, LivingEntity pet) {
+        if (pet == null) return;
         RPGCore plugin = RPGCore.getInstance();
         if (owner != null) {
             clearActiveMetaIfMatch(owner, pet, plugin);
@@ -215,14 +284,21 @@ public class LightSpiritProfile implements IPetProfile {
             return;
         }
 
-        pet.getWorld().spawnParticle(Particle.END_ROD, pet.getLocation().add(0, 0.4, 0), 25, 0.4, 0.4, 0.4, 0.08);
-        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_ALLAY_DEATH, 0.9f, 1.2f);
+        World petWorld = pet.getWorld();
+        if (petWorld == null) return;
 
-        if (owner == null || !owner.isOnline() || owner.isDead()) return;
-        if (!owner.getWorld().equals(pet.getWorld()) || owner.getLocation().distance(pet.getLocation()) > 25.0) return;
+        petWorld.spawnParticle(Particle.END_ROD, pet.getLocation().add(0, 0.4, 0), 25, 0.4, 0.4, 0.4, 0.08);
+        petWorld.playSound(pet.getLocation(), Sound.ENTITY_ALLAY_DEATH, 0.9f, 1.2f);
 
-        if (pet.getAttribute(Attribute.MAX_HEALTH) != null) {
-            double petMaxHp = pet.getAttribute(Attribute.MAX_HEALTH).getValue();
+        if (owner == null || !owner.isOnline() || owner.isDead() || !owner.isValid()) return;
+        if (owner.getWorld() == null || !owner.getWorld().equals(petWorld)
+                || owner.getLocation().distanceSquared(pet.getLocation()) > 625.0) {
+            return;
+        }
+
+        AttributeInstance petHpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+        if (petHpAttr != null) {
+            double petMaxHp = petHpAttr.getValue();
             if (applySafeHeal(owner, petMaxHp * 0.10)) {
                 owner.getWorld().spawnParticle(Particle.HEART, owner.getLocation().add(0, 1.5, 0), 3, 0.3, 0.3, 0.3, 0);
             }
@@ -231,6 +307,7 @@ public class LightSpiritProfile implements IPetProfile {
 
     @Override
     public void onInteract(Player player, LivingEntity pet, ItemStack item) {
+        if (player == null || pet == null) return;
         int tier = getAllayLevel(pet);
         int chancePct = (int) Math.round(SummonLightSpiritSkill.getDeathDefyChance(tier) * 100.0);
         player.playSound(pet.getLocation(), Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 0.8f, 1.4f);
@@ -241,23 +318,53 @@ public class LightSpiritProfile implements IPetProfile {
     // HELPER METHODS (DÙNG CHUNG CHO CÁC PROFILE ÁNH SÁNG)
     // ==========================================
     public static double getMaxHealthSafe(Player player) {
-        return player.getAttribute(Attribute.MAX_HEALTH) != null
-                ? player.getAttribute(Attribute.MAX_HEALTH).getValue()
-                : 20.0;
+        if (player == null) return 20.0;
+        AttributeInstance attr = player.getAttribute(Attribute.MAX_HEALTH);
+        return attr != null ? attr.getValue() : 20.0;
     }
 
     public static void applyTotemSave(Player player, double targetHp, double maxHp) {
-        player.setHealth(Math.min(maxHp, Math.max(1.0, targetHp)));
+        if (player == null) return;
+        RPGCore plugin = RPGCore.getInstance();
+
+        double safeMaxHp = Math.max(1.0, maxHp);
+        player.setHealth(Math.min(safeMaxHp, Math.max(1.0, targetHp)));
         player.setFireTicks(0);
-        player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, player.getLocation().add(0, 1.0, 0), 45, 0.6, 0.8, 0.6, 0.2);
-        player.getWorld().playSound(player.getLocation(), Sound.ITEM_TOTEM_USE, 0.9f, 1.1f);
+        player.setFallDistance(0.0f);
+
+        // Lớp 1: I-frames Vanilla (40 ticks)
+        player.setNoDamageTicks(Math.max(player.getNoDamageTicks(), TOTEM_IFRAME_TICKS));
+
+        // Lớp 2: Bất tử thật 2s chống đòn xuyên i-frame / sát thương kỹ năng
+        long invulnUntil = System.currentTimeMillis() + TOTEM_IFRAME_MS;
+        long existingUntil = 0L;
+        if (player.hasMetadata(META_TOTEM_INVULN_UNTIL)) {
+            List<MetadataValue> meta = player.getMetadata(META_TOTEM_INVULN_UNTIL);
+            if (meta != null && !meta.isEmpty()) {
+                existingUntil = meta.get(0).asLong();
+            }
+        }
+        player.setMetadata(META_TOTEM_INVULN_UNTIL, new FixedMetadataValue(plugin, Math.max(existingUntil, invulnUntil)));
+
+        // Gỡ hiệu ứng xấu & đóng băng để tránh chết lại ngay do DoT sau khi hết I-frames
+        StatusEffectManager.cleanseNegativeEffects(player);
+        FrostbiteManager.clearFrozenState(player);
+
+        World world = player.getWorld();
+        if (world != null) {
+            world.spawnParticle(Particle.TOTEM_OF_UNDYING, player.getLocation().add(0, 1.0, 0), 45, 0.6, 0.8, 0.6, 0.2);
+            world.playSound(player.getLocation(), Sound.ITEM_TOTEM_USE, 0.9f, 1.1f);
+        }
     }
 
     public static boolean triggerSingleHeal(Player owner, LivingEntity pet, int skillLevel, int allayLevel) {
+        if (owner == null || pet == null || !pet.isValid() || pet.isDead()) return false;
         LivingEntity target = findHealTarget(owner, pet);
-        if (target == null || target.getAttribute(Attribute.MAX_HEALTH) == null) return false;
+        if (target == null) return false;
+        AttributeInstance targetHpAttr = target.getAttribute(Attribute.MAX_HEALTH);
+        if (targetHpAttr == null) return false;
 
-        double targetMaxHp = target.getAttribute(Attribute.MAX_HEALTH).getValue();
+        double targetMaxHp = targetHpAttr.getValue();
         double healPct = SummonLightSpiritSkill.getHealPercentPerTier(skillLevel) * allayLevel;
         double healAmount = targetMaxHp * healPct;
 
@@ -265,9 +372,11 @@ public class LightSpiritProfile implements IPetProfile {
             Location from = pet.getLocation().add(0, 0.35, 0);
             Location to = target.getLocation().add(0, target.getHeight() * 0.6, 0);
 
-            drawHealBeam(from, to, new Particle.DustOptions(Color.fromRGB(255, 240, 140), 1.2f));
-            target.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, to, 6, 0.3, 0.3, 0.3, 0.05);
-            pet.getWorld().playSound(from, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.5f);
+            if (from.getWorld() != null && to.getWorld() != null && from.getWorld().equals(to.getWorld())) {
+                drawHealBeam(from, to, new Particle.DustOptions(Color.fromRGB(255, 240, 140), 1.2f));
+                to.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, to, 6, 0.3, 0.3, 0.3, 0.05);
+                from.getWorld().playSound(from, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.5f);
+            }
             return true;
         }
         return false;
@@ -287,7 +396,7 @@ public class LightSpiritProfile implements IPetProfile {
     }
 
     public static int getIntMeta(Entity entity, String key, int fallback) {
-        if (!entity.hasMetadata(key)) return fallback;
+        if (entity == null || !entity.hasMetadata(key)) return fallback;
         List<MetadataValue> meta = entity.getMetadata(key);
         return (meta != null && !meta.isEmpty()) ? meta.get(0).asInt() : fallback;
     }
@@ -301,7 +410,7 @@ public class LightSpiritProfile implements IPetProfile {
     }
 
     static boolean isMyPet(Entity e, Player owner) {
-        if (!(e instanceof LivingEntity) || !e.hasMetadata("Summoner_Pet")) return false;
+        if (e == null || owner == null || !(e instanceof LivingEntity) || !e.hasMetadata("Summoner_Pet")) return false;
         List<MetadataValue> meta = e.getMetadata("Summoner_Pet");
         if (meta == null || meta.isEmpty()) return false;
         return meta.get(0).asString().equals(owner.getUniqueId().toString());
@@ -309,10 +418,11 @@ public class LightSpiritProfile implements IPetProfile {
 
     static boolean applySafeHeal(LivingEntity target, double amount) {
         if (amount <= 0 || target == null || target.isDead() || !target.isValid()) return false;
-        if (target instanceof Player && StatusEffectManager.isHealingBlocked((Player) target)) return false;
-        if (target.getAttribute(Attribute.MAX_HEALTH) == null) return false;
+        if (target instanceof Player p && StatusEffectManager.isHealingBlocked(p)) return false;
+        AttributeInstance hpAttr = target.getAttribute(Attribute.MAX_HEALTH);
+        if (hpAttr == null) return false;
 
-        double maxHp = target.getAttribute(Attribute.MAX_HEALTH).getValue();
+        double maxHp = hpAttr.getValue();
         double curHp = target.getHealth();
         if (curHp >= maxHp) return false;
 
@@ -321,9 +431,11 @@ public class LightSpiritProfile implements IPetProfile {
     }
 
     private static LivingEntity findHealTarget(Player owner, LivingEntity self) {
+        if (owner == null || self == null) return null;
+        AttributeInstance ownerHpAttr = owner.getAttribute(Attribute.MAX_HEALTH);
         if (!StatusEffectManager.isHealingBlocked(owner)
-                && owner.getAttribute(Attribute.MAX_HEALTH) != null
-                && owner.getHealth() < owner.getAttribute(Attribute.MAX_HEALTH).getValue()) {
+                && ownerHpAttr != null
+                && owner.getHealth() < ownerHpAttr.getValue()) {
             return owner;
         }
 
@@ -333,8 +445,9 @@ public class LightSpiritProfile implements IPetProfile {
         for (Entity e : owner.getNearbyEntities(HEAL_SEARCH_RADIUS, 8.0, HEAL_SEARCH_RADIUS)) {
             if (!isMyPet(e, owner) || e.equals(self) || e.isDead() || !e.isValid()) continue;
             LivingEntity ally = (LivingEntity) e;
-            if (ally.getAttribute(Attribute.MAX_HEALTH) == null) continue;
-            double maxHp = ally.getAttribute(Attribute.MAX_HEALTH).getValue();
+            AttributeInstance allyHpAttr = ally.getAttribute(Attribute.MAX_HEALTH);
+            if (allyHpAttr == null) continue;
+            double maxHp = allyHpAttr.getValue();
             if (maxHp <= 0) continue;
             double ratio = ally.getHealth() / maxHp;
             if (ratio < lowestRatio) {
@@ -345,14 +458,15 @@ public class LightSpiritProfile implements IPetProfile {
 
         if (lowestPet != null) return lowestPet;
 
-        if (self.getAttribute(Attribute.MAX_HEALTH) != null
-                && self.getHealth() < self.getAttribute(Attribute.MAX_HEALTH).getValue()) {
+        AttributeInstance selfHpAttr = self.getAttribute(Attribute.MAX_HEALTH);
+        if (selfHpAttr != null && self.getHealth() < selfHpAttr.getValue()) {
             return self;
         }
         return null;
     }
 
     public static void drawHealBeam(Location start, Location end, Particle.DustOptions dust) {
+        if (start == null || end == null || start.getWorld() == null || end.getWorld() == null) return;
         if (!start.getWorld().equals(end.getWorld())) return;
         Vector dir = end.toVector().subtract(start.toVector());
         double dist = dir.length();

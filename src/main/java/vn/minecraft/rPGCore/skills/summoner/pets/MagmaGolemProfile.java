@@ -4,28 +4,41 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.TileState;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
-import vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public class MagmaGolemProfile implements IPetProfile, Listener {
     private static boolean isReflecting = false;
-    private static final Map<Location, java.util.Set<UUID>> MAGMA_OWNERS = new HashMap<>();
+    private static final Map<Location, Set<UUID>> MAGMA_OWNERS = new HashMap<>();
 
     public MagmaGolemProfile() {
         RPGCore.getInstance().getServer().getPluginManager().registerEvents(this, RPGCore.getInstance());
@@ -51,12 +64,11 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
     @Override
     public void onSpawn(Player owner, LivingEntity pet, int level, double... extraArgs) {
-        RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
+        RPGCore plugin = RPGCore.getInstance();
+        RPGPlayer rpgOwner = plugin.getPlayerManager().getRPGPlayer(owner.getUniqueId());
         if (rpgOwner == null) return;
 
-        // [TOÁN HỌC]: Đã cộng dồn lượng máu khổng lồ của các thú hiến tế (extraArgs[1])
-        org.bukkit.attribute.AttributeInstance ownerHpAttr = owner.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-        // Đồng bộ nguồn máu tối đa của chủ giống hệt CopperGolemProfile
+        AttributeInstance ownerHpAttr = owner.getAttribute(Attribute.MAX_HEALTH);
         double ownerMaxHp = ownerHpAttr != null ? ownerHpAttr.getValue() : 1000.0;
 
         double finalHpBonus = extraArgs.length > 1 ? extraArgs[1] : 0;
@@ -64,17 +76,17 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
         double rawBaseHp = 15500 + (level * 1050) + cappedBonusHp;
         double baseHp = Math.max(1.0, Math.min(rawBaseHp, ownerMaxHp));
 
-        org.bukkit.attribute.AttributeInstance hpAttr = pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        AttributeInstance hpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
         if (hpAttr != null) {
             hpAttr.setBaseValue(baseHp);
             pet.setHealth(Math.max(1.0, hpAttr.getValue()));
         }
 
-        pet.setMetadata("Summoner_Pet", new FixedMetadataValue(RPGCore.getInstance(), owner.getUniqueId().toString()));
-        pet.setMetadata("Pet_Type", new FixedMetadataValue(RPGCore.getInstance(), getId()));
+        pet.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, owner.getUniqueId().toString()));
+        pet.setMetadata("Pet_Type", new FixedMetadataValue(plugin, getId()));
         pet.setCollidable(false);
 
-        pet.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.FIRE_RESISTANCE, 999999, 0, false, false));
+        pet.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 999999, 0, false, false));
 
         pet.getWorld().spawnParticle(Particle.EXPLOSION, pet.getLocation(), 1);
         pet.getWorld().spawnParticle(Particle.LAVA, pet.getLocation(), 50, 2.0, 2.0, 2.0, 0.1);
@@ -95,15 +107,16 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
             @Override
             public void run() {
-                if (!pet.isValid() || pet.isDead() || !owner.isOnline() || rpgOwner == null) {
+                if (!pet.isValid() || pet.isDead() || !owner.isOnline()) {
                     revertAllBlocks();
+                    SummonPetManager.clearPetLifeStealPool(pet);
                     this.cancel();
                     return;
                 }
 
                 if (owner.isDead()) {
-                    if (pet instanceof org.bukkit.entity.Mob) {
-                        ((org.bukkit.entity.Mob) pet).setTarget(null);
+                    if (pet instanceof Mob mob) {
+                        mob.setTarget(null);
                     }
                     isLeaping = false;
                     leapTicks = 0;
@@ -115,29 +128,28 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                     pet.getWorld().spawnParticle(Particle.FLAME, pet.getLocation().add(0, 1.0, 0), 2, 0.6, 1.0, 0.6, 0.02);
                 }
 
-                Block blockUnderOwner = owner.getLocation().getBlock().getRelative(BlockFace.DOWN);
-                if (blockUnderOwner.getType() == Material.MAGMA_BLOCK && transformationTimestamps.containsKey(blockUnderOwner.getLocation())) {
-                    owner.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.FIRE_RESISTANCE, 10, 0, false, false));
+                if (owner.getWorld().equals(pet.getWorld())) {
+                    Block blockUnderOwner = owner.getLocation().getBlock().getRelative(BlockFace.DOWN);
+                    if (blockUnderOwner.getType() == Material.MAGMA_BLOCK
+                            && transformationTimestamps.containsKey(blockUnderOwner.getLocation())) {
+                        owner.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 10, 0, false, false));
+                    }
                 }
 
-                // [BƯỚC 4]: ĐỌC LỆNH TỪ TRẠM CHỈ HUY
-                LivingEntity bestTarget = vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getSmartTarget(owner);
-
+                LivingEntity bestTarget = SummonPetManager.getSmartTarget(owner);
                 if (bestTarget != null) {
-                    // Nếu cách quá xa (25 block) hoặc khác thế giới thì Golem không thèm nhảy tới
-                    if (!bestTarget.getWorld().equals(pet.getWorld()) || pet.getLocation().distance(bestTarget.getLocation()) > 25.0) {
+                    if (!bestTarget.isValid() || bestTarget.isDead()
+                            || !bestTarget.getWorld().equals(pet.getWorld())
+                            || pet.getLocation().distance(bestTarget.getLocation()) > 25.0) {
                         bestTarget = null;
                     }
                 }
 
-                // Set mục tiêu cho hệ thống Vanilla hỗ trợ
-                if (pet instanceof org.bukkit.entity.Mob) {
-                    ((org.bukkit.entity.Mob) pet).setTarget(bestTarget);
+                if (pet instanceof Mob mob) {
+                    mob.setTarget(bestTarget);
                 }
 
-                // ==========================================
-                // AI ĐI THEO CHỦ (Khi không có mục tiêu)
-                // ==========================================
+                // AI đi theo chủ khi không có mục tiêu
                 if (bestTarget == null && !isLeaping) {
                     if (!owner.getWorld().equals(pet.getWorld())) {
                         revertAllBlocks();
@@ -159,7 +171,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
                 // 2. BIẾN ĐỔI ĐỊA HÌNH (Lây lan chậm)
                 if (ticks % 10 == 0) {
-                    handleTerrainTransformation(1); // Chỉ lây lan 1 block mỗi 0.5s để đỡ lag
+                    handleTerrainTransformation(1);
                 }
 
                 // 3. SÁT THƯƠNG TỪ MAGMA
@@ -181,27 +193,25 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
                         instantTransformTerrain(pet.getLocation(), 2);
 
-                        for (org.bukkit.entity.Entity e : pet.getNearbyEntities(5.0, 4.0, 5.0)) {
-                            if (e instanceof LivingEntity && !e.isDead() && e.isValid() && CombatManager.canTarget(owner, e)) {
-                                LivingEntity hitTarget = (LivingEntity) e;
-                                double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, hitTarget, 0);
+                        if (owner.getWorld().equals(pet.getWorld())) {
+                            Vector knockup = new Vector(0, 0.8, 0);
+                            for (Entity e : pet.getNearbyEntities(5.0, 4.0, 5.0)) {
+                                if (!(e instanceof LivingEntity hitTarget) || !hitTarget.isValid() || hitTarget.isDead()) continue;
+                                if (!CombatManager.canTarget(owner, hitTarget)) continue;
 
-                                owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                try {
-                                    CombatManager.applySkillDamage(owner, hitTarget, baseDmg * 1.50);
-                                } finally {
-                                    owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                                // Truyền hệ số qua dealPetSkillDamage (overload 6 tham số) -> KHÔNG kích hoạt lồng onAttack()
+                                SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 1.50, true);
+                                if (hitTarget.isValid() && !hitTarget.isDead()) {
+                                    hitTarget.setVelocity(StatusEffectManager.calculateResistedVelocity(hitTarget, knockup));
+                                    hitTarget.setFireTicks(100);
                                 }
-
-                                hitTarget.setVelocity(new Vector(0, 0.8, 0));
-                                hitTarget.setFireTicks(100);
                             }
                         }
                     }
                 } else {
                     if (leapCooldown > 0) {
                         leapCooldown--;
-                    } else if (bestTarget != null) {
+                    } else if (bestTarget != null && owner.getWorld().equals(pet.getWorld())) {
                         double dist = pet.getLocation().distance(bestTarget.getLocation());
                         if (dist > 3.0 && dist < 15.0) {
                             Vector diff = bestTarget.getLocation().toVector().subtract(pet.getLocation().toVector());
@@ -219,9 +229,10 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                 }
 
                 // 5. KỸ NĂNG NÉM THIÊN THẠCH MAGMA
-                if (!isLeaping && bestTarget != null && System.currentTimeMillis() - lastActiveSkillTime >= 12000) {
+                if (!isLeaping && bestTarget != null && owner.getWorld().equals(pet.getWorld())
+                        && System.currentTimeMillis() - lastActiveSkillTime >= 12000L) {
                     Location shootLoc = pet.getLocation().add(0, pet.getHeight() * 0.8, 0);
-                    Vector diff = bestTarget.getLocation().add(0, bestTarget.getHeight() / 2, 0).toVector().subtract(shootLoc.toVector());
+                    Vector diff = bestTarget.getLocation().add(0, bestTarget.getHeight() / 2.0, 0).toVector().subtract(shootLoc.toVector());
                     if (diff.lengthSquared() > 0.0001) {
                         lastActiveSkillTime = System.currentTimeMillis();
                         Vector dir = diff.normalize();
@@ -230,7 +241,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                         pet.setRotation(lookLoc.getYaw(), lookLoc.getPitch());
 
                         pet.getWorld().playSound(shootLoc, Sound.ENTITY_GHAST_SHOOT, 1.5f, 0.5f);
-                        shootMagmaChunk(owner, rpgOwner, pet, shootLoc, dir.multiply(1.5));
+                        shootMagmaChunk(owner, pet, shootLoc, dir.multiply(1.5));
                     }
                 }
             }
@@ -249,7 +260,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                             && b.getType().getHardness() >= 0
                             && b.getType() != Material.BEDROCK
                             && b.getType() != Material.MAGMA_BLOCK
-                            && !(b.getState() instanceof org.bukkit.block.TileState)
+                            && !(b.getState() instanceof TileState)
                             && b.getRelative(BlockFace.UP).getType().isAir()) {
                         Location bLoc = b.getLocation();
                         transformationTimestamps.put(bLoc, System.currentTimeMillis());
@@ -257,13 +268,12 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                         if (!originalBlocks.containsKey(bLoc)) {
                             originalBlocks.put(bLoc, b.getType());
                             b.setType(Material.MAGMA_BLOCK);
-                            MAGMA_OWNERS.computeIfAbsent(bLoc, k -> new java.util.HashSet<>()).add(owner.getUniqueId());
+                            MAGMA_OWNERS.computeIfAbsent(bLoc, k -> new HashSet<>()).add(owner.getUniqueId());
                         }
                     }
                 }
             }
 
-            // Hàm tạo bãi dung nham ngay lập tức khi nhảy dậm đất
             private void instantTransformTerrain(Location loc, int radius) {
                 Location center = loc.clone().subtract(0, 1, 0);
                 for (int x = -radius; x <= radius; x++) {
@@ -273,14 +283,14 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                                 && b.getType().getHardness() >= 0
                                 && b.getType() != Material.BEDROCK
                                 && b.getType() != Material.MAGMA_BLOCK
-                                && !(b.getState() instanceof org.bukkit.block.TileState)
+                                && !(b.getState() instanceof TileState)
                                 && b.getRelative(BlockFace.UP).getType().isAir()) {
                             Location bLoc = b.getLocation();
                             transformationTimestamps.put(bLoc, System.currentTimeMillis());
                             if (!originalBlocks.containsKey(bLoc)) {
                                 originalBlocks.put(bLoc, b.getType());
                                 b.setType(Material.MAGMA_BLOCK);
-                                MAGMA_OWNERS.computeIfAbsent(bLoc, k -> new java.util.HashSet<>()).add(owner.getUniqueId());
+                                MAGMA_OWNERS.computeIfAbsent(bLoc, k -> new HashSet<>()).add(owner.getUniqueId());
                             }
                         }
                     }
@@ -288,25 +298,23 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
             }
 
             private void handleMagmaBlockDamage() {
-                for (org.bukkit.entity.Entity e : pet.getNearbyEntities(10.0, 4.0, 10.0)) {
-                    if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
-                        LivingEntity target = (LivingEntity) e;
-                        Block bUnder = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
+                if (!owner.getWorld().equals(pet.getWorld())) return;
 
-                        if (bUnder.getType() == Material.MAGMA_BLOCK && transformationTimestamps.containsKey(bUnder.getLocation())) {
-                            // Giới hạn kép: 0.8% máu tối đa Golem và không vượt quá 35% sát thương cơ bản
-                            org.bukkit.attribute.AttributeInstance hpAttr = pet.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                            double golemMaxHp = hpAttr != null ? hpAttr.getValue() : 15500.0;
-                            double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
-                            double finalMagmaDmg = Math.min(golemMaxHp * 0.008, baseDmg * 0.35);
+                AttributeInstance currentHpAttr = pet.getAttribute(Attribute.MAX_HEALTH);
+                double golemMaxHp = currentHpAttr != null ? currentHpAttr.getValue() : 15500.0;
 
-                            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                            try {
-                                CombatManager.applySkillDamage(owner, target, finalMagmaDmg);
-                            } finally {
-                                owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                            }
+                for (Entity e : pet.getNearbyEntities(10.0, 4.0, 10.0)) {
+                    if (!(e instanceof LivingEntity target) || !target.isValid() || target.isDead()) continue;
+                    if (!CombatManager.canTarget(owner, target)) continue;
 
+                    Block bUnder = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
+                    if (bUnder.getType() == Material.MAGMA_BLOCK && transformationTimestamps.containsKey(bUnder.getLocation())) {
+                        // Overload 6 tham số (0.35): tránh kích hoạt lồng onAttack(), sau đó áp trần 0.8% máu tối đa Golem
+                        double scaledDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0, 0.35);
+                        double finalMagmaDmg = Math.min(golemMaxHp * 0.008, scaledDmg);
+
+                        applyPetDamageWithLock(owner, pet, target, finalMagmaDmg, true);
+                        if (target.isValid() && !target.isDead()) {
                             target.setFireTicks(60); // Bốc cháy 3s
                         }
                     }
@@ -316,8 +324,10 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
             private void revertAllBlocks() {
                 for (Map.Entry<Location, Material> entry : originalBlocks.entrySet()) {
                     Location bLoc = entry.getKey();
-                    bLoc.getBlock().setType(entry.getValue());
-                    java.util.Set<UUID> owners = MAGMA_OWNERS.get(bLoc);
+                    if (bLoc.getWorld() != null) {
+                        bLoc.getBlock().setType(entry.getValue());
+                    }
+                    Set<UUID> owners = MAGMA_OWNERS.get(bLoc);
                     if (owners != null) {
                         owners.remove(owner.getUniqueId());
                         if (owners.isEmpty()) MAGMA_OWNERS.remove(bLoc);
@@ -327,7 +337,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                 transformationTimestamps.clear();
             }
 
-        }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
+        }.runTaskTimer(plugin, 0L, 1L);
     }
 
     // ==========================================
@@ -335,91 +345,92 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
     // ==========================================
     @Override
     public double onAttack(Player owner, LivingEntity pet, LivingEntity target, double baseDamage) {
-        if (owner == null || !owner.isOnline() || owner.isDead() || !target.getWorld().equals(pet.getWorld())) {
+        if (!SummonPetManager.isOwnerReady(owner) || pet == null || !pet.isValid() || pet.isDead()) return 0.0;
+        if (target == null || !target.isValid() || target.isDead()
+                || !target.getWorld().equals(pet.getWorld())
+                || !owner.getWorld().equals(pet.getWorld())) {
             return 1.0;
         }
+
         Location hitLoc = target.getLocation();
         pet.getWorld().playSound(hitLoc, Sound.ITEM_FIRECHARGE_USE, 1.0f, 0.8f);
         pet.getWorld().spawnParticle(Particle.LAVA, hitLoc.add(0, 1.0, 0), 3, 0.3, 0.3, 0.3, 0.05);
 
-        RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
+        for (Entity e : pet.getWorld().getNearbyEntities(hitLoc, 3.0, 3.0, 3.0)) {
+            if (!(e instanceof LivingEntity aoeTarget) || !aoeTarget.isValid() || aoeTarget.isDead()) continue;
+            if (!CombatManager.canTarget(owner, aoeTarget)) continue;
 
-        for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(hitLoc, 3.0, 3.0, 3.0)) {
-            if (e instanceof LivingEntity && !e.isDead() && e.isValid() && CombatManager.canTarget(owner, e)) {
-                LivingEntity aoeTarget = (LivingEntity) e;
+            if (!aoeTarget.equals(target)) {
+                applyPetDamageWithLock(owner, pet, aoeTarget, baseDamage, true);
+            }
 
+            if (aoeTarget.isValid() && !aoeTarget.isDead()) {
                 Vector diff = aoeTarget.getLocation().toVector().subtract(pet.getLocation().toVector());
                 Vector kn = diff.lengthSquared() > 0.0001 ? diff.normalize().multiply(0.8) : new Vector(0, 0, 0);
                 kn.setY(1.2);
-                aoeTarget.setVelocity(kn);
+                aoeTarget.setVelocity(StatusEffectManager.calculateResistedVelocity(aoeTarget, kn));
                 aoeTarget.setFireTicks(100);
-
-                if (!aoeTarget.equals(target) && rpgOwner != null) {
-                    owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                    try {
-                        CombatManager.applySkillDamage(owner, aoeTarget, baseDamage);
-                    } finally {
-                        owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                    }
-                }
             }
         }
         return 1.0;
     }
 
     // ==========================================
-    // KỸ NĂNG NÉM MAGMA KHỔNG LỒ (ĐÃ TĂNG KÍCH CỠ)
+    // KỸ NĂNG NÉM MAGMA KHỔNG LỒ
     // ==========================================
-    private void shootMagmaChunk(Player owner, RPGPlayer rpgOwner, LivingEntity pet, Location start, Vector dir) {
+    private void shootMagmaChunk(Player owner, LivingEntity pet, Location start, Vector dir) {
         new BukkitRunnable() {
-            Location current = start.clone();
+            final Location current = start.clone();
             int ticks = 0;
 
             @Override
             public void run() {
-                if (ticks++ > 30 || !pet.isValid() || pet.isDead() || !owner.isOnline() || owner.isDead()
-                        || !current.getWorld().equals(pet.getWorld()) || !current.getWorld().equals(owner.getWorld())) {
+                World world = current.getWorld();
+                if (ticks++ > 30 || world == null || !pet.isValid() || pet.isDead()
+                        || !SummonPetManager.isOwnerReady(owner)
+                        || !world.equals(pet.getWorld()) || !world.equals(owner.getWorld())
+                        || !world.isChunkLoaded(current.getBlockX() >> 4, current.getBlockZ() >> 4)) {
                     this.cancel();
                     return;
                 }
 
                 current.add(dir);
-                // Tạo một quả cầu lửa cực kỳ dày đặc để dễ nhìn thấy
-                pet.getWorld().spawnParticle(Particle.FLAME, current, 30, 0.7, 0.7, 0.7, 0.05);
-                pet.getWorld().spawnParticle(Particle.LAVA, current, 5, 0.4, 0.4, 0.4, 0);
+                world.spawnParticle(Particle.FLAME, current, 30, 0.7, 0.7, 0.7, 0.05);
+                world.spawnParticle(Particle.LAVA, current, 5, 0.4, 0.4, 0.4, 0);
 
                 if (current.getBlock().getType().isSolid()) {
-                    triggerMeteorExplosion(owner, rpgOwner, pet, current);
-                    this.cancel(); return;
+                    triggerMeteorExplosion(owner, pet, current);
+                    this.cancel();
+                    return;
                 }
 
-                for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(current, 1.5, 1.5, 1.5)) {
-                    if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
-                        triggerMeteorExplosion(owner, rpgOwner, pet, current);
-                        this.cancel(); return;
+                for (Entity e : world.getNearbyEntities(current, 1.5, 1.5, 1.5)) {
+                    if (e instanceof LivingEntity hit && hit.isValid() && !hit.isDead()
+                            && CombatManager.canTarget(owner, hit)) {
+                        triggerMeteorExplosion(owner, pet, current);
+                        this.cancel();
+                        return;
                     }
                 }
             }
         }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
     }
 
-    private void triggerMeteorExplosion(Player owner, RPGPlayer rpgOwner, LivingEntity pet, Location loc) {
-        pet.getWorld().spawnParticle(Particle.EXPLOSION, loc, 1);
-        pet.getWorld().spawnParticle(Particle.LAVA, loc, 30, 2.0, 2.0, 2.0, 0.2);
-        pet.getWorld().playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.8f);
+    private void triggerMeteorExplosion(Player owner, LivingEntity pet, Location loc) {
+        World world = loc.getWorld();
+        if (world == null || !SummonPetManager.isOwnerReady(owner) || !world.equals(owner.getWorld())) return;
 
-        for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(loc, 4.0, 4.0, 4.0)) {
-            if (e instanceof LivingEntity && CombatManager.canTarget(owner, e)) {
-                LivingEntity target = (LivingEntity) e;
-                double calculatedDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, target, 0);
+        world.spawnParticle(Particle.EXPLOSION, loc, 1);
+        world.spawnParticle(Particle.LAVA, loc, 30, 2.0, 2.0, 2.0, 0.2);
+        world.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.8f);
 
-                owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                try {
-                    CombatManager.applySkillDamage(owner, target, calculatedDmg * 1.40);
-                } finally {
-                    owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                }
+        for (Entity e : world.getNearbyEntities(loc, 4.0, 4.0, 4.0)) {
+            if (!(e instanceof LivingEntity target) || !target.isValid() || target.isDead()) continue;
+            if (!CombatManager.canTarget(owner, target)) continue;
 
+            // Truyền hệ số qua dealPetSkillDamage (overload 6 tham số) -> KHÔNG kích hoạt lồng onAttack()
+            SummonPetManager.dealPetSkillDamage(owner, pet, target, 1.40, true);
+            if (target.isValid() && !target.isDead()) {
                 target.setFireTicks(100);
             }
         }
@@ -428,17 +439,14 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
     // ==========================================
     // LOGIC PHẢN SÁT THƯƠNG 10%
     // ==========================================
-    @EventHandler
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onEntityDamage(EntityDamageByEntityEvent event) {
-        if (event.isCancelled() || isReflecting || !(event.getEntity() instanceof LivingEntity)) return;
-        LivingEntity pet = (LivingEntity) event.getEntity();
-
-        if (!pet.hasMetadata("Pet_Type") || pet.getMetadata("Pet_Type").isEmpty()
-                || !pet.getMetadata("Pet_Type").get(0).asString().equals(getId())) return;
+        if (isReflecting || !(event.getEntity() instanceof LivingEntity pet)) return;
+        if (!pet.isValid() || pet.isDead()) return;
+        if (!SummonPetManager.isPetType(pet, getId())) return;
         if (!pet.hasMetadata("Summoner_Pet") || pet.getMetadata("Summoner_Pet").isEmpty()) return;
 
-        if (!(event.getDamager() instanceof LivingEntity)) return;
-        LivingEntity attacker = (LivingEntity) event.getDamager();
+        if (!(event.getDamager() instanceof LivingEntity attacker)) return;
         if (attacker.equals(pet) || !attacker.isValid() || attacker.isDead()
                 || !attacker.getWorld().equals(pet.getWorld())) return;
 
@@ -449,41 +457,66 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
             return;
         }
 
-        if (owner != null && owner.isOnline() && !owner.isDead() && CombatManager.canTarget(owner, attacker)) {
-            double reflectedDmg = event.getDamage() * 0.10;
-            if (reflectedDmg <= 0) return;
+        if (!SummonPetManager.isOwnerReady(owner) || !owner.getWorld().equals(pet.getWorld())) return;
+        if (!CombatManager.canTarget(owner, attacker)) return;
 
-            isReflecting = true;
-            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-            try {
-                CombatManager.applySkillDamage(owner, attacker, reflectedDmg);
-            } finally {
-                owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-                isReflecting = false;
-            }
+        double reflectedDmg = event.getDamage() * 0.10;
+        if (reflectedDmg <= 0.0) return;
 
+        isReflecting = true;
+        try {
+            applyPetDamageWithLock(owner, pet, attacker, reflectedDmg, true);
+        } finally {
+            isReflecting = false;
+        }
+
+        if (attacker.isValid() && !attacker.isDead()) {
             attacker.getWorld().spawnParticle(Particle.FLAME, attacker.getLocation().add(0, 1.0, 0), 2, 0.2, 0.2, 0.2, 0.02);
+        }
+    }
+
+    private void applyPetDamageWithLock(Player owner, LivingEntity pet, LivingEntity target,
+                                        double damage, boolean applySkillPenalty) {
+        if (damage <= 0.0 || !SummonPetManager.isOwnerReady(owner) || pet == null) return;
+        if (target == null || !target.isValid() || target.isDead()) return;
+        if (!CombatManager.canTarget(owner, target)) return;
+
+        RPGCore plugin = RPGCore.getInstance();
+        boolean hadGhostLock = owner.hasMetadata("Ghost_L_Blocker");
+        if (!hadGhostLock) {
+            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
+        }
+        try {
+            CombatManager.applyPetSkillDamage(owner, pet, target, damage, applySkillPenalty, true);
+        } finally {
+            if (!hadGhostLock) {
+                owner.removeMetadata("Ghost_L_Blocker", plugin);
+            }
         }
     }
 
     @Override
     public void onDeath(Player owner, LivingEntity pet) {
-        pet.getWorld().spawnParticle(Particle.EXPLOSION, pet.getLocation(), 1);
-        pet.getWorld().spawnParticle(Particle.LAVA, pet.getLocation(), 40, 2.0, 2.0, 2.0, 0.2);
-        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 1.5f, 0.5f);
+        if (pet == null) return;
+        try {
+            World world = pet.getWorld();
+            if (world != null) {
+                world.spawnParticle(Particle.EXPLOSION, pet.getLocation(), 1);
+                world.spawnParticle(Particle.LAVA, pet.getLocation(), 40, 2.0, 2.0, 2.0, 0.2);
+                world.playSound(pet.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 1.5f, 0.5f);
+            }
+        } finally {
+            SummonPetManager.clearPetLifeStealPool(pet);
+        }
     }
 
-    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
-    public void onPetHitOwner(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
-        if (!(event.getEntity() instanceof Player)) return;
-        Player victim = (Player) event.getEntity();
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPetHitOwner(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) return;
 
-        org.bukkit.entity.Entity damager = event.getDamager();
-        if (damager instanceof org.bukkit.entity.Projectile) {
-            Object shooter = ((org.bukkit.entity.Projectile) damager).getShooter();
-            if (shooter instanceof org.bukkit.entity.Entity) {
-                damager = (org.bukkit.entity.Entity) shooter;
-            }
+        Entity damager = event.getDamager();
+        if (damager instanceof Projectile proj && proj.getShooter() instanceof Entity shooter) {
+            damager = shooter;
         }
 
         if (!damager.hasMetadata("Pet_Type") || damager.getMetadata("Pet_Type").isEmpty()
@@ -492,16 +525,16 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
         if (damager.getMetadata("Summoner_Pet").get(0).asString().equals(victim.getUniqueId().toString())) {
             event.setCancelled(true);
-            if (damager instanceof org.bukkit.entity.Mob) {
-                ((org.bukkit.entity.Mob) damager).setTarget(null);
+            if (damager instanceof Mob mob) {
+                mob.setTarget(null);
             }
         }
     }
-    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
-    public void onOwnerHotFloor(org.bukkit.event.entity.EntityDamageEvent event) {
-        if (event.getCause() != org.bukkit.event.entity.EntityDamageEvent.DamageCause.HOT_FLOOR) return;
-        if (!(event.getEntity() instanceof Player)) return;
-        Player player = (Player) event.getEntity();
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onOwnerHotFloor(EntityDamageEvent event) {
+        if (event.getCause() != EntityDamageEvent.DamageCause.HOT_FLOOR) return;
+        if (!(event.getEntity() instanceof Player player)) return;
 
         Location base = player.getLocation();
         double halfWidth = 0.31;
@@ -509,7 +542,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
         for (double ox : offsets) {
             for (double oz : offsets) {
                 Location checkLoc = base.clone().add(ox, -0.1, oz).getBlock().getLocation();
-                java.util.Set<UUID> owners = MAGMA_OWNERS.get(checkLoc);
+                Set<UUID> owners = MAGMA_OWNERS.get(checkLoc);
                 if (owners != null && owners.contains(player.getUniqueId())) {
                     event.setCancelled(true);
                     return;

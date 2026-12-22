@@ -26,6 +26,7 @@ public class FrostBearProfile implements IPetProfile {
     private static final double CHARGE_RANGE = 13.0;
     private static final double FROZEN_SEEK_RANGE = 12.0;
     private static final double CHARGE_SPEED = 0.92;
+    private static final double CHARGE_DAMAGE_MULT = 1.00;
     private static final int CHARGE_WINDUP_CYCLES = 3;       // 6 ticks = 0.3s lấy đà
     private static final int CHARGE_DURATION_CYCLES = 8;     // 16 ticks = 0.8s lao húc
     private static final double TRAIL_RADIUS = 1.65;
@@ -78,7 +79,6 @@ public class FrostBearProfile implements IPetProfile {
         if (dmgAttr != null) dmgAttr.setBaseValue(0.0);
 
         final int chargeCooldownTicks = Math.max(44, 64 - (level * 2)); // Lv1: 3.1s -> Lv10: 2.2s
-        final RPGPlayer rpgOwner = plugin.getPlayerManager().getRPGPlayer(owner.getUniqueId());
         final Mob mob = (pet instanceof Mob m) ? m : null;
 
         new BukkitRunnable() {
@@ -90,12 +90,21 @@ public class FrostBearProfile implements IPetProfile {
 
             @Override
             public void run() {
-                if (!pet.isValid() || pet.isDead() || !owner.isOnline() || owner.isDead()) {
+                if (!pet.isValid() || pet.isDead() || !owner.isOnline()) {
+                    SummonPetManager.clearPetLifeStealPool(pet);
                     this.cancel();
                     return;
                 }
 
-                // Teleport theo chủ nếu cách quá xa
+                if (owner.isDead()) {
+                    windupCycles = 0;
+                    chargeCycles = 0;
+                    hitThisCharge.clear();
+                    if (mob != null) mob.setTarget(null);
+                    return;
+                }
+
+                // Teleport theo chủ nếu cách quá xa hoặc khác thế giới
                 if (!pet.getWorld().equals(owner.getWorld())
                         || pet.getLocation().distanceSquared(owner.getLocation()) > 676.0) { // 26 block
                     pet.teleport(owner.getLocation());
@@ -128,38 +137,41 @@ public class FrostBearProfile implements IPetProfile {
                     pet.setVelocity(vel);
 
                     Location bearLoc = pet.getLocation();
-                    Location backLoc = bearLoc.clone().subtract(chargeDir.clone().multiply(0.9));
-                    FrostbiteManager.addFrostPatch(backLoc, TRAIL_RADIUS, owner.getUniqueId(), pet.getUniqueId(), TRAIL_DURATION_MS);
-                    pet.getWorld().spawnParticle(Particle.SNOWFLAKE, backLoc.add(0, 0.4, 0), 6, 0.55, 0.25, 0.55, 0.04);
+                    World world = bearLoc.getWorld();
+                    if (world != null) {
+                        Location backLoc = bearLoc.clone().subtract(chargeDir.clone().multiply(0.9));
+                        FrostbiteManager.addFrostPatch(backLoc.clone(), TRAIL_RADIUS, owner.getUniqueId(), pet.getUniqueId(), TRAIL_DURATION_MS);
+                        world.spawnParticle(Particle.SNOWFLAKE, backLoc.add(0, 0.4, 0), 6, 0.55, 0.25, 0.55, 0.04);
+                    }
 
                     // Kiểm tra va chạm húc địch
-                    if (rpgOwner != null) {
+                    RPGPlayer rpgOwner = plugin.getPlayerManager().getRPGPlayer(owner.getUniqueId());
+                    if (rpgOwner != null && SummonPetManager.isOwnerReady(owner) && owner.getWorld().equals(pet.getWorld())) {
                         for (Entity e : pet.getNearbyEntities(1.6, 1.4, 1.6)) {
-                            if (!(e instanceof LivingEntity victim)) continue;
+                            if (!(e instanceof LivingEntity victim) || !victim.isValid() || victim.isDead()) continue;
                             UUID vid = victim.getUniqueId();
                             if (hitThisCharge.contains(vid)) continue;
                             if (!CombatManager.canTarget(owner, victim)) continue;
 
                             hitThisCharge.add(vid);
                             boolean wasFrozen = FrostbiteManager.consumeFreezeAndGrantImmunity(victim);
-                            double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, victim, 0);
-                            double finalDmg = wasFrozen ? baseDmg * FrostbiteManager.SHATTER_BONUS_MULT : baseDmg;
+                            double skillMult = CHARGE_DAMAGE_MULT * (wasFrozen ? FrostbiteManager.SHATTER_BONUS_MULT : 1.0);
+                            double finalDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, victim, 0, skillMult);
 
-                            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
-                            try {
-                                CombatManager.applySkillDamage(owner, victim, finalDmg);
-                            } finally {
-                                owner.removeMetadata("Ghost_L_Blocker", plugin);
+                            applyPetDamageWithLock(plugin, owner, pet, victim, finalDmg, true);
+
+                            if (victim.isValid() && !victim.isDead()) {
+                                FrostbiteManager.applyKnockback(victim, bearLoc, wasFrozen ? 1.15 : 0.85, 0.36);
+                                victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, 0.85f, wasFrozen ? 0.75f : 1.0f);
                             }
-
-                            FrostbiteManager.applyKnockback(victim, bearLoc, wasFrozen ? 1.15 : 0.85, 0.36);
-                            pet.getWorld().playSound(victim.getLocation(), Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, 0.85f, wasFrozen ? 0.75f : 1.0f);
                         }
                     }
 
-                    // Ngắt húc nếu đâm thẳng vào tường đặc
+                    // Ngắt húc nếu đâm tường đặc hoặc tới mép chunk chưa nạp
                     Location frontBlock = bearLoc.clone().add(chargeDir.clone().multiply(1.1)).add(0, 0.9, 0);
-                    if (!frontBlock.getBlock().isPassable()) {
+                    if (frontBlock.getWorld() == null
+                            || !frontBlock.getWorld().isChunkLoaded(frontBlock.getBlockX() >> 4, frontBlock.getBlockZ() >> 4)
+                            || !frontBlock.getBlock().isPassable()) {
                         chargeCycles = 0;
                         hitThisCharge.clear();
                     }
@@ -168,7 +180,16 @@ public class FrostBearProfile implements IPetProfile {
 
                 // --- GIAI ĐOẠN 3: CHỌN MỤC TIÊU (ƯU TIÊN QUÁI ĐANG ĐÔNG CỨNG) ---
                 LivingEntity smartTarget = SummonPetManager.getSmartTarget(owner);
+                if (smartTarget != null && (!smartTarget.isValid() || smartTarget.isDead()
+                        || !pet.getWorld().equals(smartTarget.getWorld()))) {
+                    smartTarget = null;
+                }
+
                 LivingEntity frozenNear = FrostbiteManager.findNearestFrozenTarget(owner, pet.getLocation(), FROZEN_SEEK_RANGE);
+                if (frozenNear != null && (!frozenNear.isValid() || frozenNear.isDead()
+                        || !pet.getWorld().equals(frozenNear.getWorld()))) {
+                    frozenNear = null;
+                }
 
                 LivingEntity target;
                 if (smartTarget != null && FrostbiteManager.isFrozen(smartTarget)) {
@@ -179,8 +200,9 @@ public class FrostBearProfile implements IPetProfile {
                     target = smartTarget;
                 }
 
-                if (target == null || !target.isValid() || target.isDead() || !pet.getWorld().equals(target.getWorld())) {
-                    if (mob != null && pet.getLocation().distanceSquared(owner.getLocation()) > 36.0) {
+                if (target == null) {
+                    if (mob != null && pet.getWorld().equals(owner.getWorld())
+                            && pet.getLocation().distanceSquared(owner.getLocation()) > 36.0) {
                         mob.getPathfinder().moveTo(owner, 1.0);
                     }
                     return;
@@ -208,17 +230,43 @@ public class FrostBearProfile implements IPetProfile {
         }.runTaskTimer(plugin, 2L, 2L);
     }
 
+    private void applyPetDamageWithLock(RPGCore plugin, Player owner, LivingEntity pet,
+                                        LivingEntity victim, double damage, boolean applySkillPenalty) {
+        if (damage <= 0.0 || !SummonPetManager.isOwnerReady(owner) || pet == null) return;
+        if (victim == null || !victim.isValid() || victim.isDead()) return;
+        if (!CombatManager.canTarget(owner, victim)) return;
+
+        boolean hadGhostLock = owner.hasMetadata("Ghost_L_Blocker");
+        if (!hadGhostLock) {
+            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
+        }
+        try {
+            CombatManager.applyPetSkillDamage(owner, pet, victim, damage, applySkillPenalty, true);
+        } finally {
+            if (!hadGhostLock) {
+                owner.removeMetadata("Ghost_L_Blocker", plugin);
+            }
+        }
+    }
+
     @Override
     public double onAttack(Player owner, LivingEntity pet, LivingEntity target, double baseDamage) {
-        // CombatManager.calculatePetDamage() gọi hàm này để lấy hệ số nhân kỹ năng (skillMultiplier)
+        // CombatManager.calculatePetDamage() 6 tham số không gọi hàm này khi truyền skillMult
         return 1.0;
     }
 
     @Override
     public void onDeath(Player owner, LivingEntity pet) {
-        World world = pet.getWorld();
-        Location loc = pet.getLocation().add(0, 0.8, 0);
-        world.spawnParticle(Particle.SNOWFLAKE, loc, 20, 0.7, 0.6, 0.7, 0.05);
-        world.playSound(loc, Sound.BLOCK_GLASS_BREAK, 0.9f, 0.8f);
+        if (pet == null) return;
+        try {
+            World world = pet.getWorld();
+            if (world != null) {
+                Location loc = pet.getLocation().add(0, 0.8, 0);
+                world.spawnParticle(Particle.SNOWFLAKE, loc, 20, 0.7, 0.6, 0.7, 0.05);
+                world.playSound(loc, Sound.BLOCK_GLASS_BREAK, 0.9f, 0.8f);
+            }
+        } finally {
+            SummonPetManager.clearPetLifeStealPool(pet);
+        }
     }
 }
