@@ -12,6 +12,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
@@ -102,6 +103,7 @@ public final class FrostbiteManager {
             tickerTask.cancel();
             tickerTask = null;
         }
+        pluginRef = null;
         activePatches.clear();
         frostPoints.clear();
         lastFrostTime.clear();
@@ -111,6 +113,8 @@ public final class FrostbiteManager {
 
     public static void addFrostPatch(Location center, double radius, UUID ownerId, UUID sourcePetId, long durationMs) {
         if (center == null || center.getWorld() == null || ownerId == null || sourcePetId == null) return;
+        if (radius <= 0.0 || durationMs <= 0L) return;
+
         long expire = System.currentTimeMillis() + durationMs;
         UUID worldId = center.getWorld().getUID();
 
@@ -175,7 +179,23 @@ public final class FrostbiteManager {
 
         UUID id = target.getUniqueId();
         long now = System.currentTimeMillis();
-        if (isImmune(id, target, now) || isFrozen(target)) return false;
+
+        // Bịt cửa sổ ~0.25s khi Đông Cứng vừa hết hạn tự nhiên trước lúc tickAll() kịp chạy
+        Long activeExpire = frozenExpireMap.get(id);
+        if (activeExpire == null && target.hasMetadata(META_FROZEN_EXPIRE)
+                && !target.getMetadata(META_FROZEN_EXPIRE).isEmpty()) {
+            activeExpire = target.getMetadata(META_FROZEN_EXPIRE).get(0).asLong();
+        }
+        if (activeExpire != null) {
+            if (now < activeExpire) return false;
+            frozenExpireMap.remove(id);
+            target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
+            target.setFreezeTicks(0);
+            grantImmunity(target, now);
+            return false;
+        }
+
+        if (isImmune(id, target, now)) return false;
 
         int next = frostPoints.getOrDefault(id, 0) + amount;
         lastFrostTime.put(id, now);
@@ -192,15 +212,34 @@ public final class FrostbiteManager {
 
     private static void triggerFreeze(LivingEntity target, long now) {
         UUID id = target.getUniqueId();
+        boolean immuneToCc = target.hasMetadata("Immune_To_CC");
+        double resistance = immuneToCc
+                ? 0.0
+                : StatusEffectManager.getEffectResistance(target, PotionEffectType.SLOWNESS);
+
         frostPoints.remove(id);
         lastFrostTime.remove(id);
 
-        long expire = now + FROZEN_DURATION_MS;
+        // Kháng hoàn toàn Slow (VD: Set Swift 4) -> không đóng băng để tránh lệch trạng thái isFrozen
+        if (!immuneToCc && resistance >= 100.0) {
+            target.setFreezeTicks(0);
+            return;
+        }
+
+        int finalTicks = immuneToCc
+                ? FROZEN_DURATION_TICKS
+                : (int) (FROZEN_DURATION_TICKS * (1.0 - (Math.max(0.0, resistance) / 100.0)));
+        if (finalTicks <= 0) {
+            target.setFreezeTicks(0);
+            return;
+        }
+
+        long expire = now + (finalTicks * 50L);
         frozenExpireMap.put(id, expire);
         target.setMetadata(META_FROZEN_EXPIRE, new FixedMetadataValue(pluginRef, expire));
 
         // Boss có Immune_To_CC vẫn nhận dấu ấn Tê Cóng (ăn +40% ST phá băng) nhưng không bị khóa di chuyển
-        if (!target.hasMetadata("Immune_To_CC")) {
+        if (!immuneToCc) {
             StatusEffectManager.applySlow(target, FROZEN_DURATION_TICKS, 2.0, 10);
         }
 
@@ -208,10 +247,12 @@ public final class FrostbiteManager {
         target.setFreezeTicks(maxFreeze - 1);
 
         World world = target.getWorld();
-        Location loc = target.getLocation().add(0, target.getHeight() * 0.5, 0);
-        world.playSound(loc, Sound.BLOCK_GLASS_PLACE, 0.9f, 0.65f);
-        world.spawnParticle(Particle.BLOCK, loc, 18, 0.4, 0.5, 0.4, 0.05, Material.BLUE_ICE.createBlockData());
-        world.spawnParticle(Particle.SNOWFLAKE, loc, 12, 0.45, 0.5, 0.45, 0.02);
+        if (world != null) {
+            Location loc = target.getLocation().add(0, target.getHeight() * 0.5, 0);
+            world.playSound(loc, Sound.BLOCK_GLASS_PLACE, 0.9f, 0.65f);
+            world.spawnParticle(Particle.BLOCK, loc, 18, 0.4, 0.5, 0.4, 0.05, Material.BLUE_ICE.createBlockData());
+            world.spawnParticle(Particle.SNOWFLAKE, loc, 12, 0.45, 0.5, 0.45, 0.02);
+        }
     }
 
     /**
@@ -225,27 +266,27 @@ public final class FrostbiteManager {
         long now = System.currentTimeMillis();
 
         frozenExpireMap.remove(id);
-        frostPoints.remove(id);
-        lastFrostTime.remove(id);
         if (pluginRef != null) {
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
         }
 
-        // Gỡ Slow 200% / Slow 10 trước khi hất văng
+        // Gỡ Slow 200% / Slow 10 trước khi hất văng (giữ nguyên nếu đang RPGCore_Rooted)
         StatusEffectManager.clearSlow(target);
         target.setFreezeTicks(0);
         grantImmunity(target, now);
 
         World world = target.getWorld();
-        Location loc = target.getLocation().add(0, target.getHeight() * 0.5, 0);
-        world.playSound(loc, Sound.BLOCK_GLASS_BREAK, 1.0f, 1.25f);
-        world.spawnParticle(Particle.BLOCK, loc, 26, 0.5, 0.5, 0.5, 0.12, Material.BLUE_ICE.createBlockData());
-        world.spawnParticle(Particle.SNOWFLAKE, loc, 16, 0.5, 0.5, 0.5, 0.08);
+        if (world != null) {
+            Location loc = target.getLocation().add(0, target.getHeight() * 0.5, 0);
+            world.playSound(loc, Sound.BLOCK_GLASS_BREAK, 1.0f, 1.25f);
+            world.spawnParticle(Particle.BLOCK, loc, 26, 0.5, 0.5, 0.5, 0.12, Material.BLUE_ICE.createBlockData());
+            world.spawnParticle(Particle.SNOWFLAKE, loc, 16, 0.5, 0.5, 0.5, 0.08);
+        }
         return true;
     }
 
     /**
-     * Dùng để nối thêm vào StatusEffectManager.cleanseNegativeEffects nếu muốn thanh tẩy luôn cả Đông Cứng.
+     * Thanh tẩy trạng thái Đông Cứng (gỡ kèm Slow băng nếu không bị RPGCore_Rooted).
      */
     public static void clearFrozenState(LivingEntity target) {
         if (target == null) return;
@@ -256,11 +297,15 @@ public final class FrostbiteManager {
         if (pluginRef != null) {
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
         }
+        StatusEffectManager.clearSlow(target);
         target.setFreezeTicks(0);
     }
 
     private static void grantImmunity(LivingEntity target, long now) {
         UUID id = target.getUniqueId();
+        frostPoints.remove(id);
+        lastFrostTime.remove(id);
+
         long immuneUntil = now + IMMUNE_DURATION_MS;
         immuneExpireMap.put(id, immuneUntil);
         if (pluginRef != null) {
@@ -278,7 +323,7 @@ public final class FrostbiteManager {
 
     public static void applyKnockback(LivingEntity victim, Location sourceLoc, double horizontalPower, double verticalPower) {
         if (victim == null || sourceLoc == null || victim.isDead() || !victim.isValid()) return;
-        if (!victim.getWorld().equals(sourceLoc.getWorld())) return;
+        if (victim.getWorld() == null || sourceLoc.getWorld() == null || !victim.getWorld().equals(sourceLoc.getWorld())) return;
         if (victim.hasMetadata("Immune_To_CC")) return;
 
         Vector dir = victim.getLocation().toVector().subtract(sourceLoc.toVector());
@@ -342,13 +387,14 @@ public final class FrostbiteManager {
                 patchIt.remove();
                 continue;
             }
+            if (owner.isDead() || owner.getWorld() == null || !owner.getWorld().equals(world)) continue;
 
             Location center = new Location(world, patch.x, patch.y, patch.z);
             world.spawnParticle(Particle.SNOWFLAKE, center, 2, patch.radius * 0.45, 0.05, patch.radius * 0.45, 0.01);
             world.spawnParticle(Particle.DUST, center, 1, patch.radius * 0.35, 0.04, patch.radius * 0.35, 0, TRAIL_DUST);
 
             for (Entity e : world.getNearbyEntities(center, patch.radius, 1.5, patch.radius)) {
-                if (!(e instanceof LivingEntity victim)) continue;
+                if (!(e instanceof LivingEntity victim) || !victim.isValid() || victim.isDead()) continue;
                 UUID vid = victim.getUniqueId();
                 if (chilledThisPulse.contains(vid)) continue;
                 if (!CombatManager.canTarget(owner, victim)) continue;
@@ -367,6 +413,8 @@ public final class FrostbiteManager {
             Entity e = Bukkit.getEntity(id);
             if (!(e instanceof LivingEntity target) || !target.isValid() || target.isDead()) {
                 frozenIt.remove();
+                frostPoints.remove(id);
+                lastFrostTime.remove(id);
                 continue;
             }
             if (now >= expire) {
