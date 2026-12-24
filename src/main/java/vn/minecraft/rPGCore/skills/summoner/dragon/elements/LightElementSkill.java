@@ -62,4 +62,12 @@ public class LightElementSkill implements IDragonElementSkill {
         ctx.vfx().spawnHeavyImpact(w, impact, elem, subRay ? 0.7 : 1.25, subRay);
         ctx.combat().dealElementalAoE(ctx, impact, radius, mult, elem, false, hitCounter, subRay ? 2 : 1, 1.0);
     }
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * (1.25 * countScale);
+        Location impact = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 4.5, 0, (ctx.rng().nextDouble() - 0.5) * 4.5);
+        impact.setY(ctx.flight().findGroundY(ctx.world(), impact.getX(), ctx.skillTargetCenter().getY() + 2.5, impact.getZ()));
+        double topY = Math.max(origin.getY() + 1.5, impact.getY() + 5.5);
+        spawnPillar(ctx, impact, topY, 3.6, scaled, null, elem, true);
+    }
 }

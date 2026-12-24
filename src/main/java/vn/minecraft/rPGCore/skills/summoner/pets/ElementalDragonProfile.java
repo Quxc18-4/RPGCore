@@ -85,7 +85,11 @@ public class ElementalDragonProfile implements IPetProfile {
 
     public double getBaImpactMult(int level) { return 0.30 + (level * 0.08); }     // 38% / 46% / 54%
     public double getBaPoolTickMult(int level) { return 0.06 + (level * 0.04); }   // 10% / 14% / 18%
-    public int getBaCooldownTicks(int level) { return 44 - (level * 4); }          // 40 / 36 / 32 ticks
+    // Cũ: 44 - (level * 4) -> 40 / 36 / 32 ticks (11–15 phát / 30s)
+    // Mới: 60 / 56 / 52 ticks (3.0s / 2.8s / 2.6s) -> ~7–9 phát / 30s
+    public int getBaCooldownTicks(int level) {
+        return 64 - (level * 4);
+    }        // 40 / 36 / 32 ticks
     public double getBombMult(int level) { return 0.48 + (level * 0.12); }         // 60% / 72% / 84%
     public double getDiveMult(int level) { return 2.80 + (level * 0.80); }         // 360% / 440% / 520%
     public double getExtraMagicPen(DragonElement element) {

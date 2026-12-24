@@ -2,6 +2,7 @@ package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
+import org.bukkit.ChatColor;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -99,7 +100,22 @@ public class DragonCombatService {
         List<LivingEntity> hits = new ArrayList<>();
         if (world == null || !owner.isOnline()) return hits;
 
-        double summonMult = 1.0 + (rpgOwner.getTotalStatsMap().getOrDefault("Sát thương Triệu hồi", 0.0) / 100.0);
+        double summonBonusPct = rpgOwner.getTotalStatsMap().getOrDefault("Sát thương Triệu hồi", 0.0);
+        double resonanceDmgBonus = 0.0;
+        double resonanceBurnChancePct = 0.0;
+        double resonanceSlowChancePct = 0.0;
+
+        if (owner.hasMetadata("Resonance_Stats")) {
+            List<MetadataValue> meta = owner.getMetadata("Resonance_Stats");
+            if (!meta.isEmpty() && meta.get(0).value() instanceof Map<?, ?> map) {
+                resonanceDmgBonus = readMapDouble(map, "DamageMultiplier");
+                resonanceBurnChancePct = readMapDouble(map, "BurnChance") * 100.0;
+                resonanceSlowChancePct = readMapDouble(map, "SlowChance") * 100.0;
+            }
+        }
+
+        // Khớp công thức tổng hệ số của CombatManager.calculatePetDamage (không bị swarmPenalty / chia crit)
+        double summonMult = 1.0 + (summonBonusPct / 100.0) + resonanceDmgBonus;
         double extraPen = profile.getExtraMagicPen(element);
         String markKey = "Summoner_Mark_" + owner.getUniqueId();
         boolean hitAny = false;
@@ -110,7 +126,8 @@ public class DragonCombatService {
 
             double adjMult = baseMult * summonMult;
             long markExp = readLong(target, markKey);
-            if (markExp > System.currentTimeMillis()) adjMult *= 1.30;
+            boolean hasMark = markExp > System.currentTimeMillis();
+            if (hasMark) adjMult *= 1.30;
             else if (markExp > 0L) target.removeMetadata(markKey, plugin);
 
             if (hitCounter != null) {
@@ -119,7 +136,13 @@ public class DragonCombatService {
                 if (count >= 2) adjMult *= subsequentMult;
             }
 
-            double dmg = CombatManager.calculateDamage(owner, rpgOwner, target, adjMult, 0.0, extraPen, 0.0, true, false);
+            // FIX: extraPen truyền đúng vào tham số thứ 5 (extraArmorPen / extraMagicPen khi isMagic = true)
+            double dmg = CombatManager.calculateDamage(owner, rpgOwner, target, adjMult, extraPen, 0.0, 0.0, true, false);
+            if (hasMark && target.getCustomName() != null
+                    && ChatColor.stripColor(target.getCustomName()).contains("Dummy")) {
+                owner.sendMessage("§d[Long Vương - Đánh dấu x1.30] §7(" + element.displayName + ")");
+            }
+
             boolean hadGhost = owner.hasMetadata("Ghost_L_Blocker");
             if (!hadGhost) owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
             try { CombatManager.applySkillDamage(owner, target, dmg); }
@@ -128,6 +151,13 @@ public class DragonCombatService {
             hitAny = true;
             if (!target.isValid() || target.isDead()) continue;
             hits.add(target);
+
+            if (resonanceBurnChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceBurnChancePct) {
+                target.setFireTicks(Math.max(target.getFireTicks(), 60));
+            }
+            if (resonanceSlowChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceSlowChancePct) {
+                StatusEffectManager.applySlow(target, 40, 0.30, 1);
+            }
             if (fromUltFinisher) StatusEffectManager.applySlow(target, 40, 1.0, 5);
             profile.applyElementOnTarget(owner, target, center, element, fromUltFinisher);
         }
@@ -151,7 +181,6 @@ public class DragonCombatService {
         flat.normalize();
 
         if (tick <= DragonConfig.SBA_RISE_END_TICK) {
-            // Nhịp 1: Đạp vọt ngược lên cho thân/đuôi rủ thấp bên dưới
             double p = ctx.flight().easeInOutQuad(tick / (double) DragonConfig.SBA_RISE_END_TICK);
             Location risePos = basePos.clone().add(flat.clone().multiply(0.35 * p)).add(0, 3.0 * p, 0);
             ctx.moveMainWithPitch(risePos, flat, (float) (30.0 * p), 0.35f);
@@ -159,7 +188,6 @@ public class DragonCombatService {
             vfx.spawnAmbientMote(world, mouth, ctx.elem(), 4, 0.85, 0.08);
             vfx.spawnDust(world, mouth, DragonConfig.secondaryColor(ctx.elem()), 2.2f, 3, 0.4, 0.4, 0.4);
         } else {
-            // Nhịp 2 & 3: Phanh khựng, chúi đầu xuống -34° tạo dáng gập cổ U ngược và xả chùm tia!
             double dipP = Math.min(1.0, (tick - DragonConfig.SBA_RISE_END_TICK) / (double) (DragonConfig.SBA_DIP_END_TICK - DragonConfig.SBA_RISE_END_TICK));
             Location dipPos = basePos.clone().add(flat.clone().multiply(0.35)).add(0, 3.0 - 1.45 * ctx.flight().easeInOutQuad(dipP), 0);
             ctx.moveMainWithPitch(dipPos, flat, (float) (30.0 - 64.0 * dipP), 0.48f);
@@ -244,6 +272,11 @@ public class DragonCombatService {
                 ticks += 2;
             }
         }.runTaskTimer(plugin, 10L, 2L));
+    }
+
+    private static double readMapDouble(Map<?, ?> map, String key) {
+        Object val = map.get(key);
+        return (val instanceof Number n) ? n.doubleValue() : 0.0;
     }
 
     public static long readLong(Entity e, String key) {

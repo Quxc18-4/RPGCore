@@ -79,4 +79,11 @@ public class EarthElementSkill implements IDragonElementSkill {
             }
         }.runTaskTimer(ctx.plugin(), 0L, 10L));
     }
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * countScale;
+        Location center = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 3.0, 0, (ctx.rng().nextDouble() - 0.5) * 3.0);
+        center.setY(ctx.flight().findGroundY(ctx.world(), center.getX(), ctx.skillTargetCenter().getY() + 2.5, center.getZ()));
+        spawnQuakeWaves(ctx, center, scaled, elem, true);
+    }
 }

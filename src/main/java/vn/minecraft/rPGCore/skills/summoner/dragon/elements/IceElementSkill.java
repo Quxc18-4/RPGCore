@@ -67,6 +67,7 @@ public class IceElementSkill implements IDragonElementSkill {
 
     @Override
     public void executeIndoor(DragonContext ctx) {
+        if (ctx.miniDragons().isEmpty()) return;
         double scaled = ctx.bombMult() * ctx.indoorSwarmMult();
         int count = Math.min(6, ctx.miniCount() + 2);
         for (int i = 0; i < count; i++) {
@@ -74,6 +75,14 @@ public class IceElementSkill implements IDragonElementSkill {
             Location strike = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 5.5, 0, (ctx.rng().nextDouble() - 0.5) * 5.5);
             spawnIceLance(ctx, src, strike, scaled, ctx.elem(), true);
         }
+    }
+
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * (4.0 * countScale);
+        Location strike = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 5.5, 0, (ctx.rng().nextDouble() - 0.5) * 5.5);
+        strike.setY(ctx.flight().findGroundY(ctx.world(), strike.getX(), ctx.skillTargetCenter().getY() + 2.5, strike.getZ()));
+        spawnIceLance(ctx, origin, strike, scaled, elem, true);
     }
 
     private void spawnIceLance(DragonContext ctx, Location from, Location impact, double baseMult, DragonElement elem, boolean mini) {

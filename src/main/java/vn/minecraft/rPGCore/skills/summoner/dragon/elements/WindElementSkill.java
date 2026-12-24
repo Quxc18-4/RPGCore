@@ -103,4 +103,11 @@ public class WindElementSkill implements IDragonElementSkill {
             }
         }.runTaskTimer(ctx.plugin(), 0L, 2L));
     }
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * (1.4 * countScale);
+        Location strike = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 4.5, 0, (ctx.rng().nextDouble() - 0.5) * 4.5);
+        strike.setY(ctx.flight().findGroundY(ctx.world(), strike.getX(), ctx.skillTargetCenter().getY() + 2.5, strike.getZ()));
+        spawnTornado(ctx, strike, scaled, elem, true);
+    }
 }

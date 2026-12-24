@@ -76,4 +76,11 @@ public class FireElementSkill implements IDragonElementSkill {
             }
         }.runTaskTimer(ctx.plugin(), 0L, 1L));
     }
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * (4.0 * countScale);
+        Location drop = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 5.5, 0, (ctx.rng().nextDouble() - 0.5) * 5.5);
+        drop.setY(ctx.flight().findGroundY(ctx.world(), drop.getX(), ctx.skillTargetCenter().getY() + 2.5, drop.getZ()));
+        spawnMeteor(ctx, drop, scaled, elem, true);
+    }
 }

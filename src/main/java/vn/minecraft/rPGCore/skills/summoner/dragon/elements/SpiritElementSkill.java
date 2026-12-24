@@ -76,4 +76,10 @@ public class SpiritElementSkill implements IDragonElementSkill {
             le.setVelocity(push.normalize().multiply((mini ? 0.95 : 1.35) * resist).setY((mini ? 0.36 : 0.48) * resist));
         }
     }
+    @Override public boolean supportsIndoorSingle() { return true; }
+    @Override public void executeIndoorSingle(DragonContext ctx, Location origin, DragonElement elem, double countScale) {
+        double scaled = ctx.bombMult() * ctx.indoorSwarmMult() * (1.55 * countScale);
+        Location center = ctx.skillTargetCenter().clone().add((ctx.rng().nextDouble() - 0.5) * 3.0, 1.5, (ctx.rng().nextDouble() - 0.5) * 3.0);
+        triggerForcefield(ctx, center, 5.2, scaled, elem, true);
+    }
 }

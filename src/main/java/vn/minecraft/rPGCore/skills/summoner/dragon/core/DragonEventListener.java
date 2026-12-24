@@ -2,6 +2,7 @@ package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.ComplexEntityPart;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -12,9 +13,13 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
+import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.DragonState;
+import vn.minecraft.rPGCore.skills.summoner.DragonSummonUltimateSkill;
 
 import java.util.Map;
 import java.util.UUID;
@@ -94,13 +99,25 @@ public class DragonEventListener implements Listener {
         if (s != null && s.isSeat(e.getDismounted())) s.onOwnerDismounted();
     }
 
-    @EventHandler public void onQuit(PlayerQuitEvent e) {
-        DragonSession s = sessions.get(e.getPlayer().getUniqueId());
-        if (s != null && !s.isEnded()) s.cleanup(false, true);
+    @EventHandler
+    public void onJoin(PlayerJoinEvent e) {
+        DragonSummonUltimateSkill.syncCooldownMeta(e.getPlayer());
     }
 
-    @EventHandler public void onDeath(PlayerDeathEvent e) {
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent e) {
+        DragonSummonUltimateSkill.syncCooldownMeta(e.getPlayer());
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent e) {
+        DragonSession s = sessions.get(e.getPlayer().getUniqueId());
+        if (s != null && !s.isEnded()) s.cleanup(true, true);
+    }
+
+    @EventHandler
+    public void onDeath(PlayerDeathEvent e) {
         DragonSession s = sessions.get(e.getEntity().getUniqueId());
-        if (s != null && !s.isEnded()) s.cleanup(false, true);
+        if (s != null && !s.isEnded()) s.cleanup(true, true);
     }
 }
