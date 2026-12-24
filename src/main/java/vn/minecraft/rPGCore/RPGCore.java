@@ -353,6 +353,11 @@ public final class RPGCore extends JavaPlugin {
             this.duelManager.forceEndAllDuels();
         }
 
+        // Chuẩn hóa: giải phóng toàn bộ skill đang hoạt động (khóa Mana, entity tạm, task...) trước khi lưu Player
+        if (this.skillManager != null) {
+            this.skillManager.cleanupAllSkills();
+        }
+
         if (playerManager != null) {
             playerManager.saveAllPlayers(false);
         }

@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import vn.minecraft.rPGCore.skills.summoner.DragonSummonUltimateSkill;
 
 public class SummonerClass extends RPGClass {
 
@@ -149,6 +150,10 @@ public class SummonerClass extends RPGClass {
     }
 
     public void unregisterPet(UUID petId, RPGPlayer owner) {
+        if (DragonSummonUltimateSkill.isDragonLockEntity(petId)) {
+            DragonSummonUltimateSkill.handleExternalUnregister(petId, this, owner);
+            return;
+        }
         PetInfo info = reservedPets.remove(petId);
         Player bukkitOwner = (owner != null) ? owner.getBukkitPlayer() : null;
 
@@ -211,6 +216,11 @@ public class SummonerClass extends RPGClass {
 
     @Override
     public boolean onLeftClick(Player player, RPGPlayer rpgPlayer, ItemStack weapon) {
+        if (DragonSummonUltimateSkill.isMountedOnDragon(player)) {
+            player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
+                    net.md_5.bungee.api.chat.TextComponent.fromLegacyText("§6[Long Đế] §7Đang cưỡi — chỉ di chuyển, bấm §eShift §7để xuống!"));
+            return false;
+        }
         if (player.hasMetadata("Summoner_Whip_Cooldown")) return false;
 
         double atkSpeed = rpgPlayer.getTotalStatsMap().getOrDefault("Tốc độ đánh", 0.0);
@@ -323,6 +333,13 @@ public class SummonerClass extends RPGClass {
 
     @Override
     public boolean onRightClick(Player player, RPGPlayer rpgPlayer, ItemStack weapon) {
+        if (!player.isSneaking()) {
+            DragonSummonUltimateSkill.tryMountNearbyDragon(player);
+            return false;
+        }
+        if (DragonSummonUltimateSkill.handleShiftRightClick(player)) {
+            return false;
+        }
         if (player.isSneaking()) {
             Entity targetPet = null;
 
@@ -401,6 +418,7 @@ public class SummonerClass extends RPGClass {
     }
 
     public void clearAllPets(Player player) {
+        DragonSummonUltimateSkill.forceCleanupForOwner(player.getUniqueId(), false);
         UUID ownerId = player.getUniqueId();
         RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ownerId);
         int count = 0;
@@ -601,7 +619,8 @@ public class SummonerClass extends RPGClass {
         List<UUID> petIds = getOwnerPetIds(owner.getUniqueId());
         for (int i = 0; i < petIds.size(); i++) {
             Entity ent = Bukkit.getEntity(petIds.get(i));
-            if (!(ent instanceof Mob) || !ent.isValid() || ent.isDead()) continue;
+            if (!(ent instanceof Mob) || !ent.isValid() || ent.isDead()
+                    || ent.hasMetadata(DragonSummonUltimateSkill.META_DRAGON_ULT)) continue;
             Mob pet = (Mob) ent;
 
             for (LivingEntity removed : removedTargets) {
@@ -643,7 +662,7 @@ public class SummonerClass extends RPGClass {
     private void clearAllPetAggro(Player owner) {
         for (UUID petId : getOwnerPetIds(owner.getUniqueId())) {
             Entity ent = Bukkit.getEntity(petId);
-            if (ent instanceof Mob) {
+            if (ent instanceof Mob && !ent.hasMetadata(DragonSummonUltimateSkill.META_DRAGON_ULT)) {
                 clearPetTarget((Mob) ent);
             }
         }
@@ -674,6 +693,7 @@ public class SummonerClass extends RPGClass {
         for (UUID petId : getOwnerPetIds(owner.getUniqueId())) {
             Entity ent = Bukkit.getEntity(petId);
             if (ent instanceof Mob && ent.isValid() && !ent.isDead()
+                    && !ent.hasMetadata(DragonSummonUltimateSkill.META_DRAGON_ULT)
                     && ent.getWorld().equals(owner.getWorld())
                     && ent.getLocation().distance(owner.getLocation()) <= maxRange) {
                 result.add((Mob) ent);
@@ -748,5 +768,59 @@ public class SummonerClass extends RPGClass {
         vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager
                 .handleOwnerDeath(player, rpgPlayer, getOwnerPetIds(player.getUniqueId()));
         clearAllPets(player);
+    }
+    public void unregisterDragonLock(UUID lockPetId, RPGPlayer owner, double refundAmount) {
+        PetInfo info = reservedPets.remove(lockPetId);
+        if (info != null && owner != null) {
+            owner.freeReservedResource(info.manaReserved);
+            owner.setCurrentResource(Math.max(0.0, refundAmount));
+            Player bukkitOwner = owner.getBukkitPlayer();
+            if (bukkitOwner != null && bukkitOwner.isOnline()) {
+                bukkitOwner.sendMessage("§6§l[!] §fLục Nguyên Long Đế đã tan biến. Hoàn trả §b"
+                        + (int) Math.max(0.0, refundAmount) + " Mana§f!");
+            }
+        }
+    }
+
+    public double previewRecalledPetMana(UUID ownerId) {
+        double sum = 0.0;
+        for (Map.Entry<UUID, PetInfo> entry : reservedPets.entrySet()) {
+            if (entry.getValue().ownerId.equals(ownerId)
+                    && !DragonSummonUltimateSkill.isDragonLockEntity(entry.getKey())) {
+                sum += entry.getValue().manaReserved;
+            }
+        }
+        return sum;
+    }
+
+    public double recallAllPetsForDragon(Player player) {
+        UUID ownerId = player.getUniqueId();
+        RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ownerId);
+        double recalledMana = 0.0;
+        int count = 0;
+
+        for (Map.Entry<UUID, PetInfo> entry : new ArrayList<>(reservedPets.entrySet())) {
+            if (!entry.getValue().ownerId.equals(ownerId)) continue;
+            if (DragonSummonUltimateSkill.isDragonLockEntity(entry.getKey())) continue;
+
+            Entity pet = Bukkit.getEntity(entry.getKey());
+            if (pet != null && pet.isValid()) pet.remove();
+
+            double reserved = entry.getValue().manaReserved;
+            if (rpgOwner != null) {
+                rpgOwner.freeReservedResource(reserved);
+                rpgOwner.setCurrentResource(rpgOwner.getCurrentResource() + reserved);
+            }
+            recalledMana += reserved;
+            reservedPets.remove(entry.getKey());
+            count++;
+        }
+
+        RPGCore plugin = RPGCore.getInstance();
+        player.removeMetadata(vn.minecraft.rPGCore.skills.summoner.SummonLightSpiritSkill.META_ACTIVE_ALLAY, plugin);
+        player.removeMetadata(vn.minecraft.rPGCore.skills.summoner.pets.GrandLightSpiritProfile.META_IMMUNITY_ACTIVE, plugin);
+        if (count > 0 && player.isOnline()) {
+            player.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §fĐã thu hồi §e" + count + " Linh Thú §f(hoàn §b" + (int) recalledMana + " Mana§f) để khai mở cổ trận!");        }
+        return recalledMana;
     }
 }
