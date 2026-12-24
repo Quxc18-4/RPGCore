@@ -8,6 +8,7 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -21,6 +22,7 @@ import vn.minecraft.rPGCore.skills.summoner.pets.CopperGolemProfile;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -52,6 +54,10 @@ public class SummonCopperGolemSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
+        double hpPercent = 30.0 + (level * 4.5);
+        String hpPercentStr = (hpPercent % 1 == 0)
+                ? String.valueOf((int) hpPercent)
+                : String.format(Locale.ROOT, "%.1f", hpPercent);
         int maxTaunt = 3 + (int) (level * 0.5);
         int reflectPercent = 100 + (level * 10); // Cấp 1: 110% -> Cấp 10: 200%
 
@@ -62,14 +68,20 @@ public class SummonCopperGolemSkill implements ISkill {
                 "§8▪ §fHệ phái: §6Tiên Phong (Vanguard)",
                 "§8▪ §fThuộc tính: §aĐại Địa (Earth)",
                 "",
-                "§e[Nội tại: Pháo Đài kiên cố]",
-                "§f- Máu cơ bản: §a2000 §f(+300/Lv + §e15 HP / 1 ST Vũ Khí§f)",
-                "§f- Khiêu khích: §cThu hút tối đa §e" + maxTaunt + " quái §f(Mỗi 2s)",
-                "§f- Phản đòn: §6Tự động phản §c10% §6sát thương nhận vào",
-                "§f- Tích nộ (Max 50): §6Bật khiên giảm §b95% ST§6, phản §c" + reflectPercent + "% ST",
+                "§e[Triệu hồi - Golem Đồng]",
+                "  §7- Máu tối đa: §a" + hpPercentStr + "% Máu chủ §7(+§e15 HP / 1 Giáp§7, tối đa §a75%§7)",
+                "  §7- Khiêu khích (CD: 2s): Thu hút tối đa §e" + maxTaunt + " quái §7xung quanh.",
+                "  §7- Nội tại: Tự động phản §c10% ST §7nhận vào.",
+                "  §7- Tích nộ (Tối đa 50): Bật Khiên Gai 3s, giảm §b95% ST§7,",
+                "  §7  phản §c" + reflectPercent + "% ST §7khi bị tấn công.",
+                "  §7- Tái kích hoạt (50% Mana): Gọi về, hồi §a20% máu§7,",
+                "  §7  lập tức khiêu khích và kích hoạt Khiên Gai.",
                 "",
-                "§c[!] Tái kích hoạt: §fGọi Golem về sát bên (tốn §b50% Mana§f),",
-                "§fhồi 20% HP và lập tức khiêu khích + kích hoạt Khiên!"
+                "§6[Dung hợp - ???]",
+                "",
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §6+4% §fGiảm sát thương nhận vào",
+                "  §f- §eKhiên Ảo §fbằng §a15% §fMáu tối đa của thú"
         );
     }
 
@@ -125,8 +137,11 @@ public class SummonCopperGolemSkill implements ISkill {
 
             existingGolem.teleport(spawnLoc);
             LivingEntity le = (LivingEntity) existingGolem;
-            double maxHp = le.getAttribute(Attribute.MAX_HEALTH).getValue();
-            le.setHealth(Math.min(maxHp, le.getHealth() + (maxHp * 0.2)));
+            AttributeInstance hpAttr = le.getAttribute(Attribute.MAX_HEALTH);
+            if (hpAttr != null) {
+                double maxHp = hpAttr.getValue();
+                le.setHealth(Math.min(maxHp, le.getHealth() + (maxHp * 0.2)));
+            }
 
             CopperGolemProfile.activateReflect(le);
 
@@ -135,7 +150,8 @@ public class SummonCopperGolemSkill implements ISkill {
             int count = 0;
             int maxTaunt = 3 + (int) (level * 0.5);
             for (Entity e : le.getNearbyEntities(12, 5, 12)) {
-                if (e instanceof Mob && e != player && !e.hasMetadata("Summoner_Pet")) {
+                if (e instanceof Mob && !e.isDead() && e.isValid() && !e.hasMetadata("Summoner_Pet")
+                        && vn.minecraft.rPGCore.managers.CombatManager.canTarget(player, e)) {
                     ((Mob) e).setTarget(le);
                     e.setMetadata("Taunted_By_Golem", new FixedMetadataValue(plugin, le.getUniqueId().toString()));
                     count++;
@@ -163,21 +179,25 @@ public class SummonCopperGolemSkill implements ISkill {
                 golem.setOwnerUUID(player.getUniqueId());
                 Entity bukkitEntity = golem.getEntity().getBukkitEntity();
 
-                if (bukkitEntity instanceof LivingEntity) {
-                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile = vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("CopperGolem");
-                    if (profile != null) {
-                        profile.onSpawn(player, (LivingEntity) bukkitEntity, level);
-                    }
-                }
-
+                // 1. Tame & đặt chủ TRƯỚC khi gọi onSpawn để tránh reset MAX_HEALTH
                 if (bukkitEntity instanceof org.bukkit.entity.Tameable) {
                     ((org.bukkit.entity.Tameable) bukkitEntity).setTamed(true);
                     ((org.bukkit.entity.Tameable) bukkitEntity).setOwner(player);
                 }
 
+                // 2. Đóng dấu metadata TRƯỚC
                 bukkitEntity.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, player.getUniqueId().toString()));
                 bukkitEntity.setMetadata("Pet_Type", new FixedMetadataValue(plugin, "CopperGolem"));
                 bukkitEntity.setMetadata("Summon_Level", new FixedMetadataValue(plugin, level));
+
+                // 3. Gọi onSpawn SAU CÙNG để chỉ số MAX_HEALTH giữ nguyên
+                if (bukkitEntity instanceof LivingEntity) {
+                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile =
+                            vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("CopperGolem");
+                    if (profile != null) {
+                        profile.onSpawn(player, (LivingEntity) bukkitEntity, level);
+                    }
+                }
 
                 player.setMetadata("Active_Copper_Golem", new FixedMetadataValue(plugin, bukkitEntity.getUniqueId().toString()));
 

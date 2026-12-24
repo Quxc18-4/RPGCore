@@ -76,9 +76,10 @@ public class SummonWolfSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
-        double flatDamage = (level == 10) ? 90.0 : 15.0 + ((level - 1) * 8.0);
+        int maxHp = 1000 + (level * 120);
+        int flatDamage = (int) ((level == 10) ? 90 : 15 + ((level - 1) * 8));
         double scaling = 1.0 + (level * 0.35);
-        int scalePercent = (int) (scaling * 100);
+        int scalePercent = (int) Math.round(scaling * 100);
 
         return Arrays.asList(
                 "§7Triệu hồi một Linh Lang từ cõi mộng",
@@ -87,12 +88,22 @@ public class SummonWolfSkill implements ISkill {
                 "§8▪ §fHệ phái: §cChiến Đấu (Attacker)",
                 "§8▪ §fThuộc tính: §dTâm Linh (Spirit)",
                 "",
-                "§e[Chỉ số Kế thừa]",
-                "§f- Sát thương: §c" + flatDamage + " §f(+§e" + scalePercent + "% Sát thương vũ khí§f)",
+                "§e[Triệu hồi - Linh Lang]",
+                "  §7- Máu cơ bản: §a" + maxHp + " §8| §7ST: §c" + flatDamage + " §7(+§e" + scalePercent + "% ST vũ khí§7)",
+                "  §7- Cận chiến, đòn cắn gây 100% sát thương theo lệnh",
+                "  §7  roi hoặc tự bảo vệ khi chủ nhân bị đánh lén.",
                 "",
-                "§d[Hiệu ứng Hấp thụ]",
-                "§f- §c+10% §fSát thương toàn phần",
-                "§f- §b+5% §fXuyên giáp toàn phần"
+                "§6[Dung hợp - Linh Lang Vương]",
+                "  §7- Cắn Đơn Mục Tiêu (CD: 6s): Gây §c150% ST§7.",
+                "  §7- Quào Bán Nguyệt (CD: 9s): 3 vệt quạt, §c160% ST§7.",
+                "  §7- Quất Đuôi (CD: 12s): AoE hất tung, làm chậm, §c140% ST§7.",
+                "  §7- Trận Đồ Sấm Sét (CD: 30s): Đẩy lùi, làm chậm,",
+                "  §7  giật sét §c300% ST §7(tự bật + bất tử 2s khi ≤ 30% máu).",
+                "  §7- Khi chết: Nổ sấm sét (Phạm vi 5 Block), §c300% ST §7và làm chậm 1.5s.",
+                "",
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §c+10% §fSát thương toàn phần",
+                "  §f- §b+5% §fXuyên giáp toàn phần"
         );
     }
 
@@ -135,13 +146,7 @@ public class SummonWolfSkill implements ISkill {
                 wolf.setOwnerUUID(player.getUniqueId());
                 Entity bukkitEntity = wolf.getEntity().getBukkitEntity();
 
-                if (bukkitEntity instanceof org.bukkit.entity.LivingEntity) {
-                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile = vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("SpiritWolf");
-                    if (profile != null) {
-                        profile.onSpawn(player, (org.bukkit.entity.LivingEntity) bukkitEntity, level);
-                    }
-                }
-
+                // 1. Tame & đặt chủ TRƯỚC (vì setTamed(true) trên Wolf sẽ reset MAX_HEALTH về 40.0)
                 if (bukkitEntity instanceof org.bukkit.entity.Tameable) {
                     ((org.bukkit.entity.Tameable) bukkitEntity).setTamed(true);
                     ((org.bukkit.entity.Tameable) bukkitEntity).setOwner(player);
@@ -150,12 +155,21 @@ public class SummonWolfSkill implements ISkill {
                     ((org.bukkit.entity.Sittable) bukkitEntity).setSitting(false);
                 }
 
-                // Đóng dấu kiểm định
+                // 2. Đóng dấu kiểm định (metadata) TRƯỚC
                 bukkitEntity.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, player.getUniqueId().toString()));
                 bukkitEntity.setMetadata("Pet_Type", new FixedMetadataValue(plugin, "SpiritWolf"));
                 bukkitEntity.setMetadata("Summon_Level", new FixedMetadataValue(plugin, level));
 
-                // Lưu vào sổ nợ (Thế chấp Mana)
+                // 3. Gọi onSpawn SAU CÙNG để MAX_HEALTH (1000 + 120 * level) giữ nguyên
+                if (bukkitEntity instanceof org.bukkit.entity.LivingEntity) {
+                    vn.minecraft.rPGCore.skills.summoner.pets.IPetProfile profile =
+                            vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager.getProfile("SpiritWolf");
+                    if (profile != null) {
+                        profile.onSpawn(player, (org.bukkit.entity.LivingEntity) bukkitEntity, level);
+                    }
+                }
+
+                // 4. Lưu vào sổ nợ (Thế chấp Mana) — GIỮ NGUYÊN
                 if (rpgPlayer.getCurrentClass() instanceof vn.minecraft.rPGCore.classes.impl.SummonerClass) {
                     ((vn.minecraft.rPGCore.classes.impl.SummonerClass) rpgPlayer.getCurrentClass())
                             .registerPet(bukkitEntity.getUniqueId(), cost, rpgPlayer, "Linh Lang");

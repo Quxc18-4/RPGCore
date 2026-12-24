@@ -52,11 +52,12 @@ public class SummonWindSpiritSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
-        double flatDamage = 12.0 + ((level - 1) * 6.0);
+        int maxHp = 700 + (level * 80);
+        int flatDamage = 12 + ((level - 1) * 6);
         double scaling = 0.8 + (level * 0.25);
-        int scalePercent = (int) (scaling * 100);
+        int scalePercent = (int) Math.round(scaling * 100);
 
-        int atkSpeedTick = Math.max(8, 20 - (int)((level - 1) * 1.33));
+        int atkSpeedTick = Math.max(8, 20 - (int) ((level - 1) * 1.33));
         double atkSpeedSec = atkSpeedTick / 20.0;
 
         int duration = (level == 10) ? 90 : 40 + ((level - 1) * 5);
@@ -68,16 +69,23 @@ public class SummonWindSpiritSkill implements ISkill {
                 "§8▪ §fHệ phái: §bNhanh Nhẹn (Swift)",
                 "§8▪ §fThuộc tính: §aGió (Wind)",
                 "",
-                "§e[Nội tại: Cuồng Phong]",
-                "§f- Đạn gió: §c" + flatDamage + " §f(+§e" + scalePercent + "% ST Tổng§f)",
-                "§f- Tốc độ bắn: §e" + atkSpeedSec + "s / viên",
-                "§f- Thời gian tồn tại: §6" + duration + " giây",
-                "§f- Đòn cường hóa: Bắn khí nén gây §c140% ST AOE§f,",
-                "§f gây hiệu ứng Đẩy lùi/ Hất tung khi bộc phát.",
+                "§e[Triệu hồi - Tinh Linh Gió]",
+                "  §7- Máu cơ bản: §a" + maxHp + " §8| §7ST: §c" + flatDamage + " §7(+§e" + scalePercent + "% ST tổng§7)",
+                "  §7- Tốc độ bắn: §e" + atkSpeedSec + "s/viên §8| §7Tồn tại: §6" + duration + "s",
+                "  §7- Đạn Gió: Bắn tầm xa gây §c100% ST§7.",
+                "  §7- Đạn Khí Nén (15%, CD: 6s): Nổ AoE (Phạm vi 3-4 Block),",
+                "  §7  gây §c140% ST§7, đẩy lùi và hất tung kẻ địch.",
                 "",
-                "§d[Hiệu ứng Cộng Hưởng]",
-                "§f- §b+12% §fTốc độ di chuyển",
-                "§f- §a+10% §fKháng hiệu ứng bất lợi"
+                "§6[Dung hợp - Đại Tinh Linh Gió]",
+                "  §7- Đạn 3 Tia: Bắn tối đa 3 mục tiêu (15 Block), §c70% ST/tia§7.",
+                "  §7- Quả Cầu Khí Nén (20%, CD: 6s): Gây §c140% ST §7(Phạm vi 6 Block),",
+                "  §7  hút mục tiêu 1.5s rồi nổ văng gây §c120% ST§7.",
+                "  §7- Tia Năng Lượng (CD: 15s, tốn 10% máu): Gồng 2s,",
+                "  §7  bắn tia nổ AoE (Phạm vi 3 Block), gây §c300% ST§7.",
+                "",
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §b+12% §fTốc độ di chuyển",
+                "  §f- §a+10% §fKháng hiệu ứng bất lợi"
         );
     }
 

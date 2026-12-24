@@ -3,8 +3,12 @@ package vn.minecraft.rPGCore.skills.summoner.pets;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.block.BlockFace;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
@@ -12,7 +16,6 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
-import vn.minecraft.rPGCore.player.RPGPlayer;
 
 public class FireSpiritProfile implements IPetProfile {
 
@@ -53,30 +56,33 @@ public class FireSpiritProfile implements IPetProfile {
             pet.setHealth(baseHp);
         }
 
-        pet.setMetadata("Summoner_Pet", new FixedMetadataValue(RPGCore.getInstance(), owner.getUniqueId().toString()));
-        pet.setMetadata("Pet_Type", new FixedMetadataValue(RPGCore.getInstance(), getId()));
+        RPGCore plugin = RPGCore.getInstance();
+        pet.setMetadata("Summoner_Pet", new FixedMetadataValue(plugin, owner.getUniqueId().toString()));
+        pet.setMetadata("Pet_Type", new FixedMetadataValue(plugin, getId()));
 
         pet.getWorld().spawnParticle(Particle.FLAME, pet.getLocation(), 40, 0.5, 1.0, 0.5, 0.05);
         pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.0f, 0.5f);
 
-        RPGPlayer rpgOwner = RPGCore.getInstance().getPlayerManager().getRPGPlayer(owner.getUniqueId());
-
-        // ==========================================
-        // NÃO BỘ TÂN TIẾN CỦA TINH LINH LỬA
-        // ==========================================
         new BukkitRunnable() {
-            int attackCooldown = 0; // Cooldown cho đòn bắn 3 tia
-            int aoeCooldown = 80;   // Cooldown cho đòn nổ xung quanh (4 giây = 80 tick)
+            int attackCooldown = 0; // Cooldown đạn 3 tia (2s = 40 ticks)
+            int aoeCooldown = 80;   // Cooldown nổ xung quanh (4s = 80 ticks)
 
             @Override
             public void run() {
-                if (!pet.isValid() || pet.isDead() || !owner.isOnline() || rpgOwner == null) {
+                if (!pet.isValid() || pet.isDead() || !owner.isOnline()) {
                     this.cancel();
                     return;
                 }
 
+                if (owner.isDead()) {
+                    if (pet instanceof Mob mob) {
+                        mob.setTarget(null);
+                    }
+                    return;
+                }
+
                 // 1. Kìm chân xuống đất
-                if (!pet.isOnGround() && pet.getLocation().getBlock().getRelative(org.bukkit.block.BlockFace.DOWN).getType().isAir()) {
+                if (!pet.isOnGround() && pet.getLocation().getBlock().getRelative(BlockFace.DOWN).getType().isAir()) {
                     pet.setVelocity(pet.getVelocity().setY(-0.3));
                 }
 
@@ -84,15 +90,14 @@ public class FireSpiritProfile implements IPetProfile {
                     pet.getWorld().spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, pet.getLocation().add(0, 0.5, 0), 1, 0.2, 0.2, 0.2, 0);
                 }
 
-                // 2. KỸ NĂNG: THIÊU ĐỐT XUNG QUANH (Mỗi 4 giây / 80 tick)
+                // 2. KỸ NĂNG: THIÊU ĐỐT XUNG QUANH (Mỗi 4s / 80 tick)
                 if (aoeCooldown > 0) {
                     aoeCooldown--;
                 } else {
-                    aoeCooldown = 80; // Reset 4 giây
+                    aoeCooldown = 80;
                     pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_AMBIENT, 1.5f, 0.5f);
                     pet.getWorld().playSound(pet.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 1.0f, 0.8f);
 
-                    // Vẽ vòng tròn lửa bán kính R=3
                     for (int i = 0; i < 360; i += 15) {
                         double angle = Math.toRadians(i);
                         double x = Math.cos(angle) * 3.0;
@@ -101,66 +106,51 @@ public class FireSpiritProfile implements IPetProfile {
                         pet.getWorld().spawnParticle(Particle.LAVA, pet.getLocation().add(x, 0.2, z), 1, 0, 0, 0, 0);
                     }
 
-                    // Gây 50% Sát thương và Cháy cho kẻ địch lọt vào vòng
-                    for (org.bukkit.entity.Entity e : pet.getNearbyEntities(3.0, 3.0, 3.0)) {
-                        if (e instanceof LivingEntity && !e.isDead() && e.isValid()) {
-                            LivingEntity hitTarget = (LivingEntity) e;
-                            if (CombatManager.canTarget(owner, hitTarget)) {
-                                // Tính tổng sát thương chuẩn của Pet, sau đó cắt lấy 50%
-                                double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, hitTarget, 0);
-                                double finalAoeDmg = baseDmg * 0.50;
-
-                                owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                                CombatManager.applySkillDamage(owner, hitTarget, finalAoeDmg);
-                                owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-
-                                hitTarget.setFireTicks(60); // Gây cháy 3 giây
-                            }
+                    for (Entity e : pet.getNearbyEntities(3.0, 3.0, 3.0)) {
+                        if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
+                        if (CombatManager.canTarget(owner, hitTarget)) {
+                            SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.50, true);
+                            hitTarget.setFireTicks(60); // Gây cháy 3 giây
                         }
                     }
                 }
 
-                // 3. KỸ NĂNG: BẮN ĐẠN 3 TIA CHÙM (Mỗi 2 giây / 40 tick)
+                // 3. KỸ NĂNG: BẮN ĐẠN 3 TIA CHÙM (Mỗi 2s / 40 tick)
                 if (attackCooldown > 0) {
                     attackCooldown--;
-                } else {
-                    LivingEntity targetToShoot = SummonPetManager.getSmartTarget(owner);
-
-                    if (targetToShoot != null) {
-                        // [BỔ SUNG]: THÊM KHỐI CHẶN KHOẢNG CÁCH NÀY VÀO
-                        if (!targetToShoot.getWorld().equals(pet.getWorld()) || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0 || !pet.hasLineOfSight(targetToShoot)) {
-                            return; // Nếu xa quá hoặc bị khuất tường -> Ngừng bắn, chờ chủ tới gần
-                        }
-
-                        pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.2f, 1.5f);
-
-                        Location shootLoc = pet.getLocation().add(0, pet.getHeight() / 2, 0);
-                        Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2, 0);
-
-                        // Vector hướng thẳng vào mục tiêu
-                        Vector centerDir = targetCenter.toVector().subtract(shootLoc.toVector()).normalize().multiply(1.0);
-
-                        // Bẻ vector sang trái 15 độ và phải 15 độ
-                        Vector leftDir = rotateVectorAroundY(centerDir, -15);
-                        Vector rightDir = rotateVectorAroundY(centerDir, 15);
-
-                        // Bắn 3 viên đạn tàng hình (Mỗi viên gây 33% dmg)
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, centerDir);
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, leftDir);
-                        shootCustomFireball(owner, rpgOwner, pet, shootLoc, rightDir);
-
-                        attackCooldown = 40;
-                    }
+                    return;
                 }
+
+                LivingEntity targetToShoot = SummonPetManager.getSmartTarget(owner);
+                if (targetToShoot == null || !targetToShoot.isValid() || targetToShoot.isDead()) {
+                    if (pet instanceof Mob mob) {
+                        mob.setTarget(null);
+                    }
+                    return;
+                }
+
+                if (!targetToShoot.getWorld().equals(pet.getWorld())
+                        || pet.getLocation().distance(targetToShoot.getLocation()) > 25.0
+                        || !pet.hasLineOfSight(targetToShoot)) {
+                    return;
+                }
+
+                Location shootLoc = pet.getLocation().add(0, pet.getHeight() / 2.0, 0);
+                Location targetCenter = targetToShoot.getLocation().add(0, targetToShoot.getHeight() / 2.0, 0);
+                Vector diff = targetCenter.toVector().subtract(shootLoc.toVector());
+                if (diff.lengthSquared() <= 0.0001) return;
+
+                pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 1.2f, 1.5f);
+                Vector centerDir = diff.normalize().multiply(1.0);
+                shootCustomFireball(owner, pet, shootLoc, rotateVectorAroundY(centerDir, -15));
+                shootCustomFireball(owner, pet, shootLoc, centerDir);
+                shootCustomFireball(owner, pet, shootLoc, rotateVectorAroundY(centerDir, 15));
+
+                attackCooldown = 40;
             }
-        }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
+        }.runTaskTimer(plugin, 0L, 1L);
     }
 
-    // ==========================================
-    // HÀM PHỤ LỤC: TOÁN HỌC & ĐẠN ĐẠO
-    // ==========================================
-
-    // Thuật toán xoay Vector theo trục Y để tạo đường đạn hình quạt
     private Vector rotateVectorAroundY(Vector vector, double degrees) {
         double rad = Math.toRadians(degrees);
         double currentX = vector.getX();
@@ -170,54 +160,41 @@ public class FireSpiritProfile implements IPetProfile {
         return new Vector((cosine * currentX - sine * currentZ), vector.getY(), (sine * currentX + cosine * currentZ));
     }
 
-    // Hàm bắn đạn Particle tàng hình (Không dùng SmallFireball của Vanilla để chống lỗi)
-    private void shootCustomFireball(Player owner, RPGPlayer rpgOwner, LivingEntity pet, Location startLoc, Vector dir) {
+    private void shootCustomFireball(Player owner, LivingEntity pet, Location startLoc, Vector dir) {
         new BukkitRunnable() {
-            Location current = startLoc.clone();
+            final Location current = startLoc.clone();
             int ticks = 0;
 
             @Override
             public void run() {
-                if (ticks++ > 30 || !pet.isValid() || !owner.isOnline()) { // Bay tối đa 30 block/tick
+                World world = current.getWorld();
+                if (ticks++ > 30 || world == null || !pet.isValid() || pet.isDead()
+                        || !SummonPetManager.isOwnerReady(owner)
+                        || !world.equals(pet.getWorld()) || !world.equals(owner.getWorld())
+                        || !world.isChunkLoaded(current.getBlockX() >> 4, current.getBlockZ() >> 4)) {
                     this.cancel();
                     return;
                 }
 
-                current.add(dir); // Tiến lên phía trước
+                current.add(dir);
+                world.spawnParticle(Particle.FLAME, current, 3, 0.1, 0.1, 0.1, 0.02);
+                if (ticks % 2 == 0) world.spawnParticle(Particle.SMOKE, current, 1, 0, 0, 0, 0);
 
-                // Hiệu ứng quả cầu lửa bay
-                pet.getWorld().spawnParticle(Particle.FLAME, current, 3, 0.1, 0.1, 0.1, 0.02);
-                if (ticks % 2 == 0) pet.getWorld().spawnParticle(Particle.SMOKE, current, 1, 0, 0, 0, 0);
-
-                // Check va chạm địa hình
                 if (current.getBlock().getType().isSolid()) {
-                    pet.getWorld().spawnParticle(Particle.LAVA, current, 5, 0.1, 0.1, 0.1, 0.1);
+                    world.spawnParticle(Particle.LAVA, current, 5, 0.1, 0.1, 0.1, 0.1);
                     this.cancel();
                     return;
                 }
 
-                // Check va chạm mục tiêu
-                for (org.bukkit.entity.Entity e : pet.getWorld().getNearbyEntities(current, 0.6, 0.6, 0.6)) {
-                    if (e instanceof LivingEntity && !e.isDead() && e.isValid()) {
-                        LivingEntity hitTarget = (LivingEntity) e;
-
-                        if (CombatManager.canTarget(owner, hitTarget)) {
-                            // TÍNH ĐÚNG 33% SÁT THƯƠNG
-                            double baseDmg = CombatManager.calculatePetDamage(owner, rpgOwner, pet, hitTarget, 0);
-                            double finalShotgunDmg = baseDmg * 0.33;
-
-                            owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                            CombatManager.applySkillDamage(owner, hitTarget, finalShotgunDmg);
-                            owner.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
-
-                            // Hiệu ứng trúng đạn và thiêu đốt
-                            hitTarget.setFireTicks(60); // Cháy 3s
-                            pet.getWorld().spawnParticle(Particle.LAVA, current, 10, 0.2, 0.2, 0.2, 0.1);
-                            pet.getWorld().playSound(current, Sound.ITEM_FIRECHARGE_USE, 0.8f, 1.2f);
-
-                            this.cancel();
-                            return; // Hủy viên đạn sau khi găm trúng
-                        }
+                for (Entity e : world.getNearbyEntities(current, 0.6, 0.6, 0.6)) {
+                    if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
+                    if (CombatManager.canTarget(owner, hitTarget)) {
+                        SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.33, true);
+                        hitTarget.setFireTicks(60); // Cháy 3s
+                        world.spawnParticle(Particle.LAVA, current, 10, 0.2, 0.2, 0.2, 0.1);
+                        world.playSound(current, Sound.ITEM_FIRECHARGE_USE, 0.8f, 1.2f);
+                        this.cancel();
+                        return;
                     }
                 }
             }

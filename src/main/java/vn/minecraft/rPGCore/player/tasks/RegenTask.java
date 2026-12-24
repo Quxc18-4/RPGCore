@@ -5,9 +5,11 @@ import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.listeners.FoodListener;
+import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.FoodBuffManager;
 import vn.minecraft.rPGCore.player.PlayerManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
+import vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager;
 import vn.minecraft.rPGCore.ui.BossBarManager;
 
 import java.util.Map;
@@ -52,7 +54,8 @@ public class RegenTask extends BukkitRunnable {
             // ==========================================
             // [MỚI]: HỆ THỐNG XẢ HỒ MÁU (LIFESTEAL POOL DRAINER)
             // ==========================================
-            if (!healingBlocked && player.hasMetadata("Lifesteal_Pool")) {
+            if (!healingBlocked && player.hasMetadata("Lifesteal_Pool")
+                    && !player.getMetadata("Lifesteal_Pool").isEmpty()) {
                 double pool = player.getMetadata("Lifesteal_Pool").get(0).asDouble();
 
                 if (pool > 0) {
@@ -91,7 +94,9 @@ public class RegenTask extends BukkitRunnable {
                     // SHIELD LOGIC: SET VAMPIRIC & REAPER
                     // ==========================================
                     if (excessHealing > 0) {
-                        double currentShield = player.hasMetadata("RPG_Absorption_Shield") ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
+                        double currentShield = (player.hasMetadata("RPG_Absorption_Shield")
+                                && !player.getMetadata("RPG_Absorption_Shield").isEmpty())
+                                ? player.getMetadata("RPG_Absorption_Shield").get(0).asDouble() : 0.0;
                         double shieldToAdd = 0.0;
                         double maxShieldAllowed = 0.0;
 
@@ -124,12 +129,12 @@ public class RegenTask extends BukkitRunnable {
             // ==========================================
             if (!hasFullnessBuff) {
                 if (foodLevel > 10) {
-                    player.setExhaustion(player.getExhaustion() + 0.01f); // Giảm từ 0.2 xuống 0.05
+                    player.setExhaustion(player.getExhaustion() + 0.01f);
                 }
 
                 boolean isHealingNeeded = (player.getHealth() < maxHp) || (currentRes < maxRes);
                 if (isHealingNeeded && foodLevel > 0) {
-                    player.setExhaustion(player.getExhaustion() + 0.05f); // Giảm từ 1.4 xuống 0.2 (Rất chậm)
+                    player.setExhaustion(player.getExhaustion() + 0.05f);
                 }
             }
 
@@ -182,16 +187,18 @@ public class RegenTask extends BukkitRunnable {
             org.bukkit.Location currentLoc = player.getLocation();
             if (rpgPlayer.hasSetBonus("giant", 4)) {
                 String locKey = currentLoc.getWorld().getName() + "_" + currentLoc.getBlockX() + "_" + currentLoc.getBlockY() + "_" + currentLoc.getBlockZ();
-                String lastLocStr = player.hasMetadata("Giant_Last_Loc") ? player.getMetadata("Giant_Last_Loc").get(0).asString() : "";
+                String lastLocStr = (player.hasMetadata("Giant_Last_Loc") && !player.getMetadata("Giant_Last_Loc").isEmpty())
+                        ? player.getMetadata("Giant_Last_Loc").get(0).asString() : "";
 
                 if (locKey.equals(lastLocStr)) {
-                    int standTicks = player.hasMetadata("Giant_Stand_Ticks") ? player.getMetadata("Giant_Stand_Ticks").get(0).asInt() : 0;
+                    int standTicks = (player.hasMetadata("Giant_Stand_Ticks") && !player.getMetadata("Giant_Stand_Ticks").isEmpty())
+                            ? player.getMetadata("Giant_Stand_Ticks").get(0).asInt() : 0;
                     standTicks += 20; // Task chạy mỗi 20 ticks (1s)
                     player.setMetadata("Giant_Stand_Ticks", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), standTicks));
 
                     if (standTicks >= 60) { // Đã đứng yên 3s
-                        double giantBonusRegen = maxHp * 0.02; // Tính ra 2% Máu tối đa
-                        hpRegen += giantBonusRegen;            // [ĐÂY LÀ CHỖ CỘNG VÀO HPREGEN]
+                        double giantBonusRegen = maxHp * 0.02;
+                        hpRegen += giantBonusRegen;
                         player.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, player.getLocation().add(0, 2, 0), 2, 0.3, 0.1, 0.3, 0);
                     }
                 } else {
@@ -215,9 +222,10 @@ public class RegenTask extends BukkitRunnable {
                     shieldTimer = 15; // Reset đồng hồ
                     double shieldAmount = maxHp * (periodicShieldPct / 100.0);
 
-                    double currentShield = player.hasMetadata("RPG_Absorption_Shield") ? player.getMetadata("RPG_Absorption_Shield").getFirst().asDouble() : 0.0;
+                    double currentShield = (player.hasMetadata("RPG_Absorption_Shield")
+                            && !player.getMetadata("RPG_Absorption_Shield").isEmpty())
+                            ? player.getMetadata("RPG_Absorption_Shield").getFirst().asDouble() : 0.0;
 
-                    // Chỉ bơm nếu chưa đủ, và KHÔNG GẮN CỜ HARD SHIELD nữa (Để giáp Trinket tự tan như giáp Vampiric nếu tháo nhẫn)
                     if (currentShield < shieldAmount) {
                         player.setMetadata("RPG_Absorption_Shield", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), Math.max(currentShield, shieldAmount)));
                         player.playSound(player.getLocation(), org.bukkit.Sound.ITEM_ARMOR_EQUIP_GOLD, 0.5f, 1.5f);
@@ -249,10 +257,8 @@ public class RegenTask extends BukkitRunnable {
             // 6.5. CƠ CHẾ ĐỘC QUYỀN CỦA NỘ KHÍ (RAGE)
             // ==========================================
             if (rpgPlayer.getCurrentClass() != null && rpgPlayer.getCurrentClass().getResourceType() == vn.minecraft.rPGCore.classes.ResourceType.RAGE) {
-                // Khóa van: Không cho tự hồi Nộ từ đồ ăn hay dòng chỉ số "Hồi Năng lượng"
                 resourceRegen = 0.0;
 
-                // [YÊU CẦU MỚI]: Hồi 1 nộ/giây TRONG combat, không bị tụt ngoài combat
                 if (inCombat && currentRes < maxRes) {
                     resourceRegen = 1.0;
                 }
@@ -270,24 +276,29 @@ public class RegenTask extends BukkitRunnable {
             }
 
             // ==========================================
-            // [ĐÃ DỜI RA NGOÀI]: MÁY QUÉT GIÁP ẢO CHUẨN V2 (GLOBAL CAP 100%)
-            // Chạy mỗi tick cho mọi người chơi, kể cả khi không có Lifesteal_Pool
+            // MÁY QUÉT GIÁP ẢO CHUẨN V2 (GLOBAL CAP 100%) + ĐỒNG BỘ Light_Shield_Amount
             // ==========================================
-            if (!player.isDead() && player.hasMetadata("RPG_Absorption_Shield")) {
+            if (!player.isDead() && player.hasMetadata("RPG_Absorption_Shield")
+                    && !player.getMetadata("RPG_Absorption_Shield").isEmpty()) {
                 double currentShield = player.getMetadata("RPG_Absorption_Shield").get(0).asDouble();
 
                 // 1. NGƯỜI GÁC CỔNG: ÉP TRẦN TOÀN SERVER (100% MAX HP)
                 double absoluteMaxShield = maxHp * 1.0;
                 if (currentShield > absoluteMaxShield) {
+                    double cappedLoss = currentShield - absoluteMaxShield;
                     currentShield = absoluteMaxShield;
                     player.setMetadata("RPG_Absorption_Shield", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), currentShield));
+                    CombatManager.syncLightShieldAfterReduction(player, cappedLoss, currentShield);
                 }
 
                 // 2. CƠ CHẾ TAN BIẾN (CHỈ ÁP DỤNG CHO GIÁP MỀM)
                 if (!inCombat && currentShield > 0 && !player.hasMetadata("Hard_Shield_Active")) {
                     double decayAmount = maxHp * 0.05;
-                    currentShield = Math.max(0.0, currentShield - decayAmount);
+                    double nextShield = Math.max(0.0, currentShield - decayAmount);
+                    double actualDecay = currentShield - nextShield;
+                    currentShield = nextShield;
                     player.setMetadata("RPG_Absorption_Shield", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), currentShield));
+                    CombatManager.syncLightShieldAfterReduction(player, actualDecay, currentShield);
                 }
 
                 // 3. RENDER TIM VÀNG CHUẨN (100% MAX HP = 10 TIM VÀNG)
@@ -298,17 +309,22 @@ public class RegenTask extends BukkitRunnable {
                                 Integer.MAX_VALUE, 4, false, false, false));
                     }
 
-                    // Tỉ lệ chuẩn 100% Máu: (currentShield / maxHp) * 20.0
                     double uiAbsorptionAmount = (currentShield / maxHp) * 20.0;
                     player.setAbsorptionAmount(Math.max(1.0, Math.min(20.0, uiAbsorptionAmount)));
                 } else {
                     player.removeMetadata("RPG_Absorption_Shield", RPGCore.getInstance());
+                    CombatManager.syncLightShieldAfterReduction(player, 0.0, 0.0);
                     player.setAbsorptionAmount(0.0);
                     player.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
                 }
+            } else if (player.hasMetadata("Light_Shield_Amount")) {
+                player.removeMetadata("Light_Shield_Amount", RPGCore.getInstance());
             }
 
             bossBarManager.updateBars(player, rpgPlayer);
         }
+
+        // Rút chung Pet_Lifesteal_Pool cho toàn bộ thú đang giữ pool (1 lần/giây)
+        SummonPetManager.drainAllPetLifeStealPools();
     }
 }

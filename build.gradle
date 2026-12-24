@@ -1,8 +1,9 @@
 plugins {
     id 'java'
+    id 'io.papermc.paperweight.userdev' version '2.0.0-beta.19' // Nếu lệch bản Gradle, xem tag 2.0.0-beta.x mới nhất trên PaperMC Docs
     id("xyz.jpenilla.run-paper") version "2.3.1"
-    // Thêm Shadow plugin để hỗ trợ build các thư viện 'implementation'
-    id 'com.github.johnrengelman.shadow' version '8.1.1'
+    // Nên nâng từ johnrengelman.shadow:8.1.1 lên fork mới nếu Gradle/Java 21 báo lỗi tương thích
+    id 'com.gradleup.shadow' version '8.3.6'
 }
 
 group = 'vn.minecraft'
@@ -24,15 +25,21 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
+    // Thay compileOnly paper-api bằng paperDevBundle (đã kèm sẵn paper-api + NMS + CraftBukkit)
+    paperweightDevelopmentBundle("io.papermc.paper:dev-bundle:1.21.11-R0.1-SNAPSHOT")
+
     compileOnly 'io.lumine:Mythic-Dist:5.11.2'
     // Khai báo bộ API gốc của WorldEdit để IDE hết báo lỗi đỏ
     compileOnly 'com.sk89q.worldedit:worldedit-core:7.3.0'
     compileOnly 'com.sk89q.worldedit:worldedit-bukkit:7.3.0'
 
     // Khai báo FAWE
-    compileOnly 'com.fastasyncworldedit:FastAsyncWorldEdit-Core:2.11.2'
-    compileOnly 'com.fastasyncworldedit:FastAsyncWorldEdit-Bukkit:2.11.2'
+    compileOnly('com.fastasyncworldedit:FastAsyncWorldEdit-Core:2.11.2') {
+        exclude group: 'org.lz4', module: 'lz4-java'
+    }
+    compileOnly('com.fastasyncworldedit:FastAsyncWorldEdit-Bukkit:2.11.2') {
+        exclude group: 'org.lz4', module: 'lz4-java'
+    }
 
     // --- [MỚI] THƯ VIỆN MONGODB & BẢO MẬT ---
     // Dùng 'implementation' để Gradle gói kèm vào file build cuối cùng

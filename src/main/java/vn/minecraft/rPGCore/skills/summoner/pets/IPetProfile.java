@@ -2,6 +2,7 @@ package vn.minecraft.rPGCore.skills.summoner.pets;
 
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import vn.minecraft.rPGCore.player.RPGPlayer;
 
 public interface IPetProfile {
     String getId(); // Tương ứng với Pet_Type (VD: "AlphaSpiritWolf")
@@ -38,4 +39,21 @@ public interface IPetProfile {
 
     // Tự quản lý hiệu ứng khi chết (Phát nổ, Sấm sét...)
     void onDeath(Player owner, LivingEntity pet);
+
+    /**
+     * Xử lý khi chủ nhân sắp dính đòn chí tử (dùng default để không lỗi các Profile cũ).
+     * Trả về TRUE nếu thú đã cứu mạng chủ nhân.
+     */
+    default boolean onOwnerFatalDamage(Player owner, RPGPlayer rpgOwner, LivingEntity pet,
+                                       org.bukkit.event.entity.EntityDamageEvent event) {
+        return false;
+    }
+
+    /**
+     * Dọn dẹp trạng thái tạm thời gắn với thú khi chủ nhân thực sự tử vong.
+     */
+    default void onOwnerDeath(Player owner, RPGPlayer rpgOwner, LivingEntity pet) {}
+    default String getNameColor() {
+        return "§f";
+    }
 }

@@ -17,6 +17,11 @@ public interface ISkill {
     double getManaCost(int level);
     long getCooldown(int level);  // Trả về Milliseconds
 
+    /**
+     * Hook dọn dẹp tài nguyên khi server tắt (mặc định rỗng để tương thích mọi skill cũ).
+     */
+    default void onServerDisable() {}
+
     // ==========================================
     // [MỚI THÊM]: HÀM TỰ ĐỘNG TÍNH TOÁN COOLDOWN THỰC TẾ
     // ==========================================

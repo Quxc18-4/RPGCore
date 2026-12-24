@@ -73,10 +73,10 @@ public class SummonFireSpiritSkill implements ISkill {
 
     @Override
     public List<String> getDescription(int level) {
-        // Đồng bộ công thức từ FireSpiritProfile
-        double flatDamage = 15.0 + (level * 2.0);
+        int maxHp = 500 + (level * 80);
+        int flatDamage = 15 + (level * 2);
         double scaling = 0.5 + (level * 0.05);
-        int scalePercent = (int) (scaling * 100);
+        int scalePercent = (int) Math.round(scaling * 100);
 
         return Arrays.asList(
                 "§7Triệu hồi một Tinh Linh Lửa đúc kết từ",
@@ -85,13 +85,24 @@ public class SummonFireSpiritSkill implements ISkill {
                 "§8▪ §fHệ phái: §6Pháp Sư (Caster)",
                 "§8▪ §fThuộc tính: §cHỏa (Fire)",
                 "",
-                "§e[Chỉ số Kế thừa]",
-                "§f- Đạn Lửa: §c" + flatDamage + " §f(+§e" + scalePercent + "% ST Vũ khí§f)",
-                "§f- Thiêu Đốt: §c75 ST/giây §f(Hiệu ứng Vanilla)",
+                "§e[Triệu hồi - Tinh Linh Lửa]",
+                "  §7- Máu cơ bản: §a" + maxHp + " §8| §7ST: §c" + flatDamage + " §7(+§e" + scalePercent + "% ST vũ khí§7)",
+                "  §7- Đạn 3 Tia Chùm (CD: 2s): Bắn tầm xa hình quạt,",
+                "  §7  mỗi tia gây §c33% ST §7và thiêu đốt 3s.",
+                "  §7- Thiêu Đốt Xung Quanh (CD: 4s): Phạm vi 3 Block,",
+                "  §7  gây §c50% ST §7và thiêu đốt 3s.",
                 "",
-                "§d[Hiệu ứng Cộng Hưởng]",
-                "§f- §b+5% §fXuyên giáp phép",
-                "§f- §6+15% §fTỉ lệ đòn đánh gây Thiêu Đốt"
+                "§6[Dung hợp - Đại Tinh Linh Lửa]",
+                "  §7- Đạn 5 Tia Chùm (CD: 2s): Bắn tầm xa hình quạt,",
+                "  §7  mỗi tia gây §c25% ST §7và thiêu đốt 3s.",
+                "  §7- Hào Quang Luyện Ngục (CD: 3s): Phạm vi 5 Block,",
+                "  §7  gây §c50% ST §7và thiêu đốt 4s.",
+                "  §7- Thiên Thạch (CD: 15s): Giáng xuống từ trên trời,",
+                "  §7  nổ (Phạm vi 4 Block), §c160% ST §7và thiêu đốt 5s.",
+                "",
+                "§d[Nội tại - Hiệu ứng cộng hưởng]",
+                "  §f- §b+5% §fXuyên giáp phép",
+                "  §f- §6+15% §fTỉ lệ đòn đánh gây Thiêu Đốt"
         );
     }
 
