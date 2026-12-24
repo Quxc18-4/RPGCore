@@ -218,7 +218,7 @@ public class SummonerClass extends RPGClass {
     public boolean onLeftClick(Player player, RPGPlayer rpgPlayer, ItemStack weapon) {
         if (DragonSummonUltimateSkill.isMountedOnDragon(player)) {
             player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
-                    net.md_5.bungee.api.chat.TextComponent.fromLegacyText("§6[Long Đế] §7Đang cưỡi — chỉ di chuyển, bấm §eShift §7để xuống!"));
+                    net.md_5.bungee.api.chat.TextComponent.fromLegacyText("§6[Long Vương] §7Đang cưỡi — chỉ di chuyển, bấm §eShift §7để xuống!"));
             return false;
         }
         if (player.hasMetadata("Summoner_Whip_Cooldown")) return false;
@@ -776,7 +776,7 @@ public class SummonerClass extends RPGClass {
             owner.setCurrentResource(Math.max(0.0, refundAmount));
             Player bukkitOwner = owner.getBukkitPlayer();
             if (bukkitOwner != null && bukkitOwner.isOnline()) {
-                bukkitOwner.sendMessage("§6§l[!] §fLục Nguyên Long Đế đã tan biến. Hoàn trả §b"
+                bukkitOwner.sendMessage("§6§l[!] §fThượng Cổ Long Vương đã tan biến. Hoàn trả §b"
                         + (int) Math.max(0.0, refundAmount) + " Mana§f!");
             }
         }
