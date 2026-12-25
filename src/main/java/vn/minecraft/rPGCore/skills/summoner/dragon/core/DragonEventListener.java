@@ -45,6 +45,11 @@ public class DragonEventListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCombust(EntityCombustEvent e) {
+        if (isOurDragon(e.getEntity())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChangeBlock(EntityChangeBlockEvent e) {
         if (isOurDragon(e.getEntity())) e.setCancelled(true);
     }

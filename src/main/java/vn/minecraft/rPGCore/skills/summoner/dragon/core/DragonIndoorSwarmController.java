@@ -1,15 +1,19 @@
 package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 
+import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Phantom;
+import org.bukkit.entity.Player;
+import org.bukkit.scoreboard.Scoreboard;
+import org.bukkit.scoreboard.Team;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.DragonState;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.ElemKind;
 import vn.minecraft.rPGCore.skills.summoner.dragon.elements.*;
-import vn.minecraft.rPGCore.skills.summoner.dragon.nms.PuppetEnderDragon;
 import vn.minecraft.rPGCore.skills.summoner.pets.ElementalDragonProfile.DragonElement;
 import vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager;
 
@@ -18,7 +22,7 @@ import java.util.*;
 public class DragonIndoorSwarmController {
 
     private static final class MiniAgent {
-        final PuppetEnderDragon dragon;
+        final Phantom phantom;
         final DragonElement fixedElement;
         Location pos;
         Vector vel;
@@ -26,8 +30,8 @@ public class DragonIndoorSwarmController {
         int roamTimer;
         final double speedScale;
 
-        MiniAgent(PuppetEnderDragon dragon, DragonElement fixedElement, Location startPos, Random rng) {
-            this.dragon = dragon;
+        MiniAgent(Phantom phantom, DragonElement fixedElement, Location startPos, Random rng) {
+            this.phantom = phantom;
             this.fixedElement = fixedElement;
             this.pos = startPos.clone();
             this.vel = new Vector(
@@ -73,36 +77,45 @@ public class DragonIndoorSwarmController {
 
     private void syncMiniRoster(DragonSession s) {
         World w = s.world();
-        List<PuppetEnderDragon> minis = s.miniDragons();
+        List<Phantom> minis = s.miniPhantoms();
         Set<UUID> aliveIds = new HashSet<>(minis.size());
         Random rng = s.rng();
 
-        for (PuppetEnderDragon m : minis) {
-            UUID id = m.getBukkitDragon().getUniqueId();
+        for (Phantom p : minis) {
+            if (p == null || !p.isValid() || p.isDead()) continue;
+            UUID id = p.getUniqueId();
             aliveIds.add(id);
             if (!agents.containsKey(id)) {
-                Location start = m.getBukkitDragon().getLocation();
+                Location start = p.getLocation();
                 if (start.getWorld() == null || !start.getWorld().equals(w)) {
                     start = s.owner().getLocation().clone().add(randomSphereOffset(rng, 0.6, 1.8, 1.8, 3.0));
                 }
                 DragonElement fixedElem = drawNextFixedElement(rng);
-                agents.put(id, new MiniAgent(m, fixedElem, start, rng));
+                agents.put(id, new MiniAgent(p, fixedElem, start, rng));
+                applyGlowTeamColor(s.owner(), p, fixedElem);
             }
         }
-        agents.keySet().removeIf(id -> !aliveIds.contains(id));
+
+        agents.entrySet().removeIf(entry -> {
+            if (!aliveIds.contains(entry.getKey())) {
+                removeGlowTeamEntry(s.owner(), entry.getValue());
+                return true;
+            }
+            return false;
+        });
     }
 
     public void tick(DragonSession s, IDragonElementSkill activeSkill) {
         World w = s.world();
-        List<PuppetEnderDragon> minis = s.miniDragons();
-        int count = minis.size();
-        if (count == 0) {
-            agents.clear();
+        List<Phantom> minis = s.miniPhantoms();
+        if (minis.isEmpty()) {
+            cleanup(s.owner());
             return;
         }
         syncMiniRoster(s);
         List<MiniAgent> activeList = new ArrayList<>(agents.values());
         if (activeList.isEmpty()) return;
+        int count = activeList.size();
 
         // Rồng con cố định hệ: bỏ qua hoàn toàn pha nghỉ 5s chuyển nguyên tố
         if (s.getState() == DragonState.ELEMENT_SHIFT) {
@@ -116,11 +129,11 @@ public class DragonIndoorSwarmController {
             case SUMMON_ARRIVAL -> {
                 arrivalTicks++;
                 Location ownerLoc = s.owner().getLocation();
-                for (int i = 0; i < activeList.size(); i++) {
+                for (int i = 0; i < count; i++) {
                     MiniAgent a = activeList.get(i);
                     Location goal = ownerLoc.clone().add(a.roamOffset);
                     stepFreeFlight(s, a, activeList, goal, ownerLoc, 0.34, null, i);
-                    s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 1.15f, 1, 0.1, 0.1, 0.1);
+                    s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 1.0f, 1, 0.1, 0.1, 0.1);
                 }
                 if (arrivalTicks >= DragonConfig.ARRIVAL_TICKS_INDOOR) {
                     lastIndoorSubBaMs = System.currentTimeMillis();
@@ -130,12 +143,12 @@ public class DragonIndoorSwarmController {
             case SKILL_APPROACH, SKILL_WINDUP_TURN -> {
                 int wt = s.incSkillWindupTicks();
                 Location targetCenter = s.skillTargetCenter();
-                for (int i = 0; i < activeList.size(); i++) {
+                for (int i = 0; i < count; i++) {
                     MiniAgent a = activeList.get(i);
                     refreshRoamIfNeeded(a, s.rng(), 1.8, 4.6, 2.2, 4.2);
                     Location goal = targetCenter.clone().add(a.roamOffset);
                     stepFreeFlight(s, a, activeList, goal, targetCenter, 0.40, targetCenter.clone().add(0, 1.0, 0), i);
-                    s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 1.2f, 1, 0.08, 0.08, 0.08);
+                    s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 1.1f, 1, 0.08, 0.08, 0.08);
                 }
                 if (wt % 2 == 0) s.vfx().spawnTelegraphSpiral(w, targetCenter, 5.0, s.elem(), wt);
                 if (wt >= 12) s.enterSkillExecute();
@@ -143,14 +156,14 @@ public class DragonIndoorSwarmController {
             case SKILL_EXECUTE -> {
                 int et = s.incSkillExecTicks();
                 Location targetCenter = s.skillTargetCenter();
-                for (int i = 0; i < activeList.size(); i++) {
+                for (int i = 0; i < count; i++) {
                     MiniAgent a = activeList.get(i);
                     refreshRoamIfNeeded(a, s.rng(), 2.2, 5.2, 2.0, 4.5);
                     Location goal = targetCenter.clone().add(a.roamOffset);
                     stepFreeFlight(s, a, activeList, goal, targetCenter, 0.36, targetCenter.clone().add(0, 1.0, 0), i);
                 }
                 if (et == 1) {
-                    double countScale = 1.0 / Math.max(1, activeList.size());
+                    double countScale = 1.0 / Math.max(1, count);
                     boolean usedSingle = false;
                     for (MiniAgent a : activeList) {
                         IDragonElementSkill ownSkill = singleSkillMap.get(DragonConfig.resolveKind(a.fixedElement));
@@ -159,7 +172,6 @@ public class DragonIndoorSwarmController {
                             usedSingle = true;
                         }
                     }
-                    // Fallback an toàn: nếu 6 file *ElementSkill chưa dán executeIndoorSingle -> chỉ gọi 1 lần
                     if (!usedSingle && !fallbackSkillFired && activeSkill != null) {
                         fallbackSkillFired = true;
                         activeSkill.executeIndoor(s);
@@ -178,7 +190,7 @@ public class DragonIndoorSwarmController {
                 Location ownerLoc = s.owner().getLocation();
                 List<LivingEntity> stack = inCombat ? s.combat().getStackedTargets(s.owner(), DragonConfig.MAX_SBA_TARGETS) : Collections.emptyList();
 
-                for (int i = 0; i < activeList.size(); i++) {
+                for (int i = 0; i < count; i++) {
                     MiniAgent a = activeList.get(i);
                     LivingEntity focus = !stack.isEmpty() ? stack.get(i % stack.size()) : smart;
                     boolean hasFocus = (focus != null && focus.isValid() && !focus.isDead() && focus.getWorld().equals(w));
@@ -211,7 +223,7 @@ public class DragonIndoorSwarmController {
                     lastIndoorSubBaMs = now;
                     double perImp = (s.getBaImpactMult() * s.indoorSwarmMult() * 0.85) / count;
                     double perPool = (s.getBaPoolMult() * s.indoorSwarmMult()) / count;
-                    for (int i = 0; i < activeList.size(); i++) {
+                    for (int i = 0; i < count; i++) {
                         MiniAgent a = activeList.get(i);
                         LivingEntity t = stack.get(i % stack.size());
                         s.combat().fireBreathProjectile(s, a.pos.clone(),
@@ -225,7 +237,7 @@ public class DragonIndoorSwarmController {
                     s.consumeBaShot(0);
                     double perImp = (s.getBaImpactMult() * s.indoorSwarmMult()) / count;
                     double perPool = (s.getBaPoolMult() * s.indoorSwarmMult()) / count;
-                    for (int i = 0; i < activeList.size(); i++) {
+                    for (int i = 0; i < count; i++) {
                         MiniAgent a = activeList.get(i);
                         LivingEntity t = !stack.isEmpty() ? stack.get(i % stack.size()) : smart;
                         s.combat().fireBreathProjectile(s, a.pos.clone(),
@@ -236,6 +248,16 @@ public class DragonIndoorSwarmController {
         }
     }
 
+    public void cleanup(Player owner) {
+        if (owner != null && !agents.isEmpty()) {
+            for (MiniAgent a : agents.values()) {
+                removeGlowTeamEntry(owner, a);
+            }
+        }
+        agents.clear();
+        elementBag.clear();
+    }
+
     private void stepFreeFlight(DragonSession s, MiniAgent a, List<MiniAgent> all, Location goal,
                                 Location leashAnchor, double baseMaxSpeed, Location lookAt, int index) {
         World w = s.world();
@@ -244,7 +266,6 @@ public class DragonIndoorSwarmController {
             a.vel.zero();
         }
 
-        // 1. Lực hướng tới điểm bay tự do
         Vector toGoal = goal.toVector().subtract(a.pos.toVector());
         if (toGoal.lengthSquared() > 1e-4) {
             toGoal.normalize().multiply(0.065 * a.speedScale);
@@ -252,14 +273,11 @@ public class DragonIndoorSwarmController {
             toGoal.zero();
         }
 
-        // 2. Lực kéo nhẹ nếu bay quá xa chủ/mục tiêu (chống lạc khỏi hang)
         Vector toLeash = leashAnchor.toVector().subtract(a.pos.toVector());
-        double leashDistSq = toLeash.lengthSquared();
-        if (leashDistSq > 9.0 * 9.0) {
+        if (toLeash.lengthSquared() > 9.0 * 9.0) {
             toGoal.add(toLeash.normalize().multiply(0.22));
         }
 
-        // 3. Lực tách đàn (boids separation) để không chồng cục
         Vector sep = new Vector();
         for (MiniAgent other : all) {
             if (other == a || other.pos.getWorld() == null || !other.pos.getWorld().equals(w)) continue;
@@ -284,7 +302,6 @@ public class DragonIndoorSwarmController {
         next.setY(Math.max(gY + 1.0, Math.min(ceilY, next.getY())));
 
         if (w.getBlockAt(next).getType().isSolid()) {
-            // Đụng tường -> bẻ lái về phía chủ/mục tiêu
             Vector recover = leashAnchor.clone().add(0, 2.0, 0).toVector().subtract(a.pos.toVector());
             if (recover.lengthSquared() > 1e-4) {
                 a.vel = recover.normalize().multiply(0.18);
@@ -296,20 +313,66 @@ public class DragonIndoorSwarmController {
         }
 
         a.pos = next;
-        Vector faceDir;
-        if (lookAt != null && lookAt.getWorld() != null && lookAt.getWorld().equals(w)) {
-            faceDir = lookAt.toVector().subtract(a.pos.toVector());
-        } else {
-            faceDir = a.vel.clone();
-        }
+        Vector faceDir = (lookAt != null && lookAt.getWorld() != null && lookAt.getWorld().equals(w))
+                ? lookAt.toVector().subtract(a.pos.toVector())
+                : a.vel.clone();
         if (faceDir.lengthSquared() < 1e-6) faceDir = new Vector(0, 0, 1);
 
-        float[] yp = s.flight().rawDragonYawPitch(faceDir);
-        a.dragon.applyPose(a.pos.getX(), a.pos.getY(), a.pos.getZ(), yp[0], yp[1]);
+        float[] yp = mobYawPitch(faceDir);
+        Location tpLoc = a.pos.clone();
+        tpLoc.setYaw(yp[0]);
+        tpLoc.setPitch(yp[1]);
+        a.phantom.teleport(tpLoc);
 
         if (s.getElapsedTicks() % 3 == index % 3) {
-            s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 1.05f, 1, 0.08, 0.08, 0.08);
+            s.vfx().spawnDust(w, a.pos, DragonConfig.primaryColor(a.fixedElement), 0.95f, 1, 0.08, 0.08, 0.08);
         }
+    }
+
+    // Hướng chuẩn cho mob thường (Phantom không bị đảo 180° như EnderDragon)
+    private static float[] mobYawPitch(Vector dir) {
+        double x = dir.getX(), y = dir.getY(), z = dir.getZ();
+        double horiz = Math.sqrt(x * x + z * z);
+        float yaw = (float) Math.toDegrees(Math.atan2(-x, z));
+        float pitch = (float) -Math.toDegrees(Math.atan2(y, Math.max(1e-6, horiz)));
+        return new float[]{yaw, pitch};
+    }
+
+    private void applyGlowTeamColor(Player owner, Phantom phantom, DragonElement elem) {
+        try {
+            Scoreboard sb = owner.getScoreboard();
+            if (sb == null) return;
+            String teamName = "rpg_dm_" + DragonConfig.resolveKind(elem).name();
+            Team team = sb.getTeam(teamName);
+            if (team == null) {
+                team = sb.registerNewTeam(teamName);
+                team.setColor(elementGlowColor(elem));
+            }
+            team.addEntry(phantom.getUniqueId().toString());
+        } catch (Exception ignored) {
+            // Fallback an toàn: vẫn giữ viền sáng trắng + hạt màu hệ nếu scoreboard khóa sửa team
+        }
+    }
+
+    private void removeGlowTeamEntry(Player owner, MiniAgent agent) {
+        try {
+            Scoreboard sb = owner.getScoreboard();
+            if (sb == null) return;
+            String teamName = "rpg_dm_" + DragonConfig.resolveKind(agent.fixedElement).name();
+            Team team = sb.getTeam(teamName);
+            if (team != null) team.removeEntry(agent.phantom.getUniqueId().toString());
+        } catch (Exception ignored) {}
+    }
+
+    private static ChatColor elementGlowColor(DragonElement elem) {
+        return switch (DragonConfig.resolveKind(elem)) {
+            case FIRE -> ChatColor.RED;
+            case ICE -> ChatColor.AQUA;
+            case WIND -> ChatColor.WHITE;
+            case EARTH -> ChatColor.GOLD;
+            case SPIRIT -> ChatColor.LIGHT_PURPLE;
+            case LIGHT -> ChatColor.YELLOW;
+        };
     }
 
     private void refreshRoamIfNeeded(MiniAgent a, Random rng, double minR, double maxR, double minY, double maxY) {

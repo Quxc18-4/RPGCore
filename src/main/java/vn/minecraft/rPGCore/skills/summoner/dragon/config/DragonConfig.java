@@ -55,8 +55,9 @@ public final class DragonConfig {
     public static final double COMBAT_MOVE_SPEED_BONUS = 15.0;
     public static final double MOUNTED_DAMAGE_REDUCTION = 0.30;
     public static final int MAX_SBA_TARGETS = 6;
-    // Giảm 10 lần từ 0.22 (= 0.022) bị chặn bởi sàn Attribute.SCALE vanilla (0.0625)
-    public static final double MINI_DRAGON_SCALE = 0.0625;
+    // Cũ: public static final double MINI_DRAGON_SCALE = 0.0625;
+    // Mới: Phantom size=0 rộng cánh ~1.8 block -> 0.55 ≈ 1 block
+    public static final double MINI_DRAGON_SCALE = 0.55;
 
     // Rotation ngoài trời: 30s chiến đấu -> 5s chuyển hệ; trong 30s: 2x SubBA (8s) & 2x Special (14s)
     public static final long SUB_BA_CD_MS = 8_000L;

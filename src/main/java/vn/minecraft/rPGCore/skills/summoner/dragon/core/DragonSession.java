@@ -3,9 +3,13 @@ package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Phantom;
 import org.bukkit.entity.Player;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
@@ -64,6 +68,7 @@ public class DragonSession implements DragonContext {
     private UUID lockEntityId;
     private PuppetEnderDragon mainDragon;
     private final List<PuppetEnderDragon> miniDragons = new ArrayList<>();
+    private final List<Phantom> miniPhantoms = new ArrayList<>();
     private final List<BukkitTask> subTasks = new ArrayList<>();
     private final List<Entity> tempEntities = new ArrayList<>();
     private BukkitTask controllerTask;
@@ -174,16 +179,16 @@ public class DragonSession implements DragonContext {
         } else {
             Location rift = base.clone().add(0, 2.6, 0);
             for (int i = 0; i < miniCount; i++) {
-                PuppetEnderDragon m = PuppetEnderDragon.spawn(plugin, rift.clone(), owner.getUniqueId().toString(), DragonConfig.MINI_DRAGON_SCALE);
-                if (m != null) miniDragons.add(m);
+                Phantom m = spawnMiniPhantom(rift.clone());
+                if (m != null) miniPhantoms.add(m);
             }
-            if (miniDragons.isEmpty()) return false;
-            miniCount = miniDragons.size();
+            if (miniPhantoms.isEmpty()) return false;
+            miniCount = miniPhantoms.size();
             recomputeIndoorSwarmMult(miniCount);
-            lockEntityId = miniDragons.get(0).getBukkitDragon().getUniqueId();
+            lockEntityId = miniPhantoms.get(0).getUniqueId();
             w.playSound(base, Sound.ENTITY_ENDER_DRAGON_GROWL, 1.3f, 1.45f);
             vfx.spawnSphereBurst(w, rift, 2.5, 20, DragonConfig.primaryColor(currentElement), 1.6f, currentElement);
-            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §e" + miniDragons.size() + " Ấu Long Lục Nguyên §fđã xuất trận! §8| §fHệ: §eCố định ngẫu nhiên từng con"
+            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §e" + miniPhantoms.size() + " Ấu Long Lục Nguyên §fđã xuất trận! §8| §fHệ: §eCố định ngẫu nhiên từng con"
                     + " §7(" + (maxTicks / 20) + "s • Khóa §b" + (int) lockManaAmount + " Mana§7)");
         }
 
@@ -200,7 +205,7 @@ public class DragonSession implements DragonContext {
      */
     public boolean tryConsumeExtraIndoorMana(double manaSpent) {
         if (!indoorMode || ended || manaSpent <= 0.0) return false;
-        if (miniDragons.size() >= DragonConfig.MAX_MINI_DRAGONS) {
+        if (miniPhantoms.size() >= DragonConfig.MAX_MINI_DRAGONS) {
             indoorSpentManaAccumulator = 0.0;
             return false;
         }
@@ -209,18 +214,16 @@ public class DragonSession implements DragonContext {
         Location spawnLoc = owner.getLocation().clone().add(0, 2.4, 0);
 
         while (indoorSpentManaAccumulator >= DragonConfig.INDOOR_BONUS_MANA_STEP) {
-            if (miniDragons.size() >= DragonConfig.MAX_MINI_DRAGONS) {
+            if (miniPhantoms.size() >= DragonConfig.MAX_MINI_DRAGONS) {
                 indoorSpentManaAccumulator = 0.0;
                 break;
             }
-            PuppetEnderDragon extra = PuppetEnderDragon.spawn(
-                    plugin, spawnLoc.clone(), owner.getUniqueId().toString(), DragonConfig.MINI_DRAGON_SCALE
-            );
+            Phantom extra = spawnMiniPhantom(spawnLoc.clone());
             if (extra == null) break;
 
             indoorSpentManaAccumulator -= DragonConfig.INDOOR_BONUS_MANA_STEP;
-            miniDragons.add(extra);
-            miniCount = miniDragons.size();
+            miniPhantoms.add(extra);
+            miniCount = miniPhantoms.size();
             recomputeIndoorSwarmMult(miniCount);
             maxTicks += DragonConfig.INDOOR_BONUS_DURATION_SECONDS * 20;
             spawnedAny = true;
@@ -236,7 +239,7 @@ public class DragonSession implements DragonContext {
         if (ended || !owner.isOnline() || owner.isDead()) { cleanup(true, true); return; }
 
         boolean badWorld = indoorMode
-                ? (miniDragons.isEmpty() || !miniDragons.get(0).getBukkitDragon().isValid() || !miniDragons.get(0).getBukkitDragon().getWorld().equals(owner.getWorld()))
+                ? (miniPhantoms.isEmpty() || !miniPhantoms.get(0).isValid() || !miniPhantoms.get(0).getWorld().equals(owner.getWorld()))
                 : (mainDragon == null || !mainDragon.getBukkitDragon().isValid() || !mainDragon.getBukkitDragon().getWorld().equals(owner.getWorld()));
         if (badWorld) { cleanup(true, true); return; }
 
@@ -594,10 +597,13 @@ public class DragonSession implements DragonContext {
         tempEntities.clear();
         vfx.clearTrails();
 
+        indoor.cleanup(owner);
         mount.removeSeat();
         if (mainDragon != null && mainDragon.getBukkitDragon().isValid()) mainDragon.getBukkitDragon().remove();
         miniDragons.forEach(m -> { if (m.getBukkitDragon().isValid()) m.getBukkitDragon().remove(); });
         miniDragons.clear();
+        miniPhantoms.forEach(p -> { if (p.isValid()) p.remove(); });
+        miniPhantoms.clear();
 
         ElementalDragonProfile.clearOwnerShield(owner);
         ElementalDragonProfile.cleanupPlayerCache(owner.getUniqueId());
@@ -654,7 +660,7 @@ public class DragonSession implements DragonContext {
     @Override public boolean isEnded() { return ended; }
     @Override public double bombMult() { return bombMult; }
     @Override public double indoorSwarmMult() { return indoorSwarmMult; }
-    @Override public int miniCount() { return indoorMode ? miniDragons.size() : miniCount; }
+    @Override public int miniCount() { return indoorMode ? miniPhantoms.size() : miniCount; }
     @Override public Location currentPos() { return currPos; }
     @Override public Vector currentFwd() { return currFwd; }
     @Override public Location tailTipPos() { return vfx.getLastTailTip(currPos != null ? currPos : owner.getLocation()); }
@@ -665,6 +671,7 @@ public class DragonSession implements DragonContext {
     @Override public Vector skillDir() { return skillDir; }
     @Override public Map<UUID, Integer> skillHitCounter() { return skillHitCounter; }
     @Override public List<PuppetEnderDragon> miniDragons() { return miniDragons; }
+    List<Phantom> miniPhantoms() { return miniPhantoms; }
     @Override public DragonFlightController flight() { return flight; }
     @Override public DragonVfxRenderer vfx() { return vfx; }
     @Override public DragonCombatService combat() { return combat; }
@@ -730,4 +737,29 @@ public class DragonSession implements DragonContext {
     boolean isMainDragon(Entity root) { return mainDragon != null && mainDragon.getBukkitDragon().equals(root); }
     boolean isSeat(Entity e) { return mount.getSeat() != null && mount.getSeat().equals(e); }
     public boolean isMountedState() { return state == DragonState.MOUNTED; }
+
+    private Phantom spawnMiniPhantom(Location loc) {
+        World w = loc.getWorld();
+        if (w == null) return null;
+        Phantom phantom = w.spawn(loc, Phantom.class, p -> {
+            p.setSize(0);
+            p.setAI(false);
+            p.setAware(false);
+            p.setGravity(false);
+            p.setSilent(true);
+            p.setInvulnerable(true);
+            p.setCollidable(false);
+            p.setPersistent(false);
+            p.setRemoveWhenFarAway(false);
+            p.setGlowing(true);
+            p.setFireTicks(0);
+            p.setMetadata(DragonConfig.META_DRAGON_ULT,
+                    new FixedMetadataValue(plugin, owner.getUniqueId().toString()));
+        });
+        AttributeInstance scaleAttr = phantom.getAttribute(Attribute.SCALE);
+        if (scaleAttr != null) {
+            scaleAttr.setBaseValue(Math.max(0.0625, Math.min(16.0, DragonConfig.MINI_DRAGON_SCALE)));
+        }
+        return phantom;
+    }
 }
