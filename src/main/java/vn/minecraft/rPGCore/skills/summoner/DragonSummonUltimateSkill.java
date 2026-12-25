@@ -86,6 +86,8 @@ public class DragonSummonUltimateSkill implements ISkill {
         int poolPct = (int) Math.round(profile.getBaPoolTickMult(level) * 100);
         int bombPct = (int) Math.round(profile.getBombMult(level) * 100);
         int divePct = (int) Math.round(profile.getDiveMult(level) * 100);
+        int rainPct = (int) Math.round(profile.getBombMult(level) * DragonConfig.SHIFT_RAIN_BOLT_BOMB_RATIO * 100);
+        int maxEarlyPct = (int) Math.round(DragonConfig.MAX_EARLY_DETONATE_BONUS * 100);
 
         return Arrays.asList(
                 "§6§o\"Khi bầu trời rực cháy dưới đôi cánh cổ đại, mọi vương quốc đều phải quỳ gối...\"",
@@ -104,16 +106,16 @@ public class DragonSummonUltimateSkill implements ISkill {
                 "§f▪ Liên Xạ (SubBA): §eCD 8s §8(tối đa 2 lần/30s ngoài trời, tối đa 6 mục tiêu Stack)",
                 "",
                 "§b§l❖ 6 CHIÊU THỨC NGUYÊN TỐ ❖",
-                "§7Ngoài trời xoay hệ sau mỗi §a30s chiến đấu §8(5s chuyển hệ)§7; §aSpecial CD 14s §8(max 2/30s)§7.",
-                "§7Trong hang: mỗi rồng con bay tự do và giữ cố định §a1 nguyên tố riêng§7.",
+                "§7Khởi đầu §angẫu nhiên 1 hệ§7; ngoài trời đổi hệ không lặp vòng sau §a30s",
+                "§7(§e7.5s§7 xoắn lên đỉnh vòm trời, tụ lõi nguyên tố xả §e16 tia vòm §c" + rainPct + "% §7ST phép, tối đa §e" + DragonConfig.SHIFT_RAIN_MAX_HITS_PER_TARGET + " hit/mục tiêu§7).",                "§7Trong hang: mỗi rồng con bay tự do và giữ cố định §a1 nguyên tố riêng§7.",
                 "§cHỏa §8(mưa thiên thạch) • §bBăng §8(quật đuôi gai băng) • §fGió §8(xoắn lốc)",
                 "§6Đại Địa §8(sóng chấn địa) • §3Tâm Linh §8(trường lực đẩy lùi) • §eÁnh Sáng §8(thần quang)",
-                "§7Hệ số nền: §c" + bombPct + "% §7ST phép §8(có cân bằng AoE & khống chế).",
+                "§7Hệ số nền: §c" + bombPct + "% §7ST phép §8(Special CD 14s, max 2/30s).",
                 "",
-                "§4§l❖ ĐÒN HỦY DIỆT & TÁI CAST ❖",
+                "§4§l❖ ĐÒN HỦY DIỆT ❖",
                 "§7Trong §a3 giây cuối§7, gầm báo hiệu rồi vút lên trời phát nổ",
                 "§7bán kính §e8 block§7, gây §c" + divePct + "% §7ST phép và khóa cứng §e2 giây§7.",
-                "§7Tái kích hoạt sớm để nổ ngay: §c+2.5% ST §7cho mỗi §e1s còn dư§7.",
+                "§7Tái kích hoạt sớm để nổ ngay: §c+2.5% ST §7cho mỗi §e1s còn dư §8(tối đa +" + maxEarlyPct + "%)§7.",
                 "",
                 "§8▪ Shift+Chuột phải: Gọi hạ / Tiếp tục đánh",
                 "§8▪ Chuột phải khi hạ thấp: Cưỡi (Click dừng/bay, 10 tim = 100% máu rồng, +30% Miễn thương)",

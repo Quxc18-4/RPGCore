@@ -33,12 +33,17 @@ public final class DragonConfig {
         ASCEND_BURST_WARNING
     }
 
+    // Debug AI Brain & góc bay (bật true để đọc log chi tiết trong console & chat chủ)
+    public static final boolean DEBUG_AI_LOG = true;
+    public static final int BRAIN_THINK_INTERVAL_TICKS = 10; // 0.5s / lần ra quyết định
+
     public static final boolean ALLOW_EARLY_DETONATE = true;
+    public static final double EARLY_DETONATE_BONUS_PER_SEC = 0.025; // +2.5% mỗi 1s còn dư
+    public static final double MAX_EARLY_DETONATE_BONUS = 2.00;      // Trần tối đa +200%
+
     public static final double BASE_MANA_REQUIRED = 350.0;
     public static final double OUTDOOR_BONUS_MANA_STEP = 200.0;
     public static final int OUTDOOR_BONUS_SECONDS_PER_STEP = 5;
-    // NOTE: Nếu muốn tổng thời gian outdoor vượt 60s ở Lv3, chỉnh trần này tại đây khi nối DragonSummonUltimateSkill
-    //public static final int MAX_OUTDOOR_BONUS_SECONDS = 30;
 
     // Indoor: cứ mỗi 300 Mana -> +1 rồng con & +5s cho toàn bộ rồng (dừng ở trần 10 con)
     public static final double INDOOR_BONUS_MANA_STEP = 300.0;
@@ -47,7 +52,7 @@ public final class DragonConfig {
 
     public static final int SKY_CHECK_HEIGHT = 16;
     public static final double CRUISE_HEIGHT = 16.5;
-    public static final double ORBIT_RADIUS = 13.5;
+    public static final double ORBIT_RADIUS = 19.0; // Nâng 13.5 -> 19.0 để lượn rộng & xoắn nón rõ nét
     public static final double MOUNT_RANGE = 10.5;
     public static final double MOUNT_SEAT_OFFSET_Y = 2.8;
     public static final double MOUNT_MAX_SPEED = 0.52;
@@ -55,25 +60,58 @@ public final class DragonConfig {
     public static final double COMBAT_MOVE_SPEED_BONUS = 15.0;
     public static final double MOUNTED_DAMAGE_REDUCTION = 0.30;
     public static final int MAX_SBA_TARGETS = 6;
-    // Cũ: public static final double MINI_DRAGON_SCALE = 0.0625;
-    // Mới: Phantom size=0 rộng cánh ~1.8 block -> 0.55 ≈ 1 block
+    // Phantom size=0 rộng cánh ~1.8 block -> 0.55 ≈ 1 block
     public static final double MINI_DRAGON_SCALE = 0.55;
 
-    // Rotation ngoài trời: 30s chiến đấu -> 5s chuyển hệ; trong 30s: 2x SubBA (8s) & 2x Special (14s)
+    // Rotation ngoài trời: 30s chiến đấu -> 8.6s đổi hệ (3.5s xoắn đỏ -> 3.0s hút xa -> 0.5s nâng orb -> 1.6s mưa beam)
     public static final long SUB_BA_CD_MS = 8_000L;
-    public static final int SUB_BA_CD_TICKS = 160;
     public static final int MAX_SUB_BA_PER_ROTATION = 2;
 
-    public static final long SUB_SKILL_CD_MS = 14_000L; // Special skill (giữ tên cũ để tương thích DragonSession)
-    public static final int SPECIAL_SKILL_CD_TICKS = 280;
+    public static final long SUB_SKILL_CD_MS = 14_000L;
     public static final int MAX_SPECIAL_PER_ROTATION = 2;
 
     public static final int ARRIVAL_TICKS_OUTDOOR = 44;
     public static final int ARRIVAL_TICKS_INDOOR = 26;
     public static final int ROTATION_ACTIVE_TICKS = 600; // 30s
-    public static final int ELEMENT_ROTATE_TICKS = 600;  // 30s (alias tương thích ngược)
-    public static final int SHIFT_ANIM_TICKS = 100;      // 5s animation đổi nguyên tố
-    public static final int SHIFT_BURST_TICK = 50;       // Nổ chuyển hệ ở giữa pha (2.5s)
+
+    // Precondition & buffer AI cho ELEMENT_SHIFT
+    public static final int SHIFT_MIN_REMAINING_TICKS = 200; // Còn < 10s -> hủy đổi hệ, giữ form tới khi tự hủy
+    public static final double SHIFT_READY_RADIUS_RATIO = 0.72; // r >= 13.68 block
+    public static final double SHIFT_READY_MIN_HEIGHT = 11.0;
+    public static final int SHIFT_BUFFER_MIN_TICKS = 24; // 1.2s tối thiểu
+    public static final int SHIFT_BUFFER_MAX_TICKS = 60; // 3.0s tối đa
+
+    // Timeline ELEMENT_SHIFT 8.6s = 172 ticks (vẫn < ngưỡng hủy 10.0s)
+    public static final int SHIFT_APPROACH_TICKS = 70;       // 0 -> 3.5s: xoắn đỏ mượt tốc độ đằm
+    public static final int SHIFT_BURST_TICK = 130;          // 3.5 -> 6.5s: 3.0s hút hạt xa vào người
+    public static final int SHIFT_ORB_RISE_END_TICK = 140;   // 6.5 -> 7.0s: 0.5s nâng orb +6 block
+    public static final int SHIFT_ANIM_TICKS = 172;          // 7.0 -> 8.6s: 1.6s bộc phát 1 lượt mưa beam
+
+    public static final double SHIFT_APEX_HEIGHT = 31.0;
+    public static final double SHIFT_ORB_OFFSET_Y = 6.0;
+    public static final double SHIFT_INNER_RADIUS = 5.0;     // Nới 2.6 -> 5.0 để hết gắt cổ ở vòng tâm
+    public static final double SHIFT_CONE_SWEEP_RAD = Math.PI * 1.25; // ~225° gọn và đều lực
+    public static final double SHIFT_CENTER_MAX_PULL = 10.0; // Không kéo tâm xoắn quá xa khỏi orbitCenter
+
+    // Hút hạt xa trong 3.0s (giữ nguyên bản đã ổn)
+    public static final double SHIFT_ABSORB_MIN_RADIUS = 20.0;
+    public static final double SHIFT_ABSORB_MAX_RADIUS = 26.0;
+    public static final int SHIFT_ABSORB_MAX_WISPS = 72;
+
+    // Orb -> Beam bộc phát 1 lượt thành mái vòm mưa đạn
+    public static final int SHIFT_RAIN_BOLT_COUNT = 18;
+    public static final int SHIFT_RAIN_MAX_LAUNCH_JITTER = 4; // Phóng đồng loạt trong 0..0.2s
+    public static final int SHIFT_BOLT_TRAVEL_MIN_TICKS = 10; // 0.5s
+    public static final int SHIFT_BOLT_TRAVEL_MAX_TICKS = 15; // 0.75s (chạm đất rào rào liên hoàn)
+    public static final int SHIFT_BEAM_AFTERGLOW_TICKS = 10;  // 0.5s lưu vệt tán ô rực rỡ
+    public static final double SHIFT_BEAM_ARCH_HEIGHT = 5.5;
+    public static final double SHIFT_RAIN_RADIUS = 10.5;
+    public static final double SHIFT_RAIN_IMPACT_RADIUS = 2.6;
+    public static final double SHIFT_RAIN_BOLT_BOMB_RATIO = 0.25;
+    //public static final int SHIFT_RAIN_MAX_TRACK_PER_ENEMY = 1;
+    public static final int SHIFT_RAIN_MAX_HITS_PER_TARGET = 2;
+    public static final double SHIFT_RAIN_SUBSEQUENT_MULT = 0.50;
+
     public static final int SKILL_APPROACH_TICKS = 20;
     public static final int SKILL_WINDUP_TICKS = 14;
     public static final int REJOIN_ORBIT_TICKS = 14;
@@ -87,7 +125,16 @@ public final class DragonConfig {
     public static final double ASCEND_APEX_HEIGHT = 26.0;
     public static final int TRAIL_HISTORY = 8;
 
-    public static int getBaseDurationSeconds(int level) { return 15 + (level * 5); }
+    // Thời gian tồn tại gốc chưa tính Mana: Lv1 = 30s / Lv2 = 40s / Lv3 = 50s
+    public static int getBaseDurationSeconds(int level) {
+        return switch (level) {
+            case 1 -> 30;
+            case 2 -> 40;
+            case 3 -> 50;
+            default -> (level <= 0) ? 30 : 50;
+        };
+    }
+
     public static int getBaseMiniCount(int level) { return 2 + level; }
     public static double getCombatDamageReduction(int level) { return 0.10 + (level * 0.05); }
 

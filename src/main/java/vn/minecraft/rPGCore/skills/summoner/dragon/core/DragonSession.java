@@ -5,6 +5,8 @@ import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Phantom;
@@ -13,13 +15,17 @@ import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 import vn.minecraft.rPGCore.classes.impl.SummonerClass;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.DragonState;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.ElemKind;
+import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonAction.Type;
 import vn.minecraft.rPGCore.skills.summoner.dragon.elements.DragonElementSkillRegistry;
 import vn.minecraft.rPGCore.skills.summoner.dragon.elements.IDragonElementSkill;
 import vn.minecraft.rPGCore.skills.summoner.dragon.nms.PuppetEnderDragon;
@@ -34,6 +40,28 @@ import java.util.function.Consumer;
 public class DragonSession implements DragonContext {
 
     private static final double DEFAULT_VIRTUAL_MAX_HP = 100_000.0;
+    private static final int SHIFT_LUT_SAMPLES = 64;
+    private double[] shiftArcLut = new double[SHIFT_LUT_SAMPLES + 1];
+
+    private static final class AbsorbWisp {
+        final double startAngle;
+        final double startRadius;
+        final double startY;
+        final double swirlDelta;
+        final int lifeTicks;
+        final boolean useNewElem;
+        int age = 0;
+
+        AbsorbWisp(double startAngle, double startRadius, double startY,
+                   double swirlDelta, int lifeTicks, boolean useNewElem) {
+            this.startAngle = startAngle;
+            this.startRadius = startRadius;
+            this.startY = startY;
+            this.swirlDelta = swirlDelta;
+            this.lifeTicks = lifeTicks;
+            this.useNewElem = useNewElem;
+        }
+    }
 
     private final JavaPlugin plugin;
     private final ElementalDragonProfile profile;
@@ -63,8 +91,10 @@ public class DragonSession implements DragonContext {
     private final DragonMountController mount;
     private final DragonFinisherController finisher = new DragonFinisherController();
     private final DragonIndoorSwarmController indoor = new DragonIndoorSwarmController();
+    private final DragonBrain brain;
 
-    private DragonElement currentElement, shiftOldElem;
+    private DragonElement currentElement, shiftOldElem, shiftNextElem;
+    private final Deque<DragonElement> elementBag = new ArrayDeque<>();
     private UUID lockEntityId;
     private PuppetEnderDragon mainDragon;
     private final List<PuppetEnderDragon> miniDragons = new ArrayList<>();
@@ -78,11 +108,18 @@ public class DragonSession implements DragonContext {
     private int subBaUsedInRotation = 0, specialUsedInRotation = 0;
     private long lastSubSkillAt, lastSubBaAt;
 
-    private Location currPos, orbitCenter, arrivalP0, arrivalP1, arrivalP2, sbaBasePos, shiftBaseLoc, rejoinStartPos;
+    private Location currPos, orbitCenter, arrivalP0, arrivalP1, arrivalP2, sbaBasePos, rejoinStartPos;
+    private Location shiftBaseLoc, shiftGroundCenter, shiftApexLoc, shiftOrbApexLoc;
+    private double shiftStartRadius = 0.0, shiftStartAngle = 0.0, shiftStartY = 0.0, shiftSweepSign = 1.0;
+    private double shiftInnerAngle = 0.0;
+    private BlockDisplay shiftOrbDisplay;
+    private final List<AbsorbWisp> absorbWisps = new ArrayList<>();
+    private final Set<UUID> shiftTrackedEnemies = new HashSet<>();
+    private Map<UUID, Integer> activeRainHitMap = null;
+
     private Vector currFwd = new Vector(0, 0, 1);
     private double orbitAngle = 0.0;
     private int arrivalTicks = 0, sbaTicks = 0, shiftTicks = 0, rejoinTicks = 0;
-    private boolean shiftTriggersSkill = false;
     private List<LivingEntity> sbaTargets = new ArrayList<>();
 
     private IDragonElementSkill activeSkill = DragonElementSkillRegistry.get(ElemKind.FIRE);
@@ -115,6 +152,9 @@ public class DragonSession implements DragonContext {
         this.onApplyRealCooldown = onApplyRealCooldown;
         this.onSessionClosed = onSessionClosed;
 
+        this.brain = new DragonBrain(this::debugAi);
+        initFirstElementBag(startElem);
+
         this.vfx = new DragonVfxRenderer(plugin, profile, rng);
         this.combat = new DragonCombatService(plugin, profile, vfx, rng);
         this.mount = new DragonMountController(plugin, owner);
@@ -130,6 +170,47 @@ public class DragonSession implements DragonContext {
         long now = System.currentTimeMillis();
         this.lastSubSkillAt = now - DragonConfig.SUB_SKILL_CD_MS + 2_500L;
         this.lastSubBaAt = now - DragonConfig.SUB_BA_CD_MS + 4_500L;
+    }
+
+    private void debugAi(String msg) {
+        if (!DragonConfig.DEBUG_AI_LOG) return;
+        String full = "[DragonBrain] " + msg;
+        plugin.getLogger().info(full);
+        if (owner.isOnline()) {
+            owner.sendMessage("§8[Brain] §7" + msg);
+        }
+    }
+
+    /** Nạp 5 hệ còn lại vào túi vòng 1 để đảm bảo 6 hệ đầu đi đủ không trùng lặp. */
+    private void initFirstElementBag(DragonElement firstElem) {
+        elementBag.clear();
+        List<DragonElement> rest = new ArrayList<>();
+        for (DragonElement e : DragonElement.values()) {
+            if (e != firstElem) rest.add(e);
+        }
+        Collections.shuffle(rest, rng);
+        elementBag.addAll(rest);
+    }
+
+    /** Vòng mới nạp đủ 6 hệ đã xáo trộn; tránh trùng liền kề (#6 == #7). */
+    private void refillElementBagAvoiding(DragonElement avoidFirst) {
+        List<DragonElement> batch = new ArrayList<>(Arrays.asList(DragonElement.values()));
+        Collections.shuffle(batch, rng);
+        if (batch.size() > 1 && batch.get(0) == avoidFirst) {
+            Collections.swap(batch, 0, 1 + rng.nextInt(batch.size() - 1));
+        }
+        elementBag.addAll(batch);
+    }
+
+    private DragonElement peekNextElement() {
+        if (elementBag.isEmpty()) refillElementBagAvoiding(currentElement);
+        return elementBag.peekFirst();
+    }
+
+    private DragonElement drawNextElement() {
+        if (elementBag.isEmpty()) refillElementBagAvoiding(currentElement);
+        DragonElement next = elementBag.pollFirst();
+        return next != null ? next : currentElement.next();
     }
 
     private void recomputeIndoorSwarmMult(int count) {
@@ -199,10 +280,6 @@ public class DragonSession implements DragonContext {
         return true;
     }
 
-    /**
-     * Hook mở rộng nếu trong lúc bầy rồng con đang hoạt động có tiêu thêm Mana:
-     * cứ đủ 300 Mana -> +1 rồng con & +5s cho toàn bộ bầy; đủ 10 con thì dừng hẳn.
-     */
     public boolean tryConsumeExtraIndoorMana(double manaSpent) {
         if (!indoorMode || ended || manaSpent <= 0.0) return false;
         if (miniPhantoms.size() >= DragonConfig.MAX_MINI_DRAGONS) {
@@ -235,7 +312,6 @@ public class DragonSession implements DragonContext {
     }
 
     private void tick() {
-        // Chủ chết hoặc thoát game -> bắt buộc tính hồi chiêu 220/210/190s
         if (ended || !owner.isOnline() || owner.isDead()) { cleanup(true, true); return; }
 
         boolean badWorld = indoorMode
@@ -262,16 +338,17 @@ public class DragonSession implements DragonContext {
             baTimer++;
         }
 
-        // Rotation ngoài trời: đếm đủ 30s xuyên suốt giao chiến -> đợi về COMBAT_AIR mới chuyển hệ 5s
+        // Rotation ngoài trời: vẫn đếm 30s cả khi không có quái (tạm dừng khi hạ cánh / cưỡi / đang đổi hệ)
         if (!indoorMode && isActiveCombatState(state)) {
             elementTimer++;
-            if (elementTimer >= DragonConfig.ROTATION_ACTIVE_TICKS && state == DragonState.COMBAT_AIR) {
-                startElementShift(false);
-            }
         }
 
-        if (indoorMode) indoor.tick(this, activeSkill);
-        else tickMainDragon();
+        if (indoorMode) {
+            indoor.tick(this, activeSkill);
+        } else {
+            brain.tickElapsed();
+            tickMainDragon();
+        }
     }
 
     private boolean isActiveCombatState(DragonState s) {
@@ -281,6 +358,17 @@ public class DragonSession implements DragonContext {
                 || s == DragonState.SKILL_WINDUP_TURN
                 || s == DragonState.SKILL_EXECUTE
                 || s == DragonState.REJOIN_ORBIT;
+    }
+
+    private double currentDistFromOrbitCenter() {
+        if (currPos == null || orbitCenter == null || !currPos.getWorld().equals(orbitCenter.getWorld())) return 0.0;
+        return Math.hypot(currPos.getX() - orbitCenter.getX(), currPos.getZ() - orbitCenter.getZ());
+    }
+
+    private double currentHeightAboveGround() {
+        if (currPos == null) return 0.0;
+        double gY = flight.findGroundY(world(), currPos.getX(), currPos.getY() + 2.0, currPos.getZ());
+        return currPos.getY() - gY;
     }
 
     private void tickMainDragon() {
@@ -302,23 +390,40 @@ public class DragonSession implements DragonContext {
             }
             case COMBAT_AIR -> {
                 LivingEntity smart = SummonPetManager.getSmartTarget(owner);
-                // Ưu tiên 1: Special (14s/lần, max 2 lần / rotation 30s) — không tự chuyển hệ
-                if (smart != null && tryTriggerSubSkill(smart, 36.0)) return;
-                // Ưu tiên 2: SubBA (8s/lần, max 2 lần / rotation 30s)
-                if (smart != null && tryTriggerSpecialBA(smart)) return;
+                boolean hasValidTarget = smart != null && smart.isValid() && !smart.isDead()
+                        && smart.getWorld().equals(w) && CombatManager.canTarget(owner, smart);
 
-                Location anchor = (smart != null && smart.getWorld().equals(w)) ? smart.getLocation() : owner.getLocation();
+                Location anchor = hasValidTarget ? smart.getLocation() : owner.getLocation();
                 orbitCenter = flight.lerpLocation(orbitCenter, anchor, 0.06);
-                orbitAngle += 0.036;
+                orbitAngle += 0.032;
                 Location nextPos = flight.computeOrbitPoint(w, orbitCenter, orbitAngle);
-                Vector tangent = new Vector(-Math.sin(orbitAngle) * DragonConfig.ORBIT_RADIUS, Math.cos(orbitAngle * 2.0) * 2.2 * 0.036, Math.cos(orbitAngle) * DragonConfig.ORBIT_RADIUS).normalize();
-                currFwd = tangent;
-                moveMainSmooth(nextPos, tangent, 0.25f);
+                Vector tangent = new Vector(
+                        -Math.sin(orbitAngle) * DragonConfig.ORBIT_RADIUS,
+                        Math.cos(orbitAngle * 2.0) * 2.2 * 0.032,
+                        Math.cos(orbitAngle) * DragonConfig.ORBIT_RADIUS
+                ).normalize();
+                currFwd = flight.slerpDirection(currFwd, tangent, Math.toRadians(12.0));
+                moveMainSmooth(nextPos, currFwd, 0.25f);
                 mount.syncUnridden(currPos);
                 updateTrails(currPos, currFwd, false);
 
-                // Đánh thường (BA): 60/56/52 ticks (3.0s / 2.8s / 2.6s) -> ~7–9 phát / 30s
-                if (isBaReady() && smart != null && smart.isValid() && CombatManager.canTarget(owner, smart)) {
+                // AI Brain chạy mỗi 0.5s (10 ticks)
+                int remaining = Math.max(0, maxTicks - elapsedTicks);
+                double distR = currentDistFromOrbitCenter();
+                double heightG = currentHeightAboveGround();
+                if (elapsedTicks % DragonConfig.BRAIN_THINK_INTERVAL_TICKS == 0) {
+                    boolean canSpecial = hasValidTarget && canTriggerSubSkillNow(smart, 36.0);
+                    boolean canSubBa = hasValidTarget && canTriggerSpecialBANow(smart);
+                    brain.think(elementTimer, remaining, distR, heightG, hasValidTarget, canSubBa, canSpecial, true);
+                }
+
+                DragonAction nextAction = brain.popNext(remaining, distR, heightG, hasValidTarget);
+                if (nextAction != null) {
+                    if (executeBrainAction(nextAction, smart)) return;
+                }
+
+                // Hơi thở đánh thường (BA) chạy song song khi đang lượn WANDER_ORBIT
+                if (isBaReady() && hasValidTarget) {
                     consumeBaShot(DragonConfig.resolveKind(currentElement) == ElemKind.WIND ? 8 : 0);
                     combat.fireBreathProjectile(this, currPos.clone().add(0, -1.0, 0), smart.getLocation().add(0, 0.85, 0),
                             baImpactMult, baPoolMult, currentElement, false, true);
@@ -328,21 +433,23 @@ public class DragonSession implements DragonContext {
                 sbaTicks++;
                 boolean done = combat.tickSpecialBA(this, sbaBasePos, sbaTargets, sbaTicks, baImpactMult, baPoolMult);
                 mount.syncUnridden(currPos);
-                if (done) finishSkill();
+                if (done) {
+                    brain.notifyActionFinished(Type.SPECIAL_BA);
+                    finishSkill();
+                }
             }
-            case ELEMENT_SHIFT -> {
-                shiftTicks++;
-                double half = DragonConfig.SHIFT_BURST_TICK;
-                double climb = shiftTicks <= DragonConfig.SHIFT_BURST_TICK ? shiftTicks / half
-                        : 1.0 - (shiftTicks - DragonConfig.SHIFT_BURST_TICK) / (double) Math.max(1, DragonConfig.SHIFT_ANIM_TICKS - DragonConfig.SHIFT_BURST_TICK);
-                Location hover = shiftBaseLoc.clone().add(0, flight.easeInOutQuad(climb) * 3.8, 0);
-                moveMainWithPitch(hover, currFwd, (float) (20.0 * climb), 0.3f);
-                mount.syncUnridden(currPos);
-                updateTrails(currPos, currFwd, true);
-                if (shiftTicks == DragonConfig.SHIFT_BURST_TICK) rotateElementBurst(currPos, 5.8);
-                if (shiftTicks >= DragonConfig.SHIFT_ANIM_TICKS) afterElementShift();
-            }
+            case ELEMENT_SHIFT -> tickElementShift(w);
             case SKILL_APPROACH -> {
+                // Nếu mục tiêu đã chết và không còn quái trong tầm khi chưa kịp ra chiêu -> hủy gọn
+                LivingEntity aliveCheck = SummonPetManager.getSmartTarget(owner);
+                if (skillApproachTicks >= 4 && (aliveCheck == null || !aliveCheck.isValid() || aliveCheck.isDead()
+                        || !aliveCheck.getWorld().equals(w))) {
+                    debugAi("Abort ELEMENT_SKILL during SKILL_APPROACH (no target) -> WANDER_ORBIT");
+                    brain.notifyActionFinished(Type.ELEMENT_SKILL);
+                    finishSkill();
+                    return;
+                }
+
                 skillApproachTicks++;
                 double t = flight.easeInOutQuad(Math.min(1.0, skillApproachTicks / (double) DragonConfig.SKILL_APPROACH_TICKS));
                 Location mid = flight.lerpLocation(skillStartPos, skillStagingPos, 0.5).add(0, 3.0, 0);
@@ -408,17 +515,489 @@ public class DragonSession implements DragonContext {
         }
     }
 
-    private boolean tryTriggerSpecialBA(LivingEntity smart) {
-        if (indoorMode || subBaUsedInRotation >= DragonConfig.MAX_SUB_BA_PER_ROTATION) return false;
-        long now = System.currentTimeMillis();
-        if (now - lastSubBaAt < DragonConfig.SUB_BA_CD_MS) return false;
-        if (!smart.isValid() || smart.isDead() || !smart.getWorld().equals(world())
-                || !CombatManager.canTarget(owner, smart)) return false;
+    private boolean executeBrainAction(DragonAction action, LivingEntity smart) {
+        return switch (action.type) {
+            case ELEMENT_SHIFT -> {
+                startElementShift();
+                yield true;
+            }
+            case ELEMENT_SKILL -> {
+                if (smart != null && tryTriggerSubSkill(smart, 36.0)) yield true;
+                brain.notifyActionFinished(Type.ELEMENT_SKILL);
+                yield false;
+            }
+            case SPECIAL_BA -> {
+                if (smart != null && tryTriggerSpecialBA(smart)) yield true;
+                brain.notifyActionFinished(Type.SPECIAL_BA);
+                yield false;
+            }
+            default -> false;
+        };
+    }
 
+    /**
+     * Pha chuyển hệ 8.6s (172 ticks):
+     * 1..70    (3.5s): Lượn xoắn đỏ LUT tốc độ đằm từ vòng ngoài về vòng nhỏ tâm r=5.0 (apex groundY + 31).
+     * 71..130  (3.0s): Hút luồng hạt AbsorbWisp từ bán kính 20..26 vào ngực rồng.
+     * 131..140 (0.5s): Đổi hệ + nâng lõi orb BlockDisplay phát sáng lên +6 block phía trên rồng.
+     * 141..172 (1.6s): Bộc phát 1 lượt 18 tia vòm ô cubic Bezier (max 1 track/quái, cap 2 hit).
+     */
+    private void tickElementShift(World w) {
+        shiftTicks++;
+        DragonElement previewNext = (shiftNextElem != null) ? shiftNextElem : peekNextElement();
+
+        if (shiftTicks <= DragonConfig.SHIFT_APPROACH_TICKS) {
+            // Pha 1: LUT độ dài cung + giảm tốc mượt từ ~1.05 b/t -> ~0.40 b/t khớp Pha 2
+            double t = shiftTicks / (double) DragonConfig.SHIFT_APPROACH_TICKS;
+            double sFrac = (t - 0.62 * (t * t * t - 0.5 * t * t * t * t)) / 0.69;
+            double u = sampleShiftLutParam(Math.max(0.0, Math.min(1.0, sFrac)));
+
+            Location nextPos = evalShiftSpiral(w, u);
+            Vector prevVec = (currPos != null) ? currPos.toVector() : shiftBaseLoc.toVector();
+            Vector moveDir = nextPos.toVector().subtract(prevVec);
+            double stepSpeed = moveDir.length();
+            if (stepSpeed > 1e-4) {
+                currFwd = flight.slerpDirection(currFwd, moveDir.multiply(1.0 / stepSpeed), Math.toRadians(14.0));
+            }
+            moveMainSmooth(nextPos, currFwd, 0.48f);
+            mount.syncUnridden(currPos);
+            updateTrails(currPos, currFwd, true);
+            shiftInnerAngle = shiftStartAngle + shiftSweepSign * u * DragonConfig.SHIFT_CONE_SWEEP_RAD;
+
+            if (DragonConfig.DEBUG_AI_LOG && (shiftTicks == 1 || shiftTicks == 24 || shiftTicks == 48 || shiftTicks == DragonConfig.SHIFT_APPROACH_TICKS)) {                Location dLoc = mainDragon.getBukkitDragon().getLocation();
+                double r = Math.hypot(nextPos.getX() - shiftGroundCenter.getX(), nextPos.getZ() - shiftGroundCenter.getZ());
+                debugAi("Shift P1 t=" + shiftTicks + "/" + DragonConfig.SHIFT_APPROACH_TICKS
+                        + " | spd=" + String.format("%.2f", stepSpeed) + " b/t"
+                        + " | r=" + String.format("%.1f", r)
+                        + " | y=" + String.format("%.1f", nextPos.getY())
+                        + " | yaw=" + String.format("%.1f", dLoc.getYaw())
+                        + " pitch=" + String.format("%.1f", dLoc.getPitch()));
+            }
+        } else if (shiftTicks < DragonConfig.SHIFT_BURST_TICK) {
+            // Pha 2 (3.0s): bay vòng tâm r=5.0 tốc độ khớp cuối Pha 1 + hút hạt xa vào người
+            int chargeTick = shiftTicks - DragonConfig.SHIFT_APPROACH_TICKS;
+            int chargeTotal = Math.max(1, DragonConfig.SHIFT_BURST_TICK - DragonConfig.SHIFT_APPROACH_TICKS);
+            double p = chargeTick / (double) chargeTotal;
+
+            shiftInnerAngle += shiftSweepSign * 0.072; // 5.0 * 0.072 = 0.36 b/t (nối liền Pha 1)
+            Location hover = new Location(w,
+                    shiftGroundCenter.getX() + Math.cos(shiftInnerAngle) * DragonConfig.SHIFT_INNER_RADIUS,
+                    shiftApexLoc.getY() + Math.sin(p * Math.PI * 0.5) * 1.1,
+                    shiftGroundCenter.getZ() + Math.sin(shiftInnerAngle) * DragonConfig.SHIFT_INNER_RADIUS);
+            Vector tang = new Vector(
+                    -Math.sin(shiftInnerAngle) * shiftSweepSign,
+                    0,
+                    Math.cos(shiftInnerAngle) * shiftSweepSign
+            ).normalize();
+            currFwd = flight.slerpDirection(currFwd, tang, Math.toRadians(12.0));
+            moveMainWithPitch(hover, currFwd, (float) (20.0 * p), 0.38f);
+            mount.syncUnridden(currPos);
+            updateTrails(currPos, currFwd, true);
+
+            stepAbsorbWisps(w, currPos, p, shiftOldElem, previewNext, chargeTick);
+            if (chargeTick % 3 == 0) {
+                vfx.spawnTelegraphSpiral(w, shiftGroundCenter, DragonConfig.SHIFT_RAIN_RADIUS, previewNext, chargeTick);
+            }
+            if (chargeTick == 1) {
+                w.playSound(shiftApexLoc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 1.6f, 1.05f);
+                debugAi("Shift P2 absorb start (3.0s) old=" + shiftOldElem.name() + " -> next=" + previewNext.name());
+            } else if (chargeTick % 15 == 0) {
+                w.playSound(currPos, Sound.BLOCK_BEACON_AMBIENT, 1.3f, 0.9f + (float) p * 0.7f);
+            }
+        } else if (shiftTicks <= DragonConfig.SHIFT_ORB_RISE_END_TICK) {
+            // Pha 3a (0.5s): Đổi hệ + nâng lõi orb BlockDisplay lên +6 block
+            if (shiftTicks == DragonConfig.SHIFT_BURST_TICK) {
+                absorbWisps.clear();
+                DragonElement committed = previewNext;
+                if (!elementBag.isEmpty() && elementBag.peekFirst() == committed) {
+                    elementBag.pollFirst();
+                } else if (elementBag.isEmpty() || committed == shiftOldElem) {
+                    committed = drawNextElement();
+                }
+                rotateElementBurst(currPos, 6.8, committed);
+                spawnShiftOrbDisplay(w, currPos.clone().add(0, 1.8, 0), currentElement);
+                activeRainHitMap = new HashMap<>();
+                shiftTrackedEnemies.clear();
+
+                owner.spigot().sendMessage(ChatMessageType.ACTION_BAR, TextComponent.fromLegacyText(
+                        "§d[Long Vương] " + shiftOldElem.getBadge() + " §7→ " + currentElement.getBadge() + " §f§lLõi Nguyên Tố!"));
+                debugAi("Shift P3a burst+orb rise | elem=" + currentElement.name() + " | orbApexY=" + String.format("%.1f", shiftOrbApexLoc.getY()));
+            }
+
+            int riseTick = shiftTicks - DragonConfig.SHIFT_BURST_TICK;
+            int riseTotal = Math.max(1, DragonConfig.SHIFT_ORB_RISE_END_TICK - DragonConfig.SHIFT_BURST_TICK);
+            double rp = Math.min(1.0, riseTick / (double) riseTotal);
+            double easeRp = flight.easeInOutQuad(rp);
+
+            shiftInnerAngle += shiftSweepSign * 0.055;
+            double underR = DragonConfig.SHIFT_INNER_RADIUS * (1.0 - 0.15 * easeRp);
+            double underY = shiftApexLoc.getY() + 1.1 * (1.0 - easeRp);
+            Location underLoc = new Location(w,
+                    shiftGroundCenter.getX() + Math.cos(shiftInnerAngle) * underR,
+                    underY,
+                    shiftGroundCenter.getZ() + Math.sin(shiftInnerAngle) * underR);
+            Vector tang = new Vector(
+                    -Math.sin(shiftInnerAngle) * shiftSweepSign, 0, Math.cos(shiftInnerAngle) * shiftSweepSign
+            ).normalize();
+            currFwd = flight.slerpDirection(currFwd, tang, Math.toRadians(12.0));
+            moveMainWithPitch(underLoc, currFwd, (float) (20.0 - 16.0 * easeRp), 0.36f);
+            mount.syncUnridden(currPos);
+            updateTrails(currPos, currFwd, true);
+
+            Location orbPos = flight.lerpLocation(shiftApexLoc.clone().add(0, 1.8, 0), shiftOrbApexLoc, easeRp);
+            if (shiftOrbDisplay != null && shiftOrbDisplay.isValid()) {
+                shiftOrbDisplay.teleport(orbPos);
+                float scale = (float) (0.45 + 1.55 * easeRp);
+                updateOrbDisplayTransform(scale, shiftTicks * 0.22f, shiftTicks * 0.14f);
+            }
+            spawnOrbHalo(w, orbPos, currentElement, 0.9 + 1.25 * easeRp, 11);
+
+            if (shiftTicks == DragonConfig.SHIFT_ORB_RISE_END_TICK) {
+                fireUnifiedSkyBarrage(w, DragonConfig.SHIFT_RAIN_BOLT_COUNT);
+            }
+        } else {
+            // Pha 3b (1.6s): Orb nổ xòe và thu dần trong lúc toàn bộ 18 tia đang rơi đồng loạt
+            int beamElapsed = shiftTicks - DragonConfig.SHIFT_ORB_RISE_END_TICK;
+            int beamTotal = Math.max(1, DragonConfig.SHIFT_ANIM_TICKS - DragonConfig.SHIFT_ORB_RISE_END_TICK);
+            double bp = Math.min(1.0, beamElapsed / (double) beamTotal);
+
+            shiftInnerAngle += shiftSweepSign * 0.05;
+            Location hoverUnder = new Location(w,
+                    shiftGroundCenter.getX() + Math.cos(shiftInnerAngle) * (DragonConfig.SHIFT_INNER_RADIUS * 0.85),
+                    shiftApexLoc.getY(),
+                    shiftGroundCenter.getZ() + Math.sin(shiftInnerAngle) * (DragonConfig.SHIFT_INNER_RADIUS * 0.85));
+            Vector tang = new Vector(
+                    -Math.sin(shiftInnerAngle) * shiftSweepSign, 0, Math.cos(shiftInnerAngle) * shiftSweepSign
+            ).normalize();
+            currFwd = flight.slerpDirection(currFwd, tang, Math.toRadians(12.0));
+            moveMainWithPitch(hoverUnder, currFwd, (float) (-14.0 * Math.sin(bp * Math.PI)), 0.35f);
+            mount.syncUnridden(currPos);
+            updateTrails(currPos, currFwd, bp < 0.65);
+
+            if (shiftOrbDisplay != null && shiftOrbDisplay.isValid()) {
+                shiftOrbDisplay.teleport(shiftOrbApexLoc);
+                float scale = bp < 0.25 ? (float) (2.0 + 0.55 * Math.sin(bp / 0.25 * Math.PI))
+                        : (float) Math.max(0.08, 2.0 * (1.0 - (bp - 0.25) / 0.75));
+                updateOrbDisplayTransform(scale, shiftTicks * 0.28f, shiftTicks * 0.18f);
+            }
+            spawnOrbHalo(w, shiftOrbApexLoc, currentElement, 2.3 * (1.0 - bp * 0.45), bp < 0.5 ? 12 : 4);
+        }
+
+        if (shiftTicks >= DragonConfig.SHIFT_ANIM_TICKS) {
+            removeShiftOrb();
+            absorbWisps.clear();
+            shiftTrackedEnemies.clear();
+            shiftNextElem = null;
+            activeRainHitMap = null;
+            brain.notifyActionFinished(Type.ELEMENT_SHIFT);
+            afterElementShift();
+        }
+    }
+
+    /** Hút luồng hạt thật từ bán kính 20..26 vào ngực rồng với gia tốc tăng dần ở đoạn cuối. */
+    private void stepAbsorbWisps(World w, Location core, double p,
+                                 DragonElement oldElem, DragonElement nextElem, int chargeTick) {
+        int spawnPerTick = p < 0.33 ? 3 : (p < 0.82 ? 5 : 4);
+        double minR = DragonConfig.SHIFT_ABSORB_MIN_RADIUS;
+        double maxR = DragonConfig.SHIFT_ABSORB_MAX_RADIUS;
+        double minY = shiftGroundCenter.getY() + 1.0;
+        double maxY = core.getY() + 5.0;
+
+        for (int i = 0; i < spawnPerTick; i++) {
+            if (absorbWisps.size() >= DragonConfig.SHIFT_ABSORB_MAX_WISPS) break;
+            double ang = rng.nextDouble() * Math.PI * 2.0;
+            double r = minR + rng.nextDouble() * (maxR - minR);
+            double y = minY + rng.nextDouble() * Math.max(4.0, maxY - minY);
+            double swirl = (0.55 + rng.nextDouble() * 0.65) * shiftSweepSign;
+            int life = 14 + rng.nextInt(5);
+            boolean useNew = (p > 0.35 && rng.nextDouble() < Math.min(1.0, (p - 0.30) * 1.6));
+            absorbWisps.add(new AbsorbWisp(ang, r, y, swirl, life, useNew));
+        }
+
+        Color oldCol = DragonConfig.primaryColor(oldElem);
+        Color newCol = DragonConfig.primaryColor(nextElem);
+        Color newSec = DragonConfig.secondaryColor(nextElem);
+
+        absorbWisps.removeIf(wisp -> {
+            wisp.age++;
+            double u = Math.min(1.0, wisp.age / (double) wisp.lifeTicks);
+            Color col = wisp.useNewElem ? newCol : oldCol;
+
+            for (int seg = 0; seg < 2; seg++) {
+                double su = Math.max(0.0, u - seg * 0.085);
+                double pull = Math.pow(su, 2.2);
+                double curR = wisp.startRadius * (1.0 - pull);
+                double curAng = wisp.startAngle + wisp.swirlDelta * su;
+                double curY = wisp.startY + (core.getY() - wisp.startY) * pull;
+                Location pt = new Location(w,
+                        core.getX() + Math.cos(curAng) * curR,
+                        curY,
+                        core.getZ() + Math.sin(curAng) * curR);
+                float sz = seg == 0 ? 1.55f : 1.05f;
+                vfx.spawnDust(w, pt, seg == 0 ? col : newSec, sz, 1, 0.03, 0.03, 0.03);
+            }
+            return wisp.age >= wisp.lifeTicks;
+        });
+
+        // Particle vanilla có animation co vào tâm + cột sáng mảnh dẫn mắt từ đất lên rồng
+        w.spawnParticle(Particle.REVERSE_PORTAL, core, 6, 2.2, 1.8, 2.2, 0.15);
+        if (chargeTick % 2 == 0) {
+            double botY = shiftGroundCenter.getY() + 0.5;
+            double topY = core.getY() - 1.5;
+            for (int step = 0; step < 5; step++) {
+                double py = botY + (topY - botY) * ((step + (chargeTick * 0.2 % 1.0)) / 5.0);
+                vfx.spawnDust(w, new Location(w, shiftGroundCenter.getX(), py, shiftGroundCenter.getZ()),
+                        p < 0.5 ? oldCol : newSec, 1.25f, 1, 0.12, 0.12, 0.12);
+            }
+        }
+    }
+
+    private void spawnShiftOrbDisplay(World w, Location loc, DragonElement elem) {
+        removeShiftOrb();
+        Material mat = pickShiftOrbMaterial(elem);
+        shiftOrbDisplay = w.spawn(loc, BlockDisplay.class, bd -> {
+            bd.setBlock(mat.createBlockData());
+            bd.setBrightness(new Display.Brightness(15, 15));
+            bd.setBillboard(Display.Billboard.FIXED);
+            bd.setTeleportDuration(1);
+            bd.setShadowRadius(0.0f);
+            bd.setShadowStrength(0.0f);
+        });
+        updateOrbDisplayTransform(0.45f, 0f, 0f);
+        trackTempEntity(shiftOrbDisplay);
+    }
+
+    private void updateOrbDisplayTransform(float scale, float yawRad, float pitchRad) {
+        if (shiftOrbDisplay == null || !shiftOrbDisplay.isValid()) return;
+        Quaternionf rot = new Quaternionf().rotateYXZ(yawRad, pitchRad, yawRad * 0.55f);
+        Vector3f trans = rot.transform(new Vector3f(-scale * 0.5f, -scale * 0.5f, -scale * 0.5f));
+        shiftOrbDisplay.setInterpolationDelay(0);
+        shiftOrbDisplay.setInterpolationDuration(1);
+        shiftOrbDisplay.setTransformation(new Transformation(
+                trans,
+                rot,
+                new Vector3f(scale, scale, scale),
+                new Quaternionf()
+        ));
+    }
+
+    private static Material pickShiftOrbMaterial(DragonElement elem) {
+        return switch (DragonConfig.resolveKind(elem)) {
+            case FIRE -> Material.MAGMA_BLOCK;
+            case ICE -> Material.BLUE_ICE;
+            case WIND -> Material.WHITE_STAINED_GLASS;
+            case EARTH -> Material.HONEYCOMB_BLOCK;
+            case SPIRIT -> Material.CRYING_OBSIDIAN;
+            case LIGHT -> Material.GLOWSTONE;
+        };
+    }
+
+    private void removeShiftOrb() {
+        if (shiftOrbDisplay != null) {
+            if (shiftOrbDisplay.isValid()) shiftOrbDisplay.remove();
+            shiftOrbDisplay = null;
+        }
+    }
+
+    private void spawnOrbHalo(World w, Location orbLoc, DragonElement elem, double radius, int count) {
+        Color mainCol = DragonConfig.primaryColor(elem);
+        Color secCol = DragonConfig.secondaryColor(elem);
+        for (int i = 0; i < count; i++) {
+            double ang = rng.nextDouble() * Math.PI * 2.0;
+            double elev = (rng.nextDouble() - 0.5) * Math.PI;
+            double r = radius * (0.75 + rng.nextDouble() * 0.35);
+            Location pt = orbLoc.clone().add(
+                    Math.cos(elev) * Math.cos(ang) * r,
+                    Math.sin(elev) * r,
+                    Math.cos(elev) * Math.sin(ang) * r
+            );
+            if (i % 3 == 0) profile.spawnElementParticle(w, pt, elem, 1, 0.08, 0.08, 0.08, 0.02);
+            else vfx.spawnDust(w, pt, i % 2 == 0 ? mainCol : secCol, 1.45f, 1, 0.06, 0.06, 0.06);
+        }
+    }
+
+    private Location evalShiftSpiral(World w, double u) {
+        double ss = u * u * (3.0 - 2.0 * u); // smoothstep: dr/du = 0 và dy/du = 0 ở cả 2 đầu
+        double r = DragonConfig.SHIFT_INNER_RADIUS + (shiftStartRadius - DragonConfig.SHIFT_INNER_RADIUS) * (1.0 - ss);
+        double ang = shiftStartAngle + shiftSweepSign * u * DragonConfig.SHIFT_CONE_SWEEP_RAD;
+        double y = shiftStartY + (shiftApexLoc.getY() - shiftStartY) * ss;
+        return new Location(w,
+                shiftGroundCenter.getX() + Math.cos(ang) * r,
+                y,
+                shiftGroundCenter.getZ() + Math.sin(ang) * r);
+    }
+
+    private void buildShiftArcLut(World w) {
+        shiftArcLut = new double[SHIFT_LUT_SAMPLES + 1];
+        shiftArcLut[0] = 0.0;
+        Location prev = evalShiftSpiral(w, 0.0);
+        for (int i = 1; i <= SHIFT_LUT_SAMPLES; i++) {
+            Location cur = evalShiftSpiral(w, i / (double) SHIFT_LUT_SAMPLES);
+            shiftArcLut[i] = shiftArcLut[i - 1] + cur.distance(prev);
+            prev = cur;
+        }
+        double total = Math.max(1e-4, shiftArcLut[SHIFT_LUT_SAMPLES]);
+        for (int i = 1; i <= SHIFT_LUT_SAMPLES; i++) {
+            shiftArcLut[i] /= total;
+        }
+    }
+
+    private double sampleShiftLutParam(double targetFrac) {
+        if (targetFrac <= 0.0) return 0.0;
+        if (targetFrac >= 1.0) return 1.0;
+        for (int i = 1; i <= SHIFT_LUT_SAMPLES; i++) {
+            if (shiftArcLut[i] >= targetFrac) {
+                double seg = Math.max(1e-6, shiftArcLut[i] - shiftArcLut[i - 1]);
+                double alpha = (targetFrac - shiftArcLut[i - 1]) / seg;
+                return ((i - 1) + alpha) / (double) SHIFT_LUT_SAMPLES;
+            }
+        }
+        return 1.0;
+    }
+
+    private void fireUnifiedSkyBarrage(World w, int boltCount) {
+        if (activeRainHitMap == null) return;
+
+        List<LivingEntity> candidates = new ArrayList<>();
+        for (LivingEntity le : combat.getNearbyEnemies(owner, shiftGroundCenter, DragonConfig.SHIFT_RAIN_RADIUS + 2.0)) {
+            if (!shiftTrackedEnemies.contains(le.getUniqueId())) candidates.add(le);
+        }
+        Collections.shuffle(candidates, rng);
+
+        vfx.spawnSphereBurst(w, shiftOrbApexLoc, 4.2, 28, DragonConfig.primaryColor(currentElement), 2.1f, currentElement);
+        w.playSound(shiftOrbApexLoc, Sound.ENTITY_GENERIC_EXPLODE, 1.35f, 1.35f);
+        w.playSound(shiftOrbApexLoc, Sound.ENTITY_ENDER_DRAGON_SHOOT, 1.6f, 1.15f);
+        debugAi("Shift P3b UNIFIED BARRAGE bolts=" + boltCount + " untargetedEnemies=" + candidates.size());
+
+        int maxTracked = Math.min(candidates.size(), Math.max(1, boltCount / 2));
+        int untrackedCount = Math.max(1, boltCount - maxTracked);
+        int tracked = 0;
+        int ringIdx = 0;
+        int soundBudget = 4;
+        double baseAngOffset = rng.nextDouble() * Math.PI * 2.0;
+
+        for (int i = 0; i < boltCount; i++) {
+            double x, z;
+            // Giữ nguyên chống cháy sườn: tối đa 1 tia khóa thẳng mỗi quái / Dummy
+            if (tracked < maxTracked) {
+                LivingEntity chosen = candidates.get(tracked++);
+                shiftTrackedEnemies.add(chosen.getUniqueId());
+                double jA = rng.nextDouble() * Math.PI * 2.0;
+                double jD = rng.nextDouble() * 0.55;
+                x = chosen.getLocation().getX() + Math.cos(jA) * jD;
+                z = chosen.getLocation().getZ() + Math.sin(jA) * jD;
+            } else {
+                boolean outerRing = (ringIdx % 2 == 0);
+                double minR = outerRing ? 6.8 : 2.6;
+                double maxR = outerRing ? DragonConfig.SHIFT_RAIN_RADIUS : 6.4;
+                double ang = baseAngOffset + ringIdx * (Math.PI * 2.0 / untrackedCount) + (rng.nextDouble() - 0.5) * 0.24;
+                ringIdx++;
+                double rad = minR + rng.nextDouble() * (maxR - minR);
+                x = shiftGroundCenter.getX() + Math.cos(ang) * rad;
+                z = shiftGroundCenter.getZ() + Math.sin(ang) * rad;
+            }
+            double y = flight.findGroundY(w, x, shiftGroundCenter.getY() + 4.0, z);
+            int delay = rng.nextInt(DragonConfig.SHIFT_RAIN_MAX_LAUNCH_JITTER + 1);
+            int travelSpan = Math.max(1, DragonConfig.SHIFT_BOLT_TRAVEL_MAX_TICKS - DragonConfig.SHIFT_BOLT_TRAVEL_MIN_TICKS + 1);
+            int travel = DragonConfig.SHIFT_BOLT_TRAVEL_MIN_TICKS + rng.nextInt(travelSpan);
+            spawnUmbrellaBeam(w, shiftOrbApexLoc.clone(), new Location(w, x, y, z),
+                    currentElement, activeRainHitMap, soundBudget-- > 0, delay, travel);
+        }
+    }
+
+    private void spawnUmbrellaBeam(World w, Location p0, Location p3, DragonElement boltElem,
+                                   Map<UUID, Integer> rainHits, boolean playSound,
+                                   int launchDelay, int travelTicks) {
+        Color mainCol = DragonConfig.primaryColor(boltElem);
+        Color secCol = DragonConfig.secondaryColor(boltElem);
+
+        Vector horiz = new Vector(p3.getX() - p0.getX(), 0, p3.getZ() - p0.getZ());
+        double horizDist = horiz.length();
+        Vector horizDir = horizDist > 1e-3 ? horiz.normalize() : new Vector(1, 0, 0);
+
+        Location p1 = p0.clone()
+                .add(horizDir.clone().multiply(Math.max(1.8, horizDist * 0.30)))
+                .add(0, DragonConfig.SHIFT_BEAM_ARCH_HEIGHT, 0);
+        Location p2 = new Location(w, p3.getX(), p3.getY() + (p0.getY() - p3.getY()) * 0.72, p3.getZ());
+        int fadeTicks = Math.max(2, DragonConfig.SHIFT_BEAM_AFTERGLOW_TICKS);
+
+        trackTask(new BukkitRunnable() {
+            int tick = 0;
+
+            @Override
+            public void run() {
+                if (ended || !owner.isOnline() || !plugin.isEnabled() || !w.equals(world())) {
+                    cancel();
+                    return;
+                }
+                tick++;
+                if (tick <= travelTicks) {
+                    double prevT = (tick - 1) / (double) travelTicks;
+                    double curT = tick / (double) travelTicks;
+                    for (int s = 1; s <= 5; s++) {
+                        double st = prevT + (curT - prevT) * (s / 5.0);
+                        Location pt = cubicBezier(w, p0, p1, p2, p3, st);
+                        w.spawnParticle(Particle.END_ROD, pt, 1, 0.03, 0.03, 0.03, 0.01);
+                        vfx.spawnDust(w, pt, secCol, 1.75f, 1, 0.06, 0.06, 0.06);
+                        vfx.spawnDust(w, pt, mainCol, 1.45f, 1, 0.08, 0.08, 0.08);
+                    }
+                    Location head = cubicBezier(w, p0, p1, p2, p3, curT);
+                    profile.spawnElementParticle(w, head, boltElem, 2, 0.12, 0.12, 0.12, 0.02);
+
+                    if (tick == travelTicks) {
+                        vfx.spawnHeavyImpact(w, p3, boltElem, 0.80, false);
+                        if (playSound) {
+                            w.playSound(p3, boltElem.sound, 0.9f, 1.15f + rng.nextFloat() * 0.2f);
+                        }
+                        combat.dealElementalAoE(
+                                DragonSession.this, p3,
+                                DragonConfig.SHIFT_RAIN_IMPACT_RADIUS,
+                                bombMult * DragonConfig.SHIFT_RAIN_BOLT_BOMB_RATIO,
+                                boltElem, false, rainHits,
+                                DragonConfig.SHIFT_RAIN_MAX_HITS_PER_TARGET,
+                                DragonConfig.SHIFT_RAIN_SUBSEQUENT_MULT
+                        );
+                    }
+                } else if (tick <= travelTicks + fadeTicks) {
+                    if (tick % 2 == 0) {
+                        for (int i = 0; i <= 10; i++) {
+                            Location pt = cubicBezier(w, p0, p1, p2, p3, i / 10.0);
+                            vfx.spawnDust(w, pt, mainCol, 1.15f, 1, 0.05, 0.05, 0.05);
+                        }
+                    }
+                } else {
+                    cancel();
+                }
+            }
+        }.runTaskTimer(plugin, launchDelay, 1L));
+    }
+
+    private static Location cubicBezier(World w, Location p0, Location p1, Location p2, Location p3, double t) {
+        double u = 1.0 - t;
+        double b0 = u * u * u;
+        double b1 = 3.0 * u * u * t;
+        double b2 = 3.0 * u * t * t;
+        double b3 = t * t * t;
+        return new Location(w,
+                b0 * p0.getX() + b1 * p1.getX() + b2 * p2.getX() + b3 * p3.getX(),
+                b0 * p0.getY() + b1 * p1.getY() + b2 * p2.getY() + b3 * p3.getY(),
+                b0 * p0.getZ() + b1 * p1.getZ() + b2 * p2.getZ() + b3 * p3.getZ());
+    }
+
+    private boolean canTriggerSpecialBANow(LivingEntity smart) {
+        if (indoorMode || subBaUsedInRotation >= DragonConfig.MAX_SUB_BA_PER_ROTATION) return false;
+        if (System.currentTimeMillis() - lastSubBaAt < DragonConfig.SUB_BA_CD_MS) return false;
+        return smart.isValid() && !smart.isDead() && smart.getWorld().equals(world())
+                && CombatManager.canTarget(owner, smart)
+                && !combat.getStackedTargets(owner, DragonConfig.MAX_SBA_TARGETS).isEmpty();
+    }
+
+    private boolean tryTriggerSpecialBA(LivingEntity smart) {
+        if (!canTriggerSpecialBANow(smart)) return false;
         List<LivingEntity> stack = combat.getStackedTargets(owner, DragonConfig.MAX_SBA_TARGETS);
         if (stack.isEmpty()) return false;
 
-        lastSubBaAt = now;
+        lastSubBaAt = System.currentTimeMillis();
         subBaUsedInRotation++;
         state = DragonState.SPECIAL_BA;
         sbaTicks = 0;
@@ -429,54 +1008,110 @@ public class DragonSession implements DragonContext {
         return true;
     }
 
-    boolean tryTriggerSubSkill(LivingEntity smart, double maxDist) {
+    private boolean canTriggerSubSkillNow(LivingEntity smart, double maxDist) {
         if (!indoorMode && specialUsedInRotation >= DragonConfig.MAX_SPECIAL_PER_ROTATION) return false;
         if (!smart.isValid() || smart.isDead() || !smart.getWorld().equals(world())) return false;
         if (smart.getLocation().distance(owner.getLocation()) > maxDist) return false;
         if (!CombatManager.canTarget(owner, smart)) return false;
+        return System.currentTimeMillis() - lastSubSkillAt >= DragonConfig.SUB_SKILL_CD_MS;
+    }
 
-        long now = System.currentTimeMillis();
-        if (now - lastSubSkillAt < DragonConfig.SUB_SKILL_CD_MS) return false;
-
-        lastSubSkillAt = now;
+    boolean tryTriggerSubSkill(LivingEntity smart, double maxDist) {
+        if (!canTriggerSubSkillNow(smart, maxDist)) return false;
+        lastSubSkillAt = System.currentTimeMillis();
         if (!indoorMode) specialUsedInRotation++;
-        // Tách khỏi đổi hệ: chạy chiêu Special ngay trong hệ hiện tại
         beginElementSkill(smart);
         return true;
     }
 
-    private void startElementShift(boolean triggerSkill) {
+    private void startElementShift() {
+        World w = world();
         state = DragonState.ELEMENT_SHIFT;
-        shiftTicks = 0; shiftTriggersSkill = triggerSkill; shiftOldElem = currentElement; elementTimer = 0;
-        shiftBaseLoc = (!indoorMode && currPos != null) ? currPos.clone() : owner.getLocation().clone().add(0, 2.8, 0);
-        world().playSound(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 1.3f, 0.85f);
+        shiftTicks = 0;
+        shiftOldElem = currentElement;
+        shiftNextElem = peekNextElement();
+        absorbWisps.clear();
+        shiftTrackedEnemies.clear();
+        activeRainHitMap = null;
+        elementTimer = 0;
+
+        shiftBaseLoc = (!indoorMode && currPos != null)
+                ? currPos.clone()
+                : owner.getLocation().clone().add(0, 2.8, 0);
+
+        Location rawCenter = (orbitCenter != null && orbitCenter.getWorld().equals(w))
+                ? orbitCenter.clone()
+                : owner.getLocation().clone();
+        LivingEntity smart = SummonPetManager.getSmartTarget(owner);
+        if (smart != null && smart.isValid() && !smart.isDead()
+                && smart.getWorld().equals(w)
+                && smart.getLocation().distanceSquared(owner.getLocation()) <= 36.0 * 36.0) {
+            Vector pull = smart.getLocation().toVector().subtract(rawCenter.toVector()).setY(0);
+            double pullDist = pull.length();
+            if (pullDist > DragonConfig.SHIFT_CENTER_MAX_PULL) {
+                pull.multiply(DragonConfig.SHIFT_CENTER_MAX_PULL / pullDist);
+            }
+            rawCenter.add(pull);
+        }
+
+        double gY = flight.findGroundY(w, rawCenter.getX(), rawCenter.getY() + 3.0, rawCenter.getZ());
+        shiftGroundCenter = new Location(w, rawCenter.getX(), gY, rawCenter.getZ());
+        double apexY = Math.min(w.getMaxHeight() - 8.0,
+                Math.max(gY + DragonConfig.SHIFT_APEX_HEIGHT, shiftBaseLoc.getY() + 8.0));
+        shiftApexLoc = new Location(w, rawCenter.getX(), apexY, rawCenter.getZ());
+        double orbY = Math.min(w.getMaxHeight() - 2.0, apexY + DragonConfig.SHIFT_ORB_OFFSET_Y);
+        shiftOrbApexLoc = new Location(w, rawCenter.getX(), orbY, rawCenter.getZ());
+
+        double dx = shiftBaseLoc.getX() - shiftGroundCenter.getX();
+        double dz = shiftBaseLoc.getZ() - shiftGroundCenter.getZ();
+        shiftStartRadius = Math.max(DragonConfig.SHIFT_INNER_RADIUS + 1.0, Math.hypot(dx, dz));
+        shiftStartAngle = Math.atan2(dz, dx);
+        shiftInnerAngle = shiftStartAngle;
+        shiftStartY = shiftBaseLoc.getY();
+
+        // Chọn chiều xoắn trùng chiều mũi rồng hiện tại để tuyệt đối không ankle-break
+        double tangX = -Math.sin(shiftStartAngle);
+        double tangZ = Math.cos(shiftStartAngle);
+        shiftSweepSign = (currFwd.getX() * tangX + currFwd.getZ() * tangZ) >= 0.0 ? 1.0 : -1.0;
+
+        buildShiftArcLut(w);
+
+        w.playSound(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 1.5f, 0.8f);
+        debugAi("Shift START | old=" + shiftOldElem.name() + " next=" + shiftNextElem.name()
+                + " | startR=" + String.format("%.1f", shiftStartRadius)
+                + " startAng=" + String.format("%.1f", Math.toDegrees(shiftStartAngle)) + "°"
+                + " sign=" + (shiftSweepSign > 0 ? "+CW" : "-CCW")
+                + " | y=" + String.format("%.1f", shiftStartY) + "->" + String.format("%.1f", apexY)
+                + " orbY=" + String.format("%.1f", orbY));
         updateDragonName();
     }
 
     void rotateElementBurst(Location center, double radius) {
-        currentElement = currentElement.next();
-        vfx.spawnSphereBurst(world(), center, radius, indoorMode ? 24 : 38, DragonConfig.primaryColor(currentElement), indoorMode ? 1.8f : 2.5f, currentElement);
+        rotateElementBurst(center, radius, drawNextElement());
+    }
+
+    private void rotateElementBurst(Location center, double radius, DragonElement targetElem) {
+        currentElement = targetElem;
+        vfx.spawnSphereBurst(world(), center, radius, indoorMode ? 24 : 42,
+                DragonConfig.primaryColor(currentElement), indoorMode ? 1.8f : 2.6f, currentElement);
         if (!indoorMode) {
-            world().spawnParticle(Particle.FIREWORK, center, 24, 1.8, 1.3, 1.8, 0.22);
-            world().playSound(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1.6f, 0.85f);
+            world().spawnParticle(Particle.FIREWORK, center, 28, 2.0, 1.5, 2.0, 0.24);
+            world().playSound(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1.8f, 0.85f);
         }
-        world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 1.4f, 1.25f);
+        world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 1.5f, 1.2f);
         updateDragonName();
-        owner.spigot().sendMessage(ChatMessageType.ACTION_BAR, TextComponent.fromLegacyText("§d[Long Vương] §7Chuyển nguyên tố: " + currentElement.getBadge()));
+        owner.spigot().sendMessage(ChatMessageType.ACTION_BAR,
+                TextComponent.fromLegacyText("§d[Long Vương] §7Chuyển nguyên tố: " + currentElement.getBadge()));
     }
 
     void afterElementShift() {
-        // Reset bộ đếm cho rotation 30s mới
         elementTimer = 0;
         subBaUsedInRotation = 0;
         specialUsedInRotation = 0;
         long now = System.currentTimeMillis();
         lastSubSkillAt = now - DragonConfig.SUB_SKILL_CD_MS + 2_000L;
         lastSubBaAt = now - DragonConfig.SUB_BA_CD_MS + 4_500L;
-
-        LivingEntity t = shiftTriggersSkill ? SummonPetManager.getSmartTarget(owner) : null;
-        if (t != null && t.isValid() && t.getWorld().equals(world()) && CombatManager.canTarget(owner, t)) beginElementSkill(t);
-        else finishSkill();
+        finishSkill();
     }
 
     private void beginElementSkill(LivingEntity target) {
@@ -485,7 +1120,8 @@ public class DragonSession implements DragonContext {
         skillTargetCenter = target.getLocation().clone();
         skillTargetCenter.setY(flight.findGroundY(w, skillTargetCenter.getX(), skillTargetCenter.getY() + 2.0, skillTargetCenter.getZ()));
 
-        Vector dir = skillTargetCenter.toVector().subtract(owner.getLocation().toVector()).setY(0);
+        Location origin = (!indoorMode && currPos != null) ? currPos : owner.getLocation();
+        Vector dir = skillTargetCenter.toVector().subtract(origin.toVector()).setY(0);
         if (dir.lengthSquared() < 1e-4) dir = currFwd.clone().setY(0);
         if (dir.lengthSquared() < 1e-4) dir = new Vector(0, 0, 1);
         skillDir = dir.normalize();
@@ -524,16 +1160,20 @@ public class DragonSession implements DragonContext {
         }
         int remainingTicks = Math.max(0, maxTicks - elapsedTicks);
         double remainingSec = remainingTicks / 20.0;
-        // Hết giờ tự nhiên (<= 3s) -> bonus 0%; tái cast sớm -> +2.5% mỗi 1s dư (chưa đặt trần)
-        double earlyBonus = (remainingTicks <= DragonConfig.ASCEND_WARNING_TICKS) ? 0.0 : (remainingSec * 0.025);
+        double earlyBonus = (remainingTicks <= DragonConfig.ASCEND_WARNING_TICKS)
+                ? 0.0
+                : Math.min(DragonConfig.MAX_EARLY_DETONATE_BONUS,
+                remainingSec * DragonConfig.EARLY_DETONATE_BONUS_PER_SEC);
         this.detonateDiveMult = this.diveMult * (1.0 + earlyBonus);
 
         if (earlyBonus > 0.0 && owner.isOnline()) {
+            String capTag = earlyBonus >= DragonConfig.MAX_EARLY_DETONATE_BONUS - 1e-6 ? " §8(Tối đa)" : "";
             owner.sendMessage("§6§l[Long Vương] §cKích nổ sớm! §7Còn §e" + String.format("%.1f", remainingSec)
-                    + "s §7→ Tăng §c+" + Math.round(earlyBonus * 100.0) + "% §7ST Thiên Giáng!");
+                    + "s §7→ Tăng §c+" + Math.round(earlyBonus * 100.0) + "% §7ST Thiên Giáng" + capTag + "!");
         }
 
         if (state == DragonState.MOUNTED) mount.ejectOwnerSafely(100, 6_000L);
+        brain.forceFinisher();
         state = DragonState.ASCEND_BURST_WARNING;
         cancelCurrentAttacks();
         finisher.begin(this);
@@ -546,11 +1186,13 @@ public class DragonSession implements DragonContext {
         if (state == DragonState.MOUNTED) { owner.sendMessage("§6§l[Long Vương] §7Hãy bấm §eShift §7rời lưng rồng trước!"); return; }
         if (state != DragonState.LANDED_HOLD) {
             state = DragonState.LANDED_HOLD;
+            brain.notifyPlayerOverride(Type.LANDED_HOLD, "recall");
             cancelCurrentAttacks();
             owner.sendMessage(indoorMode ? "§6§l[Tiểu Long Vương] §fĐã ngừng công kích và tụ về bên chủ. §7(Shift + Chuột phải để tái chiến)"
                     : "§6§l[Long Vương] §fĐã hạ cánh gần bạn! §7(Chuột phải để cưỡi | Shift + Chuột phải để bay lên)");
             owner.playSound(owner.getLocation(), Sound.ENTITY_ENDER_DRAGON_FLAP, 1.0f, 1.2f);
         } else {
+            brain.resumeCombatFromOverride();
             finishSkill();
             baTimer = baCdTicks / 2;
             owner.sendMessage("§6§l[Long Vương] §fĐã trở lại trạng thái chiến đấu!");
@@ -562,6 +1204,7 @@ public class DragonSession implements DragonContext {
     public void mountOwner() {
         if (indoorMode || state != DragonState.LANDED_HOLD) return;
         cancelCurrentAttacks();
+        brain.notifyPlayerOverride(Type.MOUNTED, "mount");
         state = DragonState.MOUNTED;
         if (mainDragon != null) {
             mount.syncMountHealthBar(mainDragon.getVirtualHp(), mainDragon.getVirtualMaxHp());
@@ -574,6 +1217,7 @@ public class DragonSession implements DragonContext {
         if (ended) return;
         mount.ejectOwnerSafely(80, 5_000L);
         if (state == DragonState.MOUNTED) {
+            brain.resumeCombatFromOverride();
             finishSkill();
             baTimer = baCdTicks / 2;
             owner.sendMessage("§6§l[Long Vương] §7Đã rời lưng rồng — Long Vương tiếp tục chiến đấu!");
@@ -593,9 +1237,15 @@ public class DragonSession implements DragonContext {
         if (controllerTask != null) controllerTask.cancel();
         subTasks.forEach(BukkitTask::cancel);
         subTasks.clear();
+        removeShiftOrb();
+        absorbWisps.clear();
+        shiftTrackedEnemies.clear();
+        activeRainHitMap = null;
         tempEntities.forEach(e -> { if (e.isValid()) e.remove(); });
         tempEntities.clear();
         vfx.clearTrails();
+        elementBag.clear();
+        brain.clear();
 
         indoor.cleanup(owner);
         mount.removeSeat();
@@ -622,7 +1272,6 @@ public class DragonSession implements DragonContext {
             rpgOwner.updateMoveSpeed();
         }
         if (startRealCooldown) {
-            // Chạy cả khi owner vừa offline / tử vong để ghi vào PERSISTENT_COOLDOWNS
             onApplyRealCooldown.accept(owner);
         } else {
             owner.removeMetadata("CD_" + DragonConfig.SKILL_ID, plugin);
@@ -630,7 +1279,21 @@ public class DragonSession implements DragonContext {
         if (onSessionClosed != null) onSessionClosed.run();
     }
 
-    private void cancelCurrentAttacks() { sbaTargets.clear(); skillHitCounter.clear(); baTimer = 0; skillApproachTicks = 0; skillWindupTicks = 0; skillExecTicks = 0; }
+    private void cancelCurrentAttacks() {
+        sbaTargets.clear();
+        skillHitCounter.clear();
+        baTimer = 0;
+        skillApproachTicks = 0;
+        skillWindupTicks = 0;
+        skillExecTicks = 0;
+        shiftTicks = 0;
+        shiftNextElem = null;
+        activeRainHitMap = null;
+        absorbWisps.clear();
+        shiftTrackedEnemies.clear();
+        removeShiftOrb();
+    }
+
     private void updateDragonName() {
         if (indoorMode || mainDragon == null || !mainDragon.getBukkitDragon().isValid()) return;
         int sec = Math.max(0, (maxTicks - elapsedTicks) / 20);
@@ -695,6 +1358,7 @@ public class DragonSession implements DragonContext {
     }
     @Override public void finishSkill() {
         if (indoorMode) { state = DragonState.COMBAT_AIR; updateDragonName(); return; }
+        brain.notifyActionFinished(Type.ELEMENT_SKILL);
         state = DragonState.REJOIN_ORBIT; rejoinTicks = 0; rejoinStartPos = currPos.clone();
         LivingEntity smart = SummonPetManager.getSmartTarget(owner);
         orbitCenter = (smart != null && smart.getWorld().equals(world())) ? smart.getLocation().clone() : owner.getLocation().clone();
