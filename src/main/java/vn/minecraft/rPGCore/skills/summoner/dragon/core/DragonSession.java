@@ -536,11 +536,11 @@ public class DragonSession implements DragonContext {
     }
 
     /**
-     * Pha chuyển hệ 8.6s (172 ticks):
+     * Pha chuyển hệ 9.3s (186 ticks):
      * 1..70    (3.5s): Lượn xoắn đỏ LUT tốc độ đằm từ vòng ngoài về vòng nhỏ tâm r=5.0 (apex groundY + 31).
      * 71..130  (3.0s): Hút luồng hạt AbsorbWisp từ bán kính 20..26 vào ngực rồng.
      * 131..140 (0.5s): Đổi hệ + nâng lõi orb BlockDisplay phát sáng lên +6 block phía trên rồng.
-     * 141..172 (1.6s): Bộc phát 1 lượt 18 tia vòm ô cubic Bezier (max 1 track/quái, cap 2 hit).
+     * 141..186 (2.3s): Mưa 18 tia vòm ô cubic Bezier gối đầu (6 mở màn + 12 nối đuôi, max 1 track/quái, cap 2 hit).
      */
     private void tickElementShift(World w) {
         shiftTicks++;
@@ -599,10 +599,10 @@ public class DragonSession implements DragonContext {
                 vfx.spawnTelegraphSpiral(w, shiftGroundCenter, DragonConfig.SHIFT_RAIN_RADIUS, previewNext, chargeTick);
             }
             if (chargeTick == 1) {
-                w.playSound(shiftApexLoc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 1.6f, 1.05f);
+                w.playSound(shiftApexLoc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 4.5f, 1.05f);
                 debugAi("Shift P2 absorb start (3.0s) old=" + shiftOldElem.name() + " -> next=" + previewNext.name());
             } else if (chargeTick % 15 == 0) {
-                w.playSound(currPos, Sound.BLOCK_BEACON_AMBIENT, 1.3f, 0.9f + (float) p * 0.7f);
+                w.playSound(currPos, Sound.BLOCK_BEACON_AMBIENT, 4.2f, 0.9f + (float) p * 0.7f);
             }
         } else if (shiftTicks <= DragonConfig.SHIFT_ORB_RISE_END_TICK) {
             // Pha 3a (0.5s): Đổi hệ + nâng lõi orb BlockDisplay lên +6 block
@@ -865,17 +865,16 @@ public class DragonSession implements DragonContext {
         Collections.shuffle(candidates, rng);
 
         vfx.spawnSphereBurst(w, shiftOrbApexLoc, 4.2, 28, DragonConfig.primaryColor(currentElement), 2.1f, currentElement);
-        w.playSound(shiftOrbApexLoc, Sound.ENTITY_GENERIC_EXPLODE, 1.35f, 1.35f);
-        w.playSound(shiftOrbApexLoc, Sound.ENTITY_ENDER_DRAGON_SHOOT, 1.6f, 1.15f);
-        debugAi("Shift P3b UNIFIED BARRAGE bolts=" + boltCount + " untargetedEnemies=" + candidates.size());
+        w.playSound(shiftOrbApexLoc, Sound.ENTITY_GENERIC_EXPLODE, 4.8f, 1.35f);
+        w.playSound(shiftOrbApexLoc, Sound.ENTITY_ENDER_DRAGON_SHOOT, 4.8f, 1.15f);
 
         int maxTracked = Math.min(candidates.size(), Math.max(1, boltCount / 2));
         int untrackedCount = Math.max(1, boltCount - maxTracked);
         int tracked = 0;
         int ringIdx = 0;
-        int soundBudget = 4;
         double baseAngOffset = rng.nextDouble() * Math.PI * 2.0;
 
+        List<Location> targetPoints = new ArrayList<>(boltCount);
         for (int i = 0; i < boltCount; i++) {
             double x, z;
             // Giữ nguyên chống cháy sườn: tối đa 1 tia khóa thẳng mỗi quái / Dummy
@@ -897,11 +896,37 @@ public class DragonSession implements DragonContext {
                 z = shiftGroundCenter.getZ() + Math.sin(ang) * rad;
             }
             double y = flight.findGroundY(w, x, shiftGroundCenter.getY() + 4.0, z);
-            int delay = rng.nextInt(DragonConfig.SHIFT_RAIN_MAX_LAUNCH_JITTER + 1);
-            int travelSpan = Math.max(1, DragonConfig.SHIFT_BOLT_TRAVEL_MAX_TICKS - DragonConfig.SHIFT_BOLT_TRAVEL_MIN_TICKS + 1);
+            targetPoints.add(new Location(w, x, y, z));
+        }
+
+        // Trộn để tia khóa quái lẫn đều giữa pha mở màn và chuỗi mưa gối đầu
+        Collections.shuffle(targetPoints, rng);
+
+        int openingCount = Math.min(DragonConfig.SHIFT_RAIN_OPENING_BOLTS, boltCount);
+        int tailCount = Math.max(1, boltCount - openingCount);
+        int minTailDelay = Math.min(4, DragonConfig.SHIFT_RAIN_MAX_LAUNCH_JITTER);
+        int maxTailDelay = Math.max(minTailDelay, DragonConfig.SHIFT_RAIN_MAX_LAUNCH_JITTER);
+        int travelSpan = Math.max(1, DragonConfig.SHIFT_BOLT_TRAVEL_MAX_TICKS - DragonConfig.SHIFT_BOLT_TRAVEL_MIN_TICKS + 1);
+
+        debugAi("Shift P3b CASCADE BARRAGE bolts=" + boltCount
+                + " open=" + openingCount
+                + " jitter=" + DragonConfig.SHIFT_RAIN_MAX_LAUNCH_JITTER + "t"
+                + " untargetedEnemies=" + candidates.size());
+
+        for (int k = 0; k < targetPoints.size(); k++) {
+            int delay;
+            if (k < openingCount) {
+                delay = (k * 4) / Math.max(1, openingCount); // 6 tia đầu: 0, 0, 1, 2, 2, 3 ticks
+            } else {
+                int tailIdx = k - openingCount;
+                delay = (tailCount == 1)
+                        ? minTailDelay
+                        : minTailDelay + Math.round((tailIdx / (float) (tailCount - 1)) * (maxTailDelay - minTailDelay));
+            }
             int travel = DragonConfig.SHIFT_BOLT_TRAVEL_MIN_TICKS + rng.nextInt(travelSpan);
-            spawnUmbrellaBeam(w, shiftOrbApexLoc.clone(), new Location(w, x, y, z),
-                    currentElement, activeRainHitMap, soundBudget-- > 0, delay, travel);
+            boolean playImpactSound = (k % 2 == 0); // 9/18 tia phát tiếng rải đều suốt cả đợt mưa
+            spawnUmbrellaBeam(w, shiftOrbApexLoc.clone(), targetPoints.get(k),
+                    currentElement, activeRainHitMap, playImpactSound, delay, travel);
         }
     }
 
@@ -947,7 +972,7 @@ public class DragonSession implements DragonContext {
                     if (tick == travelTicks) {
                         vfx.spawnHeavyImpact(w, p3, boltElem, 0.80, false);
                         if (playSound) {
-                            w.playSound(p3, boltElem.sound, 0.9f, 1.15f + rng.nextFloat() * 0.2f);
+                            w.playSound(p3, boltElem.sound, 1.25f, 1.05f + rng.nextFloat() * 0.25f);
                         }
                         combat.dealElementalAoE(
                                 DragonSession.this, p3,
@@ -1076,7 +1101,7 @@ public class DragonSession implements DragonContext {
 
         buildShiftArcLut(w);
 
-        w.playSound(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 1.5f, 0.8f);
+        w.playSound(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 3.2f, 0.8f);
         debugAi("Shift START | old=" + shiftOldElem.name() + " next=" + shiftNextElem.name()
                 + " | startR=" + String.format("%.1f", shiftStartRadius)
                 + " startAng=" + String.format("%.1f", Math.toDegrees(shiftStartAngle)) + "°"
@@ -1096,9 +1121,9 @@ public class DragonSession implements DragonContext {
                 DragonConfig.primaryColor(currentElement), indoorMode ? 1.8f : 2.6f, currentElement);
         if (!indoorMode) {
             world().spawnParticle(Particle.FIREWORK, center, 28, 2.0, 1.5, 2.0, 0.24);
-            world().playSound(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1.8f, 0.85f);
+            world().playSound(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 4.5f, 0.85f);
         }
-        world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 1.5f, 1.2f);
+        world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 4.2f, 1.2f);
         updateDragonName();
         owner.spigot().sendMessage(ChatMessageType.ACTION_BAR,
                 TextComponent.fromLegacyText("§d[Long Vương] §7Chuyển nguyên tố: " + currentElement.getBadge()));

@@ -81,11 +81,11 @@ public final class DragonConfig {
     public static final int SHIFT_BUFFER_MIN_TICKS = 24; // 1.2s tối thiểu
     public static final int SHIFT_BUFFER_MAX_TICKS = 60; // 3.0s tối đa
 
-    // Timeline ELEMENT_SHIFT 8.6s = 172 ticks (vẫn < ngưỡng hủy 10.0s)
+    // Timeline ELEMENT_SHIFT 9.3s = 186 ticks (vẫn < ngưỡng hủy 10.0s)
     public static final int SHIFT_APPROACH_TICKS = 70;       // 0 -> 3.5s: xoắn đỏ mượt tốc độ đằm
     public static final int SHIFT_BURST_TICK = 130;          // 3.5 -> 6.5s: 3.0s hút hạt xa vào người
     public static final int SHIFT_ORB_RISE_END_TICK = 140;   // 6.5 -> 7.0s: 0.5s nâng orb +6 block
-    public static final int SHIFT_ANIM_TICKS = 172;          // 7.0 -> 8.6s: 1.6s bộc phát 1 lượt mưa beam
+    public static final int SHIFT_ANIM_TICKS = 186;          // 7.0 -> 9.3s: 2.3s mưa beam gối đầu liên thanh
 
     public static final double SHIFT_APEX_HEIGHT = 31.0;
     public static final double SHIFT_ORB_OFFSET_Y = 6.0;
@@ -100,10 +100,11 @@ public final class DragonConfig {
 
     // Orb -> Beam bộc phát 1 lượt thành mái vòm mưa đạn
     public static final int SHIFT_RAIN_BOLT_COUNT = 18;
-    public static final int SHIFT_RAIN_MAX_LAUNCH_JITTER = 4; // Phóng đồng loạt trong 0..0.2s
-    public static final int SHIFT_BOLT_TRAVEL_MIN_TICKS = 10; // 0.5s
-    public static final int SHIFT_BOLT_TRAVEL_MAX_TICKS = 15; // 0.75s (chạm đất rào rào liên hoàn)
-    public static final int SHIFT_BEAM_AFTERGLOW_TICKS = 10;  // 0.5s lưu vệt tán ô rực rỡ
+    public static final int SHIFT_RAIN_OPENING_BOLTS = 6;      // 6 tia bung mở màn (0..3 ticks)
+    public static final int SHIFT_RAIN_MAX_LAUNCH_JITTER = 22; // Đuôi 12 tia rải từ 4..22 ticks (1.1s)
+    public static final int SHIFT_BOLT_TRAVEL_MIN_TICKS = 12;  // 0.60s
+    public static final int SHIFT_BOLT_TRAVEL_MAX_TICKS = 17;  // 0.85s (chạm đất liên hoàn ~1.35s)
+    public static final int SHIFT_BEAM_AFTERGLOW_TICKS = 12;   // 0.60s lưu vệt tán ô
     public static final double SHIFT_BEAM_ARCH_HEIGHT = 5.5;
     public static final double SHIFT_RAIN_RADIUS = 10.5;
     public static final double SHIFT_RAIN_IMPACT_RADIUS = 2.6;
