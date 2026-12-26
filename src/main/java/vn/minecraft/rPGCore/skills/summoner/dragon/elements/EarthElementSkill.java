@@ -59,7 +59,8 @@ public class EarthElementSkill implements IDragonElementSkill {
     private static final double WAVE0_KB_VERT_OUT = 0.62;
     private static final double WAVE0_KB_HORIZ_IN = 0.62;
     private static final double WAVE0_KB_VERT_IN = 0.38;
-    private static final int WAVE0_SLOW_TICKS = 40; // 2.0s Slow II
+    private static final int WAVE0_SLOW_TICKS = 40;      // 2.0s (-50% tốc chạy Player / Slow III trên mob, amp=2)
+    private static final double WAVE0_SLOW_PERCENT = 0.50; // < 1.0 để tránh khóa nhảy JUMP_BOOST 250
 
     private static final Color EARTH_BROWN = Color.fromRGB(115, 82, 52);
     private static final Color EARTH_AMBER = Color.fromRGB(196, 146, 72);
@@ -121,7 +122,7 @@ public class EarthElementSkill implements IDragonElementSkill {
     }
 
     @Override public ElemKind kind() { return ElemKind.EARTH; }
-    @Override public String displayName() { return "Nham Sơn Trấn Thế"; }
+    @Override public String displayName() { return "Đại Địa Rung Chấn"; }
     @Override public double telegraphRadius() { return KNOCKBACK_RADIUS_OUTDOOR; }
 
     @Override
@@ -373,19 +374,21 @@ public class EarthElementSkill implements IDragonElementSkill {
                     applyQuakeKnockback(ctx, center, kbRadius, mini);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        StatusEffectManager.applySlow(le, WAVE0_SLOW_TICKS, 1.0, 2);
+                        StatusEffectManager.applySlow(le, WAVE0_SLOW_TICKS, WAVE0_SLOW_PERCENT, 2);
                     }
                 } else if (wave == 1) {
-                    // Dư chấn làm khựng & nảy nhẹ
+                    // Dư chấn làm khựng & nảy nhẹ (tôn trọng đủ 3 lớp kháng CC)
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        double resistMult = Math.max(0.15, 1.0 - ctx.combat().getKnockbackResist(le));
+                        double resistMult = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
+                        if (resistMult <= 0.01) continue;
                         Vector away = le.getLocation().toVector().subtract(center.toVector()).setY(0);
                         if (away.lengthSquared() > 1e-4) away.normalize().multiply(0.35 * resistMult);
                         Vector cur = le.getVelocity();
-                        le.setVelocity(new Vector(cur.getX() * 0.5 + away.getX(),
+                        double damp = 1.0 - 0.5 * resistMult;
+                        le.setVelocity(new Vector(cur.getX() * damp + away.getX(),
                                 Math.max(cur.getY(), 0.24 * resistMult),
-                                cur.getZ() * 0.5 + away.getZ()));
+                                cur.getZ() * damp + away.getZ()));
                     }
                 }
                 w.spawnParticle(Particle.BLOCK, center.clone().add(0, 0.4, 0), wave == 0 ? 18 : 10,
@@ -400,6 +403,9 @@ public class EarthElementSkill implements IDragonElementSkill {
         double baseVert = mini ? WAVE0_KB_VERT_IN : WAVE0_KB_VERT_OUT;
         for (LivingEntity le : ctx.combat().getNearbyEnemies(ctx.owner(), center, radius)) {
             if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
+            double resistMult = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
+            if (resistMult <= 0.01) continue;
+
             Vector away = le.getLocation().toVector().subtract(center.toVector()).setY(0);
             double dist = away.length();
             if (dist < 1e-3) {
@@ -411,10 +417,16 @@ public class EarthElementSkill implements IDragonElementSkill {
             }
 
             double falloff = 1.0 - 0.35 * Math.min(1.0, dist / radius);
-            double resistMult = Math.max(0.15, 1.0 - ctx.combat().getKnockbackResist(le));
             double horiz = baseHoriz * falloff * resistMult;
-            double vert = baseVert * (0.85 + 0.15 * falloff) * Math.max(0.35, resistMult);
-            le.setVelocity(away.multiply(horiz).setY(vert));
+            double vert = baseVert * (0.85 + 0.15 * falloff) * resistMult;
+
+            Vector cur = le.getVelocity();
+            double keep = 1.0 - resistMult;
+            le.setVelocity(new Vector(
+                    cur.getX() * keep + away.getX() * horiz,
+                    Math.max(cur.getY(), vert),
+                    cur.getZ() * keep + away.getZ() * horiz
+            ));
         }
     }
 

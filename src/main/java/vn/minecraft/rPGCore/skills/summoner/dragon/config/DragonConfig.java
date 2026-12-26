@@ -34,7 +34,7 @@ public final class DragonConfig {
     }
 
     // Debug AI Brain & góc bay (bật true để đọc log chi tiết trong console & chat chủ)
-    public static final boolean DEBUG_AI_LOG = true;
+    public static final boolean DEBUG_AI_LOG = false;
     public static final int BRAIN_THINK_INTERVAL_TICKS = 10; // 0.5s / lần ra quyết định
 
     public static final boolean ALLOW_EARLY_DETONATE = true;
