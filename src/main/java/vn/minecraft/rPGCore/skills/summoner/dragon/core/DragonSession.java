@@ -578,11 +578,17 @@ public class DragonSession implements DragonContext {
                 }
 
                 skillApproachTicks++;
-                double t = flight.easeInOutQuad(Math.min(1.0, skillApproachTicks / (double) DragonConfig.SKILL_APPROACH_TICKS));
-                Location mid = flight.lerpLocation(skillStartPos, skillStagingPos, 0.5).add(0, 3.0, 0);
-                Location pos = flight.bezierPoint(skillStartPos, mid, skillStagingPos, t);
-                currFwd = flight.slerpDirection(currFwd, flight.bezierTangent(skillStartPos, mid, skillStagingPos, t), Math.toRadians(14.0));
-                moveMainSmooth(pos, currFwd, 0.30f);
+                if (skillStartPos.distanceSquared(skillStagingPos) < 1.0) {
+                    Location hover = skillStagingPos.clone().add(0, Math.sin(skillApproachTicks * 0.28) * 0.25, 0);
+                    currFwd = flight.slerpDirection(currFwd, skillDir, Math.toRadians(14.0));
+                    moveMainSmooth(hover, currFwd, 0.30f);
+                } else {
+                    double t = flight.easeInOutQuad(Math.min(1.0, skillApproachTicks / (double) DragonConfig.SKILL_APPROACH_TICKS));
+                    Location mid = flight.lerpLocation(skillStartPos, skillStagingPos, 0.5).add(0, 3.0, 0);
+                    Location pos = flight.bezierPoint(skillStartPos, mid, skillStagingPos, t);
+                    currFwd = flight.slerpDirection(currFwd, flight.bezierTangent(skillStartPos, mid, skillStagingPos, t), Math.toRadians(14.0));
+                    moveMainSmooth(pos, currFwd, 0.30f);
+                }
                 mount.syncUnridden(currPos);
                 updateTrails(currPos, currFwd, true);
                 if (skillApproachTicks >= DragonConfig.SKILL_APPROACH_TICKS) {
