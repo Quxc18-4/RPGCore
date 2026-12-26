@@ -125,6 +125,10 @@ public class DragonVfxRenderer {
     }
 
     public void spawnHeavyImpact(World world, Location center, DragonElement elem, double scale, boolean mini) {
+        spawnHeavyImpact(world, center, elem, scale, mini, true);
+    }
+
+    public void spawnHeavyImpact(World world, Location center, DragonElement elem, double scale, boolean mini, boolean playDefaultSfx) {
         Color mainCol = DragonConfig.primaryColor(elem);
         Color secCol = DragonConfig.secondaryColor(elem);
         Material fallback = switch (DragonConfig.resolveKind(elem)) {
@@ -143,9 +147,58 @@ public class DragonVfxRenderer {
         spawnDust(world, center.clone().add(0, 0.75, 0), mainCol, (float) (2.5 * Math.min(1.4, scale)), 4, 0.8 * scale, 0.45, 0.8 * scale);
         profile.spawnElementParticle(world, center.clone().add(0, 0.4, 0), elem, mini ? 8 : 16, 0.8 * scale, 0.5 * scale, 0.8 * scale, 0.12);
 
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, mini ? 0.55f : 0.95f, 0.78f);
-        world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_CRIT, mini ? 0.6f : 1.0f, 1.3f);
-        world.playSound(center, elem.sound, mini ? 0.45f : 0.85f, 1.15f);
+        if (playDefaultSfx) {
+            world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, mini ? 0.55f : 0.95f, 0.78f);
+            world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_CRIT, mini ? 0.6f : 1.0f, 1.3f);
+            world.playSound(center, elem.sound, mini ? 0.45f : 0.85f, 1.15f);
+        }
+    }
+
+    /** Âm thanh va chạm riêng theo từng hệ (không chèn EXPLODE / ATTACK_CRIT). */
+    public void playElementImpactSound(World w, Location loc, DragonElement elem, boolean mini, boolean isBeam) {
+        float v = (mini ? 0.45f : 0.78f) * (isBeam ? 1.1f : 1.0f);
+        float jitter = rng.nextFloat() * 0.14f;
+        switch (DragonConfig.resolveKind(elem)) {
+            case FIRE -> {
+                w.playSound(loc, Sound.ITEM_FIRECHARGE_USE, v * 0.9f, 0.88f + jitter);
+                w.playSound(loc, Sound.ENTITY_BLAZE_SHOOT, v * 0.55f, 1.15f + jitter);
+            }
+            case ICE -> {
+                w.playSound(loc, Sound.BLOCK_AMETHYST_CLUSTER_BREAK, v * 0.85f, 1.25f + jitter);
+                w.playSound(loc, Sound.BLOCK_POWDER_SNOW_BREAK, v * 0.8f, 0.95f + jitter);
+            }
+            case WIND -> {
+                w.playSound(loc, Sound.ENTITY_BREEZE_WIND_BURST, v * 0.85f, 1.08f + jitter);
+                w.playSound(loc, Sound.ENTITY_BREEZE_SHOOT, v * 0.5f, 1.2f + jitter);
+            }
+            case EARTH -> {
+                w.playSound(loc, Sound.BLOCK_DEEPSLATE_BREAK, v * 0.95f, 0.72f + jitter);
+                w.playSound(loc, Sound.BLOCK_BASALT_BREAK, v * 0.7f, 0.85f + jitter);
+            }
+            case SPIRIT -> {
+                w.playSound(loc, Sound.PARTICLE_SOUL_ESCAPE, v, 0.82f + jitter);
+                w.playSound(loc, Sound.BLOCK_SOUL_SAND_BREAK, v * 0.65f, 0.9f + jitter);
+            }
+            case LIGHT -> {
+                w.playSound(loc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, v * 0.9f, 1.35f + jitter);
+                w.playSound(loc, Sound.BLOCK_ENCHANTMENT_TABLE_USE, v * 0.6f, 1.25f + jitter);
+            }
+        }
+    }
+
+    /** Tiếng nền rất nhẹ khi bãi lầy DoT nhấp sát thương (gọi thưa 1 lần/giây). */
+    public void playElementPoolTickSound(World w, Location loc, DragonElement elem, boolean mini) {
+        float v = mini ? 0.16f : 0.28f;
+        float jitter = rng.nextFloat() * 0.12f;
+        Sound s = switch (DragonConfig.resolveKind(elem)) {
+            case FIRE -> Sound.BLOCK_CAMPFIRE_CRACKLE;
+            case ICE -> Sound.BLOCK_POWDER_SNOW_BREAK;
+            case WIND -> Sound.ENTITY_BREEZE_WIND_BURST;
+            case EARTH -> Sound.BLOCK_BASALT_BREAK;
+            case SPIRIT -> Sound.PARTICLE_SOUL_ESCAPE;
+            case LIGHT -> Sound.BLOCK_AMETHYST_BLOCK_CHIME;
+        };
+        w.playSound(loc, s, v, 0.95f + jitter);
     }
 
     public void spawnVerticalPillar(World w, Location base, double topY, Color color, float size, int steps, DragonElement elem) {

@@ -970,7 +970,7 @@ public class DragonSession implements DragonContext {
                     profile.spawnElementParticle(w, head, boltElem, 2, 0.12, 0.12, 0.12, 0.02);
 
                     if (tick == travelTicks) {
-                        vfx.spawnHeavyImpact(w, p3, boltElem, 0.80, false);
+                        vfx.spawnHeavyImpact(w, p3, boltElem, 0.80, false, false);
                         if (playSound) {
                             w.playSound(p3, boltElem.sound, 1.25f, 1.05f + rng.nextFloat() * 0.25f);
                         }

@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class CombatManager {
 
@@ -62,6 +63,8 @@ public class CombatManager {
 
     // Stack theo UUID để an toàn khi sát thương gọi lồng nhau
     private static final Map<UUID, Deque<DamageContext>> activeDamageContexts = new HashMap<>();
+    private static final Map<UUID, Long> LAST_CRIT_SFX_AT = new ConcurrentHashMap<>();
+    private static final long CRIT_SFX_COOLDOWN_MS = 180L;
 
     // Bảng nén hút máu 12 tầng (11 mốc đầu tới 1.000.000 ST, trên 1M nhân 0.2%)
     private static final double[][] LIFESTEAL_TIERS = {
@@ -175,7 +178,12 @@ public class CombatManager {
             isCritical = true;
             rawDamage *= (1.0 + (finalCritDamage / 100.0));
             target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 15, 0.5, 0.5, 0.5, 0.1);
-            attacker.playSound(attacker.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.2f);
+            long nowMs = System.currentTimeMillis();
+            long lastCritMs = LAST_CRIT_SFX_AT.getOrDefault(attacker.getUniqueId(), 0L);
+            if (nowMs - lastCritMs >= CRIT_SFX_COOLDOWN_MS) {
+                LAST_CRIT_SFX_AT.put(attacker.getUniqueId(), nowMs);
+                attacker.playSound(attacker.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.70f, 1.2f);
+            }
             // [SET 4] HUNTER: Tăng 15% Tốc chạy trong 3 giây (60 ticks) bằng Stats
             if (rpgPlayer.hasSetBonus("hunter", 4)) {
                 StatusEffectManager.applySpeed(attacker, 60, 0.15);

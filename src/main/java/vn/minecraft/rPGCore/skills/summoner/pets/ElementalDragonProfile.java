@@ -39,9 +39,9 @@ public class ElementalDragonProfile implements IPetProfile {
     // Thứ tự khớp trực tiếp 6 nguyên tố trong ResonanceSkill.java
     public enum DragonElement {
         FIRE("Hỏa", "§c", Particle.FLAME, null, Sound.ITEM_FIRECHARGE_USE),
-        ICE("Băng", "§b", Particle.SNOWFLAKE, null, Sound.BLOCK_GLASS_BREAK),
+        ICE("Băng", "§b", Particle.SNOWFLAKE, null, Sound.BLOCK_AMETHYST_CLUSTER_BREAK),
         WIND("Gió", "§f", Particle.CLOUD, null, Sound.ENTITY_BREEZE_SHOOT),
-        EARTH("Đại Địa", "§6", Particle.DUST, new Particle.DustOptions(Color.fromRGB(168, 118, 62), 1.4f), Sound.BLOCK_GRAVEL_BREAK),
+        EARTH("Đại Địa", "§6", Particle.DUST, new Particle.DustOptions(Color.fromRGB(168, 118, 62), 1.4f), Sound.BLOCK_DEEPSLATE_BREAK),
         SPIRIT("Tâm Linh", "§3", Particle.SOUL_FIRE_FLAME, null, Sound.PARTICLE_SOUL_ESCAPE),
         LIGHT("Ánh Sáng", "§e", Particle.END_ROD, null, Sound.BLOCK_AMETHYST_BLOCK_CHIME);
 
