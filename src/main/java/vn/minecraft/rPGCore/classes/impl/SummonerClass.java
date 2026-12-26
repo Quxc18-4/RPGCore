@@ -553,6 +553,7 @@ public class SummonerClass extends RPGClass {
                         .clearDefendIfMatch(owner, rec.targetId);
                 if (ent instanceof LivingEntity) {
                     ent.removeMetadata(markKey, plugin);
+                    ent.removeMetadata("Summoner_Marked", plugin);
                     removedTargets.add((LivingEntity) ent);
                 }
             } else {
@@ -767,6 +768,9 @@ public class SummonerClass extends RPGClass {
     public void onPlayerDeath(Player player, RPGPlayer rpgPlayer) {
         vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager
                 .handleOwnerDeath(player, rpgPlayer, getOwnerPetIds(player.getUniqueId()));
+        // Chủ chết = rồng chết -> bắt buộc chạy CD 220/210/190s
+        // (Xác nhận tham số boolean thứ 2 khi đối chiếu DragonSummonUltimateSkill.java: truyền cờ triggerCooldown = true)
+        DragonSummonUltimateSkill.forceCleanupForOwner(player.getUniqueId(), true);
         clearAllPets(player);
     }
     public void unregisterDragonLock(UUID lockPetId, RPGPlayer owner, double refundAmount) {

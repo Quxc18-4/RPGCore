@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class ElementalDragonProfile implements IPetProfile {
 
@@ -38,9 +39,9 @@ public class ElementalDragonProfile implements IPetProfile {
     // Thứ tự khớp trực tiếp 6 nguyên tố trong ResonanceSkill.java
     public enum DragonElement {
         FIRE("Hỏa", "§c", Particle.FLAME, null, Sound.ITEM_FIRECHARGE_USE),
-        ICE("Băng", "§b", Particle.SNOWFLAKE, null, Sound.BLOCK_GLASS_BREAK),
+        ICE("Băng", "§b", Particle.SNOWFLAKE, null, Sound.BLOCK_AMETHYST_CLUSTER_BREAK),
         WIND("Gió", "§f", Particle.CLOUD, null, Sound.ENTITY_BREEZE_SHOOT),
-        EARTH("Đại Địa", "§6", Particle.DUST, new Particle.DustOptions(Color.fromRGB(168, 118, 62), 1.4f), Sound.BLOCK_GRAVEL_BREAK),
+        EARTH("Đại Địa", "§6", Particle.DUST, new Particle.DustOptions(Color.fromRGB(168, 118, 62), 1.4f), Sound.BLOCK_DEEPSLATE_BREAK),
         SPIRIT("Tâm Linh", "§3", Particle.SOUL_FIRE_FLAME, null, Sound.PARTICLE_SOUL_ESCAPE),
         LIGHT("Ánh Sáng", "§e", Particle.END_ROD, null, Sound.BLOCK_AMETHYST_BLOCK_CHIME);
 
@@ -85,7 +86,8 @@ public class ElementalDragonProfile implements IPetProfile {
 
     public double getBaImpactMult(int level) { return 0.30 + (level * 0.08); }     // 38% / 46% / 54%
     public double getBaPoolTickMult(int level) { return 0.06 + (level * 0.04); }   // 10% / 14% / 18%
-    public int getBaCooldownTicks(int level) { return 44 - (level * 4); }          // 40 / 36 / 32 ticks
+    // 60 / 56 / 52 ticks (3.0s / 2.8s / 2.6s) -> ~7–9 phát / 30s
+    public int getBaCooldownTicks(int level) { return 64 - (level * 4); }
     public double getBombMult(int level) { return 0.48 + (level * 0.12); }         // 60% / 72% / 84%
     public double getDiveMult(int level) { return 2.80 + (level * 0.80); }         // 360% / 440% / 520%
     public double getExtraMagicPen(DragonElement element) {
@@ -118,22 +120,8 @@ public class ElementalDragonProfile implements IPetProfile {
     // HIỆU ỨNG HẠT & TÁC ĐỘNG 6 NGUYÊN TỐ
     // ==========================================
     public DragonElement pickStartingElement(Player owner) {
-        if (owner.hasMetadata("Resonance_Stats")) {
-            List<MetadataValue> meta = owner.getMetadata("Resonance_Stats");
-            if (!meta.isEmpty() && meta.get(0).value() instanceof Map<?, ?> map) {
-                if (getDouble(map, "BurnChance") > 0) return DragonElement.FIRE;
-                if (getDouble(map, "SlowChance") > 0) return DragonElement.ICE;
-                if (getDouble(map, "EffectResistance") > 0) return DragonElement.WIND;
-                if (getDouble(map, "HealOnHit") > 0) return DragonElement.LIGHT;
-                if (getDouble(map, "ArmorPen") > 0) return DragonElement.SPIRIT;
-            }
-        }
-        return DragonElement.FIRE;
-    }
-
-    private double getDouble(Map<?, ?> map, String key) {
-        Object val = map.get(key);
-        return (val instanceof Number n) ? n.doubleValue() : 0.0;
+        DragonElement[] values = DragonElement.values();
+        return values[ThreadLocalRandom.current().nextInt(values.length)];
     }
 
     public void spawnElementParticle(World world, Location loc, DragonElement element, int count,
@@ -160,9 +148,6 @@ public class ElementalDragonProfile implements IPetProfile {
         }
     }
 
-    /**
-     * Gọi sau khi CombatManager.applySkillDamage đã chạy lên từng mục tiêu còn sống.
-     */
     public void applyElementOnTarget(Player owner, LivingEntity target, Location impactCenter,
                                      DragonElement element, boolean fromDive) {
         if (!target.isValid() || target.isDead()) return;
@@ -184,9 +169,6 @@ public class ElementalDragonProfile implements IPetProfile {
         }
     }
 
-    /**
-     * Hiệu ứng hỗ trợ chủ nhân (chạy 1 lần cho mỗi pha đòn đánh, tránh hồi máu/cộng khiên xN khi nổ AoE).
-     */
     public void triggerOwnerElementEffect(Player owner, RPGPlayer rpgOwner, int level, DragonElement element, boolean isBigHit) {
         if (!owner.isOnline() || owner.isDead()) return;
 
@@ -215,9 +197,6 @@ public class ElementalDragonProfile implements IPetProfile {
         }
     }
 
-    /**
-     * Tách riêng metadata để không cộng dồn vô hạn và không xóa nhầm khiên Earth (Resonance) hoặc Light_Shield_Amount.
-     */
     private void applyEarthShield(Player owner, double newAmount, long durationTicks) {
         RPGCore plugin = RPGCore.getInstance();
         clearOwnerShield(owner);

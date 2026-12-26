@@ -17,6 +17,9 @@ import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 
 public class DragonMountController {
 
+    // Thêm hằng số đầu class DragonMountController:
+    private static final double MOUNT_BAR_MAX_HP = 20.0; // 20.0 = 10 tim nguyên
+
     private final JavaPlugin plugin;
     private final Player owner;
     private Pig seat;
@@ -57,6 +60,8 @@ public class DragonMountController {
             setAttr(p, Attribute.GRAVITY, 0.0);
             setAttr(p, Attribute.KNOCKBACK_RESISTANCE, 1.0);
             setAttr(p, Attribute.MOVEMENT_SPEED, 0.0);
+            setAttr(p, Attribute.MAX_HEALTH, MOUNT_BAR_MAX_HP);
+            p.setHealth(MOUNT_BAR_MAX_HP);
             p.setMetadata(DragonConfig.META_DRAGON_ULT, new FixedMetadataValue(plugin, owner.getUniqueId().toString()));
         });
     }
@@ -172,5 +177,23 @@ public class DragonMountController {
         ejectOwnerSafely(80, 5_000L);
         if (seat != null && seat.isValid()) seat.remove();
         seat = null;
+    }
+    // Thêm method mới trong DragonMountController:
+    /**
+     * Đồng bộ thanh máu khi cưỡi: 10 tim = 100% máu rồng (1 tim = 10%, 0.5 tim = 5%).
+     * Dùng tỷ lệ phần trăm nên không bị trần maxHealth của spigot.yml ép xuống.
+     */
+    public void syncMountHealthBar(double currentDragonHp, double maxDragonHp) {
+        if (seat == null || !seat.isValid() || seat.isDead() || maxDragonHp <= 0.0) return;
+        AttributeInstance hpAttr = seat.getAttribute(Attribute.MAX_HEALTH);
+        if (hpAttr != null && Math.abs(hpAttr.getBaseValue() - MOUNT_BAR_MAX_HP) > 0.01) {
+            hpAttr.setBaseValue(MOUNT_BAR_MAX_HP);
+        }
+        double ratio = Math.max(0.0, Math.min(1.0, currentDragonHp / maxDragonHp));
+        // Giữ tối thiểu 0.5 để ghế Pig không chết đột ngột khi rồng còn sống
+        double displayHp = (currentDragonHp > 0.0) ? Math.max(0.5, ratio * MOUNT_BAR_MAX_HP) : 0.5;
+        if (Math.abs(seat.getHealth() - displayHp) > 0.05) {
+            seat.setHealth(Math.min(MOUNT_BAR_MAX_HP, displayHp));
+        }
     }
 }

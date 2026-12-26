@@ -2,6 +2,7 @@ package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
+import org.bukkit.ChatColor;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -99,7 +100,22 @@ public class DragonCombatService {
         List<LivingEntity> hits = new ArrayList<>();
         if (world == null || !owner.isOnline()) return hits;
 
-        double summonMult = 1.0 + (rpgOwner.getTotalStatsMap().getOrDefault("Sát thương Triệu hồi", 0.0) / 100.0);
+        double summonBonusPct = rpgOwner.getTotalStatsMap().getOrDefault("Sát thương Triệu hồi", 0.0);
+        double resonanceDmgBonus = 0.0;
+        double resonanceBurnChancePct = 0.0;
+        double resonanceSlowChancePct = 0.0;
+
+        if (owner.hasMetadata("Resonance_Stats")) {
+            List<MetadataValue> meta = owner.getMetadata("Resonance_Stats");
+            if (!meta.isEmpty() && meta.get(0).value() instanceof Map<?, ?> map) {
+                resonanceDmgBonus = readMapDouble(map, "DamageMultiplier");
+                resonanceBurnChancePct = readMapDouble(map, "BurnChance") * 100.0;
+                resonanceSlowChancePct = readMapDouble(map, "SlowChance") * 100.0;
+            }
+        }
+
+        // Khớp công thức tổng hệ số của CombatManager.calculatePetDamage (không bị swarmPenalty / chia crit)
+        double summonMult = 1.0 + (summonBonusPct / 100.0) + resonanceDmgBonus;
         double extraPen = profile.getExtraMagicPen(element);
         String markKey = "Summoner_Mark_" + owner.getUniqueId();
         boolean hitAny = false;
@@ -110,7 +126,8 @@ public class DragonCombatService {
 
             double adjMult = baseMult * summonMult;
             long markExp = readLong(target, markKey);
-            if (markExp > System.currentTimeMillis()) adjMult *= 1.30;
+            boolean hasMark = markExp > System.currentTimeMillis();
+            if (hasMark) adjMult *= 1.30;
             else if (markExp > 0L) target.removeMetadata(markKey, plugin);
 
             if (hitCounter != null) {
@@ -119,7 +136,13 @@ public class DragonCombatService {
                 if (count >= 2) adjMult *= subsequentMult;
             }
 
-            double dmg = CombatManager.calculateDamage(owner, rpgOwner, target, adjMult, 0.0, extraPen, 0.0, true, false);
+            // FIX: extraPen truyền đúng vào tham số thứ 5 (extraArmorPen / extraMagicPen khi isMagic = true)
+            double dmg = CombatManager.calculateDamage(owner, rpgOwner, target, adjMult, extraPen, 0.0, 0.0, true, false);
+            if (hasMark && target.getCustomName() != null
+                    && ChatColor.stripColor(target.getCustomName()).contains("Dummy")) {
+                owner.sendMessage("§d[Long Vương - Đánh dấu x1.30] §7(" + element.displayName + ")");
+            }
+
             boolean hadGhost = owner.hasMetadata("Ghost_L_Blocker");
             if (!hadGhost) owner.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
             try { CombatManager.applySkillDamage(owner, target, dmg); }
@@ -128,6 +151,13 @@ public class DragonCombatService {
             hitAny = true;
             if (!target.isValid() || target.isDead()) continue;
             hits.add(target);
+
+            if (resonanceBurnChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceBurnChancePct) {
+                target.setFireTicks(Math.max(target.getFireTicks(), 60));
+            }
+            if (resonanceSlowChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceSlowChancePct) {
+                StatusEffectManager.applySlow(target, 40, 0.30, 1);
+            }
             if (fromUltFinisher) StatusEffectManager.applySlow(target, 40, 1.0, 5);
             profile.applyElementOnTarget(owner, target, center, element, fromUltFinisher);
         }
@@ -151,7 +181,6 @@ public class DragonCombatService {
         flat.normalize();
 
         if (tick <= DragonConfig.SBA_RISE_END_TICK) {
-            // Nhịp 1: Đạp vọt ngược lên cho thân/đuôi rủ thấp bên dưới
             double p = ctx.flight().easeInOutQuad(tick / (double) DragonConfig.SBA_RISE_END_TICK);
             Location risePos = basePos.clone().add(flat.clone().multiply(0.35 * p)).add(0, 3.0 * p, 0);
             ctx.moveMainWithPitch(risePos, flat, (float) (30.0 * p), 0.35f);
@@ -159,7 +188,6 @@ public class DragonCombatService {
             vfx.spawnAmbientMote(world, mouth, ctx.elem(), 4, 0.85, 0.08);
             vfx.spawnDust(world, mouth, DragonConfig.secondaryColor(ctx.elem()), 2.2f, 3, 0.4, 0.4, 0.4);
         } else {
-            // Nhịp 2 & 3: Phanh khựng, chúi đầu xuống -34° tạo dáng gập cổ U ngược và xả chùm tia!
             double dipP = Math.min(1.0, (tick - DragonConfig.SBA_RISE_END_TICK) / (double) (DragonConfig.SBA_DIP_END_TICK - DragonConfig.SBA_RISE_END_TICK));
             Location dipPos = basePos.clone().add(flat.clone().multiply(0.35)).add(0, 3.0 - 1.45 * ctx.flight().easeInOutQuad(dipP), 0);
             ctx.moveMainWithPitch(dipPos, flat, (float) (30.0 - 64.0 * dipP), 0.48f);
@@ -168,10 +196,12 @@ public class DragonCombatService {
                 Location mouth = dipPos.clone().add(flat.clone().multiply(4.1)).add(0, -0.7, 0);
                 double perTarget = targets.size() == 1 ? (baImpactMult * 1.15) : (baImpactMult * 0.80);
                 world.playSound(mouth, Sound.ENTITY_ENDER_DRAGON_SHOOT, 1.9f, 0.9f);
+                int beamIdx = 0;
                 for (LivingEntity target : new ArrayList<>(targets)) {
                     if (CombatManager.canTarget(ctx.owner(), target)) {
+                        boolean leadSfx = (beamIdx++ == 0); // Cả chùm 6 tia chỉ 1 tia phát tiếng hit/pool
                         fireBreathProjectile(ctx, mouth, target.getLocation().add(0, 0.9, 0),
-                                perTarget, baPoolMult * 0.65, ctx.elem(), true, false);
+                                perTarget, baPoolMult * 0.65, ctx.elem(), true, false, leadSfx);
                     }
                 }
                 ctx.owner().spigot().sendMessage(ChatMessageType.ACTION_BAR,
@@ -184,9 +214,16 @@ public class DragonCombatService {
 
     public void fireBreathProjectile(DragonContext ctx, Location from, Location to, double impactMult, double poolMult,
                                      DragonElement elem, boolean isBeam, boolean playSound) {
+        fireBreathProjectile(ctx, from, to, impactMult, poolMult, elem, isBeam, playSound, true);
+    }
+
+    public void fireBreathProjectile(DragonContext ctx, Location from, Location to, double impactMult, double poolMult,
+                                     DragonElement elem, boolean isBeam, boolean playLaunchSound, boolean playImpactSound) {
         World w = from.getWorld();
         if (w == null) return;
-        if (playSound) w.playSound(from, Sound.ENTITY_ENDER_DRAGON_SHOOT, ctx.indoorMode() ? 0.5f : 1.05f, 1.15f);
+        if (playLaunchSound) {
+            w.playSound(from, Sound.ENTITY_ENDER_DRAGON_SHOOT, ctx.indoorMode() ? 0.45f : 0.85f, 1.18f);
+        }
 
         Location start = from.clone(), end = to.clone();
         int totalSteps = isBeam
@@ -197,7 +234,10 @@ public class DragonCombatService {
         ctx.trackTask(new BukkitRunnable() {
             int step = 0;
             @Override public void run() {
-                if (ctx.isEnded() || !ctx.owner().isOnline()) { cancel(); return; }
+                if (ctx.isEnded() || !ctx.owner().isOnline() || !plugin.isEnabled() || !w.equals(ctx.world())) {
+                    cancel();
+                    return;
+                }
                 double t = Math.min(1.0, ++step / (double) totalSteps);
                 Location pos = ctx.flight().lerpLocation(start, end, t);
                 if (!isBeam) pos.add(0, Math.sin(t * Math.PI) * 1.25, 0);
@@ -209,27 +249,53 @@ public class DragonCombatService {
 
                 if (step >= totalSteps) {
                     cancel();
-                    w.spawnParticle(Particle.EXPLOSION, end, 1);
-                    vfx.spawnHeavyImpact(w, end, elem, isBeam ? 1.05 : 0.85, ctx.indoorMode());
+                    double groundY = ctx.flight().findGroundY(w, end.getX(), end.getY() + 1.5, end.getZ());
+                    Location groundLoc = new Location(w, end.getX(), groundY, end.getZ());
+
+                    // Kiểm tra trước khi gây ST để phát one-shot giết quái vẫn tính là bắn trúng
+                    boolean hitSomething = false;
+                    for (Entity e : w.getNearbyEntities(end, 3.5, 3.5, 3.5)) {
+                        if (e instanceof LivingEntity le && le.isValid() && !le.isDead()
+                                && CombatManager.canTarget(ctx.owner(), le)) {
+                            hitSomething = true;
+                            break;
+                        }
+                    }
+
+                    vfx.spawnHeavyImpact(w, groundLoc, elem, isBeam ? 1.05 : 0.85, ctx.indoorMode(), false);
+                    if (playImpactSound) {
+                        vfx.playElementImpactSound(w, groundLoc, elem, ctx.indoorMode(), isBeam);
+                    }
                     dealElementalAoE(ctx, end, 3.5, impactMult, elem, false, null, 1, 1.0);
-                    if (poolMult > 0) spawnOrganicBreathPool(ctx, end.clone(), poolMult, elem);
+                    // Bắn trúng mới tạo bãi lầy (nếu muốn bắn hụt vẫn tạo bãi chặn vùng -> bỏ "&& hitSomething")
+                    if (poolMult > 0 && hitSomething) {
+                        spawnOrganicBreathPool(ctx, groundLoc, poolMult, elem, playImpactSound);
+                    }
                 }
             }
         }.runTaskTimer(plugin, 0L, 1L));
     }
 
-    private void spawnOrganicBreathPool(DragonContext ctx, Location center, double tickMult, DragonElement elem) {
+    private void spawnOrganicBreathPool(DragonContext ctx, Location center, double tickMult,
+                                        DragonElement elem, boolean playPoolSound) {
         World w = center.getWorld();
         if (w == null) return;
+        double groundY = ctx.flight().findGroundY(w, center.getX(), center.getY() + 1.5, center.getZ());
+        Location ground = new Location(w, center.getX(), groundY, center.getZ());
         Color mainCol = DragonConfig.primaryColor(elem), secCol = DragonConfig.secondaryColor(elem);
         ctx.trackTask(new BukkitRunnable() {
             int ticks = 0;
             @Override public void run() {
-                if (ctx.isEnded() || !ctx.owner().isOnline() || !plugin.isEnabled() || ticks >= 40) { cancel(); return; }
+                if (ctx.isEnded() || !ctx.owner().isOnline() || !plugin.isEnabled() || !w.equals(ctx.world()) || ticks >= 40) {
+                    cancel();
+                    return;
+                }
                 int scatter = ctx.indoorMode() ? 5 : 9;
                 for (int i = 0; i < scatter; i++) {
                     double r = Math.sqrt(rng.nextDouble()) * 3.2, a = rng.nextDouble() * Math.PI * 2.0;
-                    Location p = new Location(w, center.getX() + Math.cos(a) * r, center.getY() + 0.18 + rng.nextDouble() * 0.45, center.getZ() + Math.sin(a) * r);
+                    Location p = new Location(w, ground.getX() + Math.cos(a) * r,
+                            ground.getY() + 0.08 + rng.nextDouble() * 0.25,
+                            ground.getZ() + Math.sin(a) * r);
                     if (i % 3 == 0) vfx.spawnAmbientMote(w, p, elem, 1, 0.08, 0.04);
                     else vfx.spawnDust(w, p, i % 2 == 0 ? mainCol : secCol, 1.0f + rng.nextFloat() * 0.6f, 1, 0.05, 0.05, 0.05);
                 }
@@ -237,13 +303,26 @@ public class DragonCombatService {
                     double spin = ticks * 0.25;
                     for (int arm = 0; arm < 3; arm++) {
                         double a = spin + arm * (2.0 * Math.PI / 3.0);
-                        profile.spawnElementParticle(w, new Location(w, center.getX() + Math.cos(a) * 1.75, center.getY() + 0.25, center.getZ() + Math.sin(a) * 1.75), elem, 1, 0.05, 0.08, 0.05, 0.02);
+                        profile.spawnElementParticle(w, new Location(w,
+                                ground.getX() + Math.cos(a) * 1.75,
+                                ground.getY() + 0.15,
+                                ground.getZ() + Math.sin(a) * 1.75), elem, 1, 0.05, 0.05, 0.05, 0.02);
                     }
                 }
-                if (ticks % 10 == 0) dealElementalAoE(ctx, center, 3.5, tickMult, elem, false, null, 1, 1.0);
+                if (ticks % 10 == 0) {
+                    dealElementalAoE(ctx, ground, 3.5, tickMult, elem, false, null, 1, 1.0);
+                    if (playPoolSound && (ticks == 0 || ticks == 20)) {
+                        vfx.playElementPoolTickSound(w, ground, elem, ctx.indoorMode());
+                    }
+                }
                 ticks += 2;
             }
         }.runTaskTimer(plugin, 10L, 2L));
+    }
+
+    private static double readMapDouble(Map<?, ?> map, String key) {
+        Object val = map.get(key);
+        return (val instanceof Number n) ? n.doubleValue() : 0.0;
     }
 
     public static long readLong(Entity e, String key) {

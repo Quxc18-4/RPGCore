@@ -6,12 +6,12 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.classes.impl.SummonerClass;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
-import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.DragonState;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonCombatService;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonEventListener;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonFlightController;
@@ -27,14 +27,18 @@ public class DragonSummonUltimateSkill implements ISkill {
     public static final String META_DRAGON_ULT = DragonConfig.META_DRAGON_ULT;
 
     private final JavaPlugin plugin;
+    private static JavaPlugin pluginRef;
     private final ElementalDragonProfile profile = new ElementalDragonProfile();
 
     private static final Map<UUID, DragonSession> ACTIVE_SESSIONS = new ConcurrentHashMap<>();
     private static final Map<UUID, DragonSession> LOCK_ID_TO_SESSION = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> PERSISTENT_COOLDOWNS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> COOLDOWN_NOTIFY_TASKS = new ConcurrentHashMap<>();
     private static boolean hooksRegistered = false;
 
     public DragonSummonUltimateSkill(JavaPlugin plugin) {
         this.plugin = plugin;
+        pluginRef = plugin;
         Bukkit.getPluginManager().registerEvents(new DragonEventListener(plugin, ACTIVE_SESSIONS), plugin);
         registerGlobalHooks();
     }
@@ -69,7 +73,7 @@ public class DragonSummonUltimateSkill implements ISkill {
     @Override public int getRequiredPlayerLevel() { return 50; }
     @Override public Map<String, Integer> getRequiredSkills() { return new HashMap<>(); }
     @Override public double getManaCost(int level) { return DragonConfig.BASE_MANA_REQUIRED; }
-    @Override public long getCooldown(int level) { return (50L - (level * 5L)) * 1000L; }
+    @Override public long getCooldown(int level) { return DragonConfig.getCooldownMs(level); }
     @Override public void onServerDisable() { cleanupAll(); }
 
     @Override
@@ -77,40 +81,57 @@ public class DragonSummonUltimateSkill implements ISkill {
         int dur = DragonConfig.getBaseDurationSeconds(level);
         int cdSec = (int) (getCooldown(level) / 1000L);
         int mini = DragonConfig.getBaseMiniCount(level);
+        int baseMana = (int) DragonConfig.BASE_MANA_REQUIRED;
         int drPct = (int) Math.round(DragonConfig.getCombatDamageReduction(level) * 100);
+        int moveBonus = (int) Math.round(DragonConfig.COMBAT_MOVE_SPEED_BONUS);
+        int mountedDrPct = (int) Math.round(DragonConfig.MOUNTED_DAMAGE_REDUCTION * 100);
         int baPct = (int) Math.round(profile.getBaImpactMult(level) * 100);
         int poolPct = (int) Math.round(profile.getBaPoolTickMult(level) * 100);
         int bombPct = (int) Math.round(profile.getBombMult(level) * 100);
         int divePct = (int) Math.round(profile.getDiveMult(level) * 100);
+        int rainPct = (int) Math.round(profile.getBombMult(level) * DragonConfig.SHIFT_RAIN_BOLT_BOMB_RATIO * 100);
+        int subseqPct = (int) Math.round(DragonConfig.SHIFT_RAIN_SUBSEQUENT_MULT * 100);
+        int maxEarlyPct = (int) Math.round(DragonConfig.MAX_EARLY_DETONATE_BONUS * 100);
+        int rotSec = DragonConfig.ROTATION_ACTIVE_TICKS / 20;
+        int subBaCd = (int) (DragonConfig.SUB_BA_CD_MS / 1000L);
+        int subSkillCd = (int) (DragonConfig.SUB_SKILL_CD_MS / 1000L);
+        int warnSec = DragonConfig.ASCEND_WARNING_TICKS / 20;
+        String arrivalSec = String.format(Locale.ROOT, "%.1f", DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0);
+        String shiftSec = String.format(Locale.ROOT, "%.1f", DragonConfig.SHIFT_ANIM_TICKS / 20.0);
+        String earlyPctPerSec = String.format(Locale.ROOT, "%.1f", DragonConfig.EARLY_DETONATE_BONUS_PER_SEC * 100.0);
 
         return Arrays.asList(
-                "§6§o\"Khi bầu trời rực cháy dưới đôi cánh cổ đại, mọi vương quốc đều phải quỳ gối...\"",
+                "§6§o\"Khi khe nứt xé toạc bầu trời dưới đôi cánh cổ đại, mọi vương quốc đều phải quỳ gối...\"",
                 "",
                 "§7Thu hồi toàn bộ linh thú và dâng hiến trọn nguồn ma lực",
-                "§7để phá vỡ phong ấn cổ, triệu hồi Chúa Rồng từ tầng mây",
+                "§7để xé rách không gian, triệu hồi Chúa Rồng giáng lâm",
                 "§7— hoặc đánh thức bầy rồng con giữa lòng hang sâu.",
                 "",
                 "§f§l[THÔNG SỐ TUYỆT KỸ]",
-                "§f▪ Tiêu hao: §bKhóa toàn bộ Mana §8(Tối thiểu 350)",
-                "§f▪ Thời gian: §a" + dur + " giây §8| §fHồi chiêu: §b" + cdSec + " giây §8(Sau khi phát nổ)",
-                "§f▪ Ngoài trời: §61 Chúa Rồng §8(+5s mỗi 200 Mana dư, tối đa +30s)",
-                "§f▪ Trong hang: §e" + mini + " Rồng Con §8(+1 con mỗi 250 Mana dư, tối đa 10)",
-                "§f▪ Buff chủ nhân: §a+" + drPct + "% Miễn thương §8| §a+15% Tốc chạy",
+                "§f▪ Tiêu hao: §bKhóa toàn bộ Mana §8(Tối thiểu " + baseMana + ")",
+                "§f▪ Thời gian: §a" + dur + " giây §8| §fHồi chiêu: §b" + cdSec + " giây §8(trước CDR)",
+                "§f▪ Giáng lâm: §dXé khe nứt không gian §8(" + arrivalSec + "s ngoài trời, cộng bù riêng • thuần hiệu ứng)",
+                "§f▪ Ngoài trời: §61 Chúa Rồng §8(+" + DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP + "s mỗi " + (int) DragonConfig.OUTDOOR_BONUS_MANA_STEP + " Mana dư, không giới hạn)",
+                "§f▪ Trong hang: §e" + mini + " Rồng Con §8(+1 con & +" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + "s mỗi " + (int) DragonConfig.INDOOR_BONUS_MANA_STEP + " Mana, tối đa " + DragonConfig.MAX_MINI_DRAGONS + ")",
+                "§f▪ Buff chủ nhân: §a+" + drPct + "% Miễn thương §8| §a+" + moveBonus + "% Tốc chạy",
                 "§f▪ Hơi thở: §c" + baPct + "% §fST phép + vùng §c" + poolPct + "%§f/0.5s §8(2 giây)",
-                "§f▪ Đòn thứ 3: §eVọt lên gập đầu xả chùm tối đa 6 mục tiêu Stack",
+                "§f▪ Liên Xạ (SubBA): §eCD " + subBaCd + "s §8(tối đa " + DragonConfig.MAX_SUB_BA_PER_ROTATION + " lần/" + rotSec + "s ngoài trời, tối đa " + DragonConfig.MAX_SBA_TARGETS + " mục tiêu Stack)",
                 "",
                 "§b§l❖ 6 CHIÊU THỨC NGUYÊN TỐ ❖",
-                "§7Xoay hệ mỗi §a5 giây §7hoặc khi thi triển tuyệt kỹ phụ (§aCD 8s§7):",
+                "§7Khởi đầu §angẫu nhiên 1 hệ§7; ngoài trời đổi hệ không lặp vòng sau §a" + rotSec + "s",
+                "§7(§e" + shiftSec + "s§7 xoắn lên đỉnh vòm trời, tụ lõi nguyên tố xả §e" + DragonConfig.SHIFT_RAIN_BOLT_COUNT + " tia vòm §c" + rainPct + "% §7ST phép, tối đa §e" + DragonConfig.SHIFT_RAIN_MAX_HITS_PER_TARGET + " hit/mục tiêu§7, hit sau §c" + subseqPct + "% ST§7).",
+                "§7Trong hang: mỗi rồng con bay tự do và giữ cố định §a1 nguyên tố riêng§7.",
                 "§cHỏa §8(mưa thiên thạch) • §bBăng §8(quật đuôi gai băng) • §fGió §8(xoắn lốc)",
                 "§6Đại Địa §8(sóng chấn địa) • §3Tâm Linh §8(trường lực đẩy lùi) • §eÁnh Sáng §8(thần quang)",
-                "§7Hệ số nền: §c" + bombPct + "% §7ST phép §8(có cân bằng AoE & khống chế).",
+                "§7Hệ số nền: §c" + bombPct + "% §7ST phép §8(Special CD " + subSkillCd + "s, max " + DragonConfig.MAX_SPECIAL_PER_ROTATION + "/" + rotSec + "s).",
                 "",
                 "§4§l❖ ĐÒN HỦY DIỆT ❖",
-                "§7Trong §a3 giây cuối§7, gầm báo hiệu rồi vút lên trời phát nổ",
+                "§7Trong §a" + warnSec + " giây cuối§7, gầm báo hiệu rồi vút lên trời phát nổ",
                 "§7bán kính §e8 block§7, gây §c" + divePct + "% §7ST phép và khóa cứng §e2 giây§7.",
+                "§7Tái kích hoạt sớm để nổ ngay: §c+" + earlyPctPerSec + "% ST §7cho mỗi §e1s còn dư §8(tối đa +" + maxEarlyPct + "%)§7.",
                 "",
-                "§8▪ Shift+Chuột phải: Gọi hạ / Tiếp tục đánh (Không thể hủy sớm)",
-                "§8▪ Chuột phải khi hạ thấp: Cưỡi (Click để dừng/bay, +30% Miễn thương)",
+                "§8▪ Shift+Chuột phải: Gọi hạ / Tiếp tục đánh",
+                "§8▪ Chuột phải khi hạ thấp: Cưỡi (Click dừng/bay, 10 tim = 100% máu rồng, +" + mountedDrPct + "% Miễn thương)",
                 "",
                 "§8§o(Khế ước trói buộc bằng toàn bộ ma lực, kết thúc trong ngọn lửa hủy diệt)"
         );
@@ -121,19 +142,30 @@ public class DragonSummonUltimateSkill implements ISkill {
         UUID ownerId = player.getUniqueId();
         DragonSession active = ACTIVE_SESSIONS.get(ownerId);
         if (active != null && !active.isEnded()) {
-            if (DragonConfig.ALLOW_EARLY_DETONATE) active.enterAscendBurstWarning();
-            else player.sendMessage("§6§l[Thượng Cổ Long Vương] §fKhông thể thu hồi cho tới khi Thiên Giáng kết thúc!");
+            if (DragonConfig.ALLOW_EARLY_DETONATE) {
+                active.enterAscendBurstWarning(true);
+            } else {
+                player.sendMessage("§6§l[Thượng Cổ Long Vương] §fKhông thể thu hồi cho tới khi Thiên Giáng kết thúc!");
+            }
             return false;
         }
         if (!(rpgPlayer.getCurrentClass() instanceof SummonerClass sClass)) return false;
 
         String cdKey = "CD_" + getId();
-        long cdLeft = DragonCombatService.readLong(player, cdKey) - System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        long metaEnd = DragonCombatService.readLong(player, cdKey);
+        long memEnd = PERSISTENT_COOLDOWNS.getOrDefault(ownerId, 0L);
+        long cdEnd = Math.max(metaEnd, memEnd);
+        long cdLeft = cdEnd - now;
         if (cdLeft > 0) {
+            if (metaEnd < cdEnd) {
+                player.setMetadata(cdKey, new FixedMetadataValue(plugin, cdEnd));
+            }
             player.sendMessage("§cKỹ năng đang hồi chiêu (" + String.format("%.1f", cdLeft / 1000.0) + "s)");
             return false;
         }
         player.removeMetadata(cdKey, plugin);
+        PERSISTENT_COOLDOWNS.remove(ownerId);
 
         double maxMana = rpgPlayer.getTotalMaxResource();
         double avail = Math.min(maxMana, rpgPlayer.getCurrentResource() + sClass.previewRecalledPetMana(ownerId));
@@ -147,20 +179,26 @@ public class DragonSummonUltimateSkill implements ISkill {
         boolean openSky = DragonFlightController.hasOpenSky(player.getLocation());
         int durSec = DragonConfig.getBaseDurationSeconds(level);
         int miniCount = 1;
+
         if (openSky) {
-            durSec += Math.min(DragonConfig.MAX_OUTDOOR_BONUS_SECONDS,
-                    ((int) Math.floor(excess / DragonConfig.OUTDOOR_BONUS_MANA_STEP)) * DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP);
+            durSec += ((int) Math.floor(excess / DragonConfig.OUTDOOR_BONUS_MANA_STEP))
+                    * DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP;
         } else {
-            miniCount = Math.min(DragonConfig.MAX_MINI_DRAGONS, DragonConfig.getBaseMiniCount(level) + (int) Math.floor(excess / DragonConfig.INDOOR_BONUS_MANA_STEP));
+            int baseMini = DragonConfig.getBaseMiniCount(level);
+            int maxAddable = Math.max(0, DragonConfig.MAX_MINI_DRAGONS - baseMini);
+            int bonusMinis = Math.min(maxAddable, (int) Math.floor(excess / DragonConfig.INDOOR_BONUS_MANA_STEP));
+            miniCount = baseMini + bonusMinis;
+            durSec += bonusMinis * DragonConfig.INDOOR_BONUS_DURATION_SECONDS;
         }
 
-        player.setMetadata(cdKey, new FixedMetadataValue(plugin, System.currentTimeMillis() + (durSec + 15L) * 1000L));
+        long arrivalBufferSec = openSky ? (long) Math.ceil(DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0) : 0L;
+        player.setMetadata(cdKey, new FixedMetadataValue(plugin, now + (durSec + arrivalBufferSec + 15L) * 1000L));
         DragonElement startElem = profile.pickStartingElement(player);
         DragonSession session = new DragonSession(
                 plugin, profile, ACTIVE_SESSIONS, LOCK_ID_TO_SESSION,
                 player, rpgPlayer, level, openSky, durSec, miniCount,
                 maxMana, avail, excess, startElem,
-                p -> applyGlobalCooldown(p, rpgPlayer, level), null
+                p -> applyPersistentCooldown(p, rpgPlayer, level), null
         );
         ACTIVE_SESSIONS.put(ownerId, session);
         if (!session.start(sClass)) {
@@ -169,6 +207,55 @@ public class DragonSummonUltimateSkill implements ISkill {
             return false;
         }
         return true;
+    }
+
+    private void applyPersistentCooldown(Player player, RPGPlayer rpgOwner, int level) {
+        UUID ownerId = player.getUniqueId();
+        long baseCd = getCooldown(level);
+        double cdrPct = (rpgOwner != null)
+                ? Math.max(0.0, Math.min(80.0, rpgOwner.getTotalStatsMap().getOrDefault("Giảm hồi chiêu", 0.0)))
+                : 0.0;
+        long finalCd = Math.max(1_000L, (long) (baseCd * (1.0 - (cdrPct / 100.0))));
+        long endAt = System.currentTimeMillis() + finalCd;
+
+        PERSISTENT_COOLDOWNS.put(ownerId, endAt);
+        String cdKey = "CD_" + getId();
+        if (player.isOnline()) {
+            player.setMetadata(cdKey, new FixedMetadataValue(plugin, endAt));
+        }
+
+        Integer oldTask = COOLDOWN_NOTIFY_TASKS.remove(ownerId);
+        if (oldTask != null) Bukkit.getScheduler().cancelTask(oldTask);
+
+        int taskId = new BukkitRunnable() {
+            @Override
+            public void run() {
+                COOLDOWN_NOTIFY_TASKS.remove(ownerId);
+                long stored = PERSISTENT_COOLDOWNS.getOrDefault(ownerId, 0L);
+                if (stored > System.currentTimeMillis() + 500L) return;
+                PERSISTENT_COOLDOWNS.remove(ownerId);
+                Player online = Bukkit.getPlayer(ownerId);
+                if (online != null && online.isOnline()) {
+                    online.removeMetadata(cdKey, plugin);
+                    online.sendMessage("§a§l[!] §fKỹ năng §eThượng Cổ Long Vương §fđã sẵn sàng!");
+                }
+            }
+        }.runTaskLater(plugin, Math.max(1L, finalCd / 50L)).getTaskId();
+        COOLDOWN_NOTIFY_TASKS.put(ownerId, taskId);
+    }
+
+    /** Đồng bộ lại metadata CD_ khi người chơi relog hoặc respawn. */
+    public static void syncCooldownMeta(Player p) {
+        if (p == null || pluginRef == null) return;
+        UUID ownerId = p.getUniqueId();
+        long end = PERSISTENT_COOLDOWNS.getOrDefault(ownerId, 0L);
+        String cdKey = "CD_" + DragonConfig.SKILL_ID;
+        if (end > System.currentTimeMillis()) {
+            p.setMetadata(cdKey, new FixedMetadataValue(pluginRef, end));
+        } else {
+            PERSISTENT_COOLDOWNS.remove(ownerId);
+            p.removeMetadata(cdKey, pluginRef);
+        }
     }
 
     // Static hooks giữ nguyên chữ ký cho SummonerClass
@@ -207,5 +294,7 @@ public class DragonSummonUltimateSkill implements ISkill {
         for (DragonSession s : new ArrayList<>(ACTIVE_SESSIONS.values())) s.cleanup(false, true);
         ACTIVE_SESSIONS.clear();
         LOCK_ID_TO_SESSION.clear();
+        for (Integer taskId : COOLDOWN_NOTIFY_TASKS.values()) Bukkit.getScheduler().cancelTask(taskId);
+        COOLDOWN_NOTIFY_TASKS.clear();
     }
 }

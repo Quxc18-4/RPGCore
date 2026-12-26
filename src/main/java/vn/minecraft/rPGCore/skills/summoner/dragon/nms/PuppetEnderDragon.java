@@ -22,6 +22,24 @@ import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
  */
 public class PuppetEnderDragon extends EnderDragon {
 
+    // Thêm hằng số và field máu ảo trong PuppetEnderDragon:
+    public static final double MIN_VANILLA_SCALE = 0.0625; // Sàn Attribute.SCALE vanilla (1/16)
+    private double virtualMaxHp = 100_000.0;
+    private double virtualHp = 100_000.0;
+
+    public void initVirtualHealth(double maxHp) {
+        this.virtualMaxHp = Math.max(1.0, maxHp);
+        this.virtualHp = this.virtualMaxHp;
+    }
+    public double getVirtualMaxHp() { return virtualMaxHp; }
+    public double getVirtualHp() { return virtualHp; }
+    public void setVirtualHp(double hp) {
+        this.virtualHp = Math.max(0.0, Math.min(virtualMaxHp, hp));
+    }
+    public double getVirtualHealthRatio() {
+        return (virtualMaxHp > 0.0) ? (virtualHp / virtualMaxHp) : 0.0;
+    }
+
     public PuppetEnderDragon(ServerLevel level) {
         super(EntityType.ENDER_DRAGON, level);
         this.noPhysics = true;
@@ -30,6 +48,7 @@ public class PuppetEnderDragon extends EnderDragon {
         this.setInvulnerable(true);
     }
 
+    // Thay trong static PuppetEnderDragon spawn(...):
     public static PuppetEnderDragon spawn(JavaPlugin plugin, Location loc, String ownerUuidStr, double scale) {
         if (loc.getWorld() == null) return null;
         ServerLevel level = ((CraftWorld) loc.getWorld()).getHandle();
@@ -41,14 +60,23 @@ public class PuppetEnderDragon extends EnderDragon {
         bukkit.setSilent(true);
         bukkit.setInvulnerable(true);
         bukkit.setCollidable(false);
-        if (scale != 1.0) {
-            AttributeInstance attr = bukkit.getAttribute(Attribute.SCALE);
-            if (attr != null) attr.setBaseValue(scale);
-        }
         bukkit.setMetadata(DragonConfig.META_DRAGON_ULT, new FixedMetadataValue(plugin, ownerUuidStr));
 
         if (!level.addFreshEntity(puppet, CreatureSpawnEvent.SpawnReason.CUSTOM)) {
             return null;
+        }
+
+        // Set SCALE SAU KHI addFreshEntity để packet thuộc tính sync chắc chắn xuống client
+        if (Math.abs(scale - 1.0) > 1e-4) {
+            double clamped = Math.max(MIN_VANILLA_SCALE, Math.min(16.0, scale));
+            AttributeInstance attr = bukkit.getAttribute(Attribute.SCALE);
+            if (attr != null) {
+                attr.setBaseValue(clamped);
+                plugin.getLogger().info("[DragonScale] requested=" + scale
+                        + " clamped=" + clamped + " actual=" + attr.getValue());
+            } else {
+                plugin.getLogger().warning("[DragonScale] Attribute.SCALE is null on EnderDragon!");
+            }
         }
         return puppet;
     }
