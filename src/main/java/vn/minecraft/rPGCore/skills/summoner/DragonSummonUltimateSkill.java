@@ -79,61 +79,53 @@ public class DragonSummonUltimateSkill implements ISkill {
     @Override
     public List<String> getDescription(int level) {
         int dur = DragonConfig.getBaseDurationSeconds(level);
-        int cdSec = (int) (getCooldown(level) / 1000L);
         int mini = DragonConfig.getBaseMiniCount(level);
-        int baseMana = (int) DragonConfig.BASE_MANA_REQUIRED;
         int drPct = (int) Math.round(DragonConfig.getCombatDamageReduction(level) * 100);
-        int moveBonus = (int) Math.round(DragonConfig.COMBAT_MOVE_SPEED_BONUS);
         int mountedDrPct = (int) Math.round(DragonConfig.MOUNTED_DAMAGE_REDUCTION * 100);
         int baPct = (int) Math.round(profile.getBaImpactMult(level) * 100);
         int poolPct = (int) Math.round(profile.getBaPoolTickMult(level) * 100);
         int bombPct = (int) Math.round(profile.getBombMult(level) * 100);
         int divePct = (int) Math.round(profile.getDiveMult(level) * 100);
         int rainPct = (int) Math.round(profile.getBombMult(level) * DragonConfig.SHIFT_RAIN_BOLT_BOMB_RATIO * 100);
-        int subseqPct = (int) Math.round(DragonConfig.SHIFT_RAIN_SUBSEQUENT_MULT * 100);
+        int overcapPct = (int) Math.round(DragonConfig.INDOOR_OVERCAP_DMG_BONUS * 100);
         int maxEarlyPct = (int) Math.round(DragonConfig.MAX_EARLY_DETONATE_BONUS * 100);
         int rotSec = DragonConfig.ROTATION_ACTIVE_TICKS / 20;
-        int subBaCd = (int) (DragonConfig.SUB_BA_CD_MS / 1000L);
-        int subSkillCd = (int) (DragonConfig.SUB_SKILL_CD_MS / 1000L);
         int warnSec = DragonConfig.ASCEND_WARNING_TICKS / 20;
-        String arrivalSec = String.format(Locale.ROOT, "%.1f", DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0);
-        String shiftSec = String.format(Locale.ROOT, "%.1f", DragonConfig.SHIFT_ANIM_TICKS / 20.0);
         String earlyPctPerSec = String.format(Locale.ROOT, "%.1f", DragonConfig.EARLY_DETONATE_BONUS_PER_SEC * 100.0);
 
         return Arrays.asList(
-                "§6§o\"Khi khe nứt xé toạc bầu trời dưới đôi cánh cổ đại, mọi vương quốc đều phải quỳ gối...\"",
-                "",
-                "§7Thu hồi toàn bộ linh thú và dâng hiến trọn nguồn ma lực",
-                "§7để xé rách không gian, triệu hồi Chúa Rồng giáng lâm",
-                "§7— hoặc đánh thức bầy rồng con giữa lòng hang sâu.",
+                "§6§o\"Khi thiên khung rạn vỡ, vạn linh đều quỳ gối trước uy nghiêm cổ long...\"",
                 "",
                 "§f§l[THÔNG SỐ TUYỆT KỸ]",
-                "§f▪ Tiêu hao: §bKhóa toàn bộ Mana §8(Tối thiểu " + baseMana + ")",
-                "§f▪ Thời gian: §a" + dur + " giây §8| §fHồi chiêu: §b" + cdSec + " giây §8(trước CDR)",
-                "§f▪ Giáng lâm: §dXé khe nứt không gian §8(" + arrivalSec + "s ngoài trời, cộng bù riêng • thuần hiệu ứng)",
-                "§f▪ Ngoài trời: §61 Chúa Rồng §8(+" + DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP + "s mỗi " + (int) DragonConfig.OUTDOOR_BONUS_MANA_STEP + " Mana dư, không giới hạn)",
-                "§f▪ Trong hang: §e" + mini + " Rồng Con §8(+1 con & +" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + "s mỗi " + (int) DragonConfig.INDOOR_BONUS_MANA_STEP + " Mana, tối đa " + DragonConfig.MAX_MINI_DRAGONS + ")",
-                "§f▪ Buff chủ nhân: §a+" + drPct + "% Miễn thương §8| §a+" + moveBonus + "% Tốc chạy",
-                "§f▪ Hơi thở: §c" + baPct + "% §fST phép + vùng §c" + poolPct + "%§f/0.5s §8(2 giây)",
-                "§f▪ Liên Xạ (SubBA): §eCD " + subBaCd + "s §8(tối đa " + DragonConfig.MAX_SUB_BA_PER_ROTATION + " lần/" + rotSec + "s ngoài trời, tối đa " + DragonConfig.MAX_SBA_TARGETS + " mục tiêu Stack)",
+                "§7Thu hồi toàn bộ linh thú và dâng trọn nguồn ma lực",
+                "§7để đánh thức huyết mạch Thánh Long giữa chiến trường.",
                 "",
-                "§b§l❖ 6 CHIÊU THỨC NGUYÊN TỐ ❖",
-                "§7Khởi đầu §angẫu nhiên 1 hệ§7; ngoài trời đổi hệ không lặp vòng sau §a" + rotSec + "s",
-                "§7(§e" + shiftSec + "s§7 xoắn lên đỉnh vòm trời, tụ lõi nguyên tố xả §e" + DragonConfig.SHIFT_RAIN_BOLT_COUNT + " tia vòm §c" + rainPct + "% §7ST phép, tối đa §e" + DragonConfig.SHIFT_RAIN_MAX_HITS_PER_TARGET + " hit/mục tiêu§7, hit sau §c" + subseqPct + "% ST§7).",
-                "§7Trong hang: mỗi rồng con bay tự do và giữ cố định §a1 nguyên tố riêng§7.",
-                "§cHỏa §8(mưa thiên thạch) • §bBăng §8(quật đuôi gai băng) • §fGió §8(xoắn lốc)",
-                "§6Đại Địa §8(sóng chấn địa) • §3Tâm Linh §8(trường lực đẩy lùi) • §eÁnh Sáng §8(thần quang)",
-                "§7Hệ số nền: §c" + bombPct + "% §7ST phép §8(Special CD " + subSkillCd + "s, max " + DragonConfig.MAX_SPECIAL_PER_ROTATION + "/" + rotSec + "s).",
+                "§f▪ Thời gian duy trì: §a" + dur + " giây §8| §fChuyển Hóa Mana: §eTăng thời gian & ST",
+                "§f▪ Miễn thương: §a+" + drPct + "% §8| §fĐòn bắn thường: §c" + baPct + "% §fST Phép §8(+" + poolPct + "%/0.5s)",
                 "",
-                "§4§l❖ ĐÒN HỦY DIỆT ❖",
-                "§7Trong §a" + warnSec + " giây cuối§7, gầm báo hiệu rồi vút lên trời phát nổ",
-                "§7bán kính §e8 block§7, gây §c" + divePct + "% §7ST phép và khóa cứng §e2 giây§7.",
-                "§7Tái kích hoạt sớm để nổ ngay: §c+" + earlyPctPerSec + "% ST §7cho mỗi §e1s còn dư §8(tối đa +" + maxEarlyPct + "%)§7.",
+                "§8[Triệu Hồi - Thượng Cổ Long Vương]:",
+                "§7- Triệu hồi §61 Thượng Cổ Long Vương §7giáng lâm dưới vòm trời.",
+                "§7- Mỗi §b" + (int) DragonConfig.OUTDOOR_BONUS_MANA_STEP + " Mana dư§7: kéo dài thêm §a+" + DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP + " giây§7.",
                 "",
-                "§8▪ Shift+Chuột phải: Gọi hạ / Tiếp tục đánh",
-                "§8▪ Chuột phải khi hạ thấp: Cưỡi (Click dừng/bay, 10 tim = 100% máu rồng, +" + mountedDrPct + "% Miễn thương)",
+                "§8[Triệu Hồi - Tiểu Long Vương]:",
+                "§7- Nơi Hang Tối, triệu hồi §e" + mini + " Tiểu Long Vương §7(tối đa §e" + DragonConfig.MAX_MINI_DRAGONS + "§7).",
+                "§7- Mỗi §b" + (int) DragonConfig.INDOOR_BONUS_MANA_STEP + " Mana§7: thêm §e+1 con §7& §a+" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + " giây §8(đủ giới hạn: §c+" + overcapPct + "% ST§8).",
                 "",
-                "§8§o(Khế ước trói buộc bằng toàn bộ ma lực, kết thúc trong ngọn lửa hủy diệt)"
+                "§b§l❖ PHƯỚC LÀNH CỦA THÁNH LONG ❖",
+                "§7Mỗi §a" + rotSec + "s§7, Thượng Cổ Long Vương chuyển hệ và giáng §e" + DragonConfig.SHIFT_RAIN_BOLT_COUNT + " tia §c" + rainPct + "% §fST Phép§7.",
+                "§7Mỗi Tiểu Long Vương nắm giữ cố định §a1 nguyên tố§7 riêng.",
+                "§cHỏa: §7Thiên Hỏa Lưu Tinh §c" + bombPct + "% ST Phép §8| §bBăng: §7Hàn Băng Phi Kích §c" + bombPct + "% ST Phép",
+                "§fGió: §7Cuồng Phong Hỗn Độn §c" + bombPct + "% ST Phép §8| §6Đại Địa: §7Đại Địa Rung Chấn §c" + bombPct + "% ST Phép",
+                "§3Tâm Linh: §7Điều Khiển Linh Hồn §c" + bombPct + "% ST Phép §8| §eÁnh Sáng: §7Thánh Quang Phán Quyết §c" + bombPct + "% ST Phép",
+                "",
+                "§4§l❖ THỜI KHẮC SỤP ĐỔ CỦA THÁNH LONG ❖",
+                "§7Trong §a" + warnSec + "s cuối§7, vút lên trời rồi phát nổ §c" + divePct + "% §fST Phép",
+                "§7trong bán kính §e8 block §7và trói chân §e2 giây§7.",
+                "§7Tái kích hoạt để bộc phát sớm: §c+" + earlyPctPerSec + "% ST §7mỗi §e1s còn lại §8(tối đa +" + maxEarlyPct + "%)§7.",
+                "",
+                "§8▪ §7Shift + Chuột phải để hạ/bay | Chuột phải khi hạ để ngự long §a(+" + mountedDrPct + "% Miễn thương)",
+                "",
+                "§6§o(Đôi cánh cổ đại khép lại giữa tàn tro, nhưng phước lành của Thánh Long sẽ mãi bất diệt)"
         );
     }
 
@@ -185,10 +177,11 @@ public class DragonSummonUltimateSkill implements ISkill {
                     * DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP;
         } else {
             int baseMini = DragonConfig.getBaseMiniCount(level);
+            int totalSteps = (int) Math.floor(excess / DragonConfig.INDOOR_BONUS_MANA_STEP);
             int maxAddable = Math.max(0, DragonConfig.MAX_MINI_DRAGONS - baseMini);
-            int bonusMinis = Math.min(maxAddable, (int) Math.floor(excess / DragonConfig.INDOOR_BONUS_MANA_STEP));
+            int bonusMinis = Math.min(maxAddable, totalSteps);
             miniCount = baseMini + bonusMinis;
-            durSec += bonusMinis * DragonConfig.INDOOR_BONUS_DURATION_SECONDS;
+            durSec += totalSteps * DragonConfig.INDOOR_BONUS_DURATION_SECONDS;
         }
 
         long arrivalBufferSec = openSky ? (long) Math.ceil(DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0) : 0L;

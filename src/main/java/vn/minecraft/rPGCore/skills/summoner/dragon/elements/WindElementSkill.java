@@ -84,7 +84,7 @@ public class WindElementSkill implements IDragonElementSkill {
     }
 
     @Override public ElemKind kind() { return ElemKind.WIND; }
-    @Override public String displayName() { return "Cuồng Phong Hỗn Mang"; }
+    @Override public String displayName() { return "Cuồng Phong Hỗn Độn"; }
     @Override public double telegraphRadius() { return COLLIDE_BURST_RADIUS; }
 
     @Override
