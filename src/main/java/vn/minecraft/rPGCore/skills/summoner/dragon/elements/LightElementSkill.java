@@ -13,6 +13,7 @@ import org.bukkit.entity.Display;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Transformation;
@@ -20,7 +21,6 @@ import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import vn.minecraft.rPGCore.managers.CombatManager;
-import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.ElemKind;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonContext;
@@ -192,7 +192,7 @@ public class LightElementSkill implements IDragonElementSkill {
             return;
         }
 
-        // PHA 2: Gravity Beam quét liên tục từ -60° sang +60° across floor
+        // PHA 2: Gravity Beam quét liên tục từ -42° sang +42° across floor
         if (execTick <= SWEEP_END_TICK) {
             int sweepStep = execTick - CHARGE_END_TICK;
             int sweepLen = Math.max(1, SWEEP_END_TICK - CHARGE_END_TICK);
@@ -350,11 +350,8 @@ public class LightElementSkill implements IDragonElementSkill {
         for (LivingEntity le : hit) {
             if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
             if (!state.sweepMarked.add(le.getUniqueId())) continue;
-            // Tôn trọng Immune_To_CC & Effect_Resistance (vẫn đánh dấu được khi mục tiêu chỉ đang Root)
-            if (!le.hasMetadata("Immune_To_CC")) {
-                StatusEffectManager.applyEffect(le, PotionEffectType.GLOWING, GLOW_DURATION_TICKS, 0);
-            }
-            double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
+            le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, GLOW_DURATION_TICKS, 0, false, false, false));
+            double resist = Math.max(0.0, 1.0 - ctx.combat().getKnockbackResist(le));
             if (resist > 0.05) {
                 le.setVelocity(le.getVelocity().add(shove.clone().multiply(resist)));
             }

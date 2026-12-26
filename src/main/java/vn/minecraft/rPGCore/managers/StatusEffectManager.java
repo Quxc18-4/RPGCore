@@ -244,11 +244,12 @@ public class StatusEffectManager {
     // ==========================================
     // 2. KHÁNG LỰC KÉO/ĐẨY
     // ==========================================
-    // Thay calculateResistedVelocity trong StatusEffectManager.java:
     public static Vector calculateResistedVelocity(LivingEntity target, Vector originalVelocity) {
-        if (target == null || originalVelocity == null) return new Vector(0, 0, 0);
-        double factor = getCcVelocityMultiplier(target, 0.0);
-        return originalVelocity.clone().multiply(factor);
+        if (!(target instanceof Player)) return originalVelocity;
+
+        double resistance = getEffectResistance(target, null);
+        double factor = Math.max(0.0, 1.0 - (resistance / 100.0));
+        return originalVelocity.multiply(factor);
     }
 
     // ==========================================
@@ -729,14 +730,13 @@ public class StatusEffectManager {
     // ==========================================
     // HỆ THỐNG KÉO (PULL) CÓ TÍNH KHÁNG HIỆU ỨNG
     // ==========================================
-    // Thay phần đầu của applyPullWithResistance trong StatusEffectManager.java:
     public static void applyPullWithResistance(LivingEntity target, Location destination, double baseForce) {
         if (target == null || destination == null || target.isDead() || !target.isValid()) return;
         if (target.getWorld() == null || destination.getWorld() == null || !target.getWorld().equals(destination.getWorld())) return;
+        if (target.hasMetadata("Immune_To_CC")) return;
 
-        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-        double vanillaKb = (kbAttr != null) ? kbAttr.getValue() : 0.0;
-        double effectiveness = getCcVelocityMultiplier(target, vanillaKb);
+        double resistance = getEffectResistance(target, null);
+        double effectiveness = 1.0 - (resistance / 100.0);
         if (effectiveness <= 0.01) return;
 
         Vector dir = destination.toVector().subtract(target.getLocation().toVector());
@@ -745,6 +745,7 @@ public class StatusEffectManager {
         dir.normalize();
         Vector velocity = dir.multiply(baseForce * effectiveness);
         velocity.setY(velocity.getY() + (0.3 * effectiveness));
+
         target.setVelocity(velocity);
     }
 
@@ -910,22 +911,5 @@ public class StatusEffectManager {
         if (entity == null || !entity.hasMetadata(key)) return fallback;
         List<MetadataValue> meta = entity.getMetadata(key);
         return (meta != null && !meta.isEmpty()) ? meta.get(0).asInt() : fallback;
-    }
-
-    // Thêm vào StatusEffectManager.java:
-    public static boolean isImmuneToCC(LivingEntity target) {
-        if (target == null || !target.isValid() || target.isDead()) return true;
-        return target.hasMetadata("Immune_To_CC") || target.hasMetadata(META_ROOTED);
-    }
-
-    /**
-     * Hệ số lực kéo/đẩy/hất tung [0.0 .. 1.0], kết hợp đủ 3 lớp:
-     * Immune_To_CC / Rooted + Attribute KNOCKBACK_RESISTANCE + Effect_Resistance ("Kháng hiệu ứng").
-     */
-    public static double getCcVelocityMultiplier(LivingEntity target, double vanillaKbResist) {
-        if (isImmuneToCC(target)) return 0.0;
-        double kbFactor = Math.max(0.0, 1.0 - Math.max(0.0, Math.min(1.0, vanillaKbResist)));
-        double effectFactor = Math.max(0.0, 1.0 - (getEffectResistance(target, null) / 100.0));
-        return kbFactor * effectFactor;
     }
 }

@@ -53,12 +53,11 @@ public class IceElementSkill implements IDragonElementSkill {
     private static final double VOLLEY_RADIUS = 3.2;
     private static final int VOLLEY_MAX_HITS = 3;
     private static final double VOLLEY_DECAY = 0.40;
-    private static final int VOLLEY_SLOW_TICKS = 40;       // 2.0s (-60% tốc chạy Player / Slow IV trên mob, amp=3)
+    private static final int VOLLEY_SLOW_TICKS = 40;       // 2.0s Slow III
 
     private static final double FINISHER_DAMAGE_MULT = 0.65;
     private static final double FINISHER_RADIUS = 5.0;
-    private static final int FINISHER_SLOW_TICKS = 50;     // 2.5s (-60% tốc chạy Player / Slow IV trên mob, amp=3)
-    private static final double ICE_SLOW_PERCENT = 0.60;   // < 1.0 để tránh khóa nhảy JUMP_BOOST 250
+    private static final int FINISHER_SLOW_TICKS = 50;     // 2.5s Slow III
 
     private static final Color ICE_CORE_WHITE = Color.fromRGB(220, 248, 255);
     private static final Color ICE_DEEP_BLUE = Color.fromRGB(85, 190, 255);
@@ -94,7 +93,7 @@ public class IceElementSkill implements IDragonElementSkill {
     }
 
     @Override public ElemKind kind() { return ElemKind.ICE; }
-    @Override public String displayName() { return "Hàn Băng Phi Kích"; }
+    @Override public String displayName() { return "Hàn Băng Lăng Tiêu"; }
     @Override public double telegraphRadius() { return TARGET_SEARCH_RADIUS; }
 
     @Override
@@ -396,7 +395,7 @@ public class IceElementSkill implements IDragonElementSkill {
                             baseMult, elem, false, hitCounter, maxHits, decay);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        StatusEffectManager.applySlow(le, slowTicks, ICE_SLOW_PERCENT, 3);
+                        StatusEffectManager.applySlow(le, slowTicks, 1.0, 3);
                     }
                 }
             }

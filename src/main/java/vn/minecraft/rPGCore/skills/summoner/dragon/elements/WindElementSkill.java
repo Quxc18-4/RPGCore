@@ -11,7 +11,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.managers.CombatManager;
-import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.ElemKind;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonContext;
@@ -84,7 +83,7 @@ public class WindElementSkill implements IDragonElementSkill {
     }
 
     @Override public ElemKind kind() { return ElemKind.WIND; }
-    @Override public String displayName() { return "Cuồng Phong Hỗn Mang"; }
+    @Override public String displayName() { return "Cuồng Phong Quét Trời"; }
     @Override public double telegraphRadius() { return COLLIDE_BURST_RADIUS; }
 
     @Override
@@ -346,11 +345,9 @@ public class WindElementSkill implements IDragonElementSkill {
                 ctx.bombMult() * COLLIDE_BURST_MULT, state.elem, false, null, 1, 1.0);
         for (LivingEntity le : hit) {
             if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-            double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
-            if (resist <= 0.01) continue;
+            double resist = Math.max(0.0, 1.0 - ctx.combat().getKnockbackResist(le));
             Vector v = le.getVelocity();
-            double damp = 1.0 - 0.55 * resist;
-            le.setVelocity(new Vector(v.getX() * damp, Math.max(v.getY(), 0.58 * resist), v.getZ() * damp));
+            le.setVelocity(new Vector(v.getX() * 0.45, Math.max(v.getY(), 0.58 * resist), v.getZ() * 0.45));
         }
     }
 
@@ -358,7 +355,7 @@ public class WindElementSkill implements IDragonElementSkill {
         List<LivingEntity> nearby = ctx.combat().getNearbyEnemies(ctx.owner(), eye, pullR);
         for (LivingEntity le : nearby) {
             if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-            double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
+            double resist = Math.max(0.0, 1.0 - ctx.combat().getKnockbackResist(le));
             if (resist <= 0.01) continue;
 
             Vector toEye = eye.toVector().subtract(le.getLocation().toVector()).setY(0);
@@ -376,9 +373,8 @@ public class WindElementSkill implements IDragonElementSkill {
             double nx = cur.getX() + delta.getX();
             double nz = cur.getZ() + delta.getZ();
             double hLen = Math.hypot(nx, nz);
-            double maxAllowed = Math.max(PULL_MAX_HORIZ_SPEED, Math.hypot(cur.getX(), cur.getZ()));
-            if (hLen > maxAllowed) {
-                double scale = maxAllowed / hLen;
+            if (hLen > PULL_MAX_HORIZ_SPEED) {
+                double scale = PULL_MAX_HORIZ_SPEED / hLen;
                 nx *= scale;
                 nz *= scale;
             }
@@ -465,8 +461,7 @@ public class WindElementSkill implements IDragonElementSkill {
                     List<LivingEntity> hit = ctx.combat().dealElementalAoE(ctx, center, 4.2, scaled * 0.65, ctx.elem(), false, null, 1, 1.0);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
-                        if (resist <= 0.01) continue;
+                        double resist = Math.max(0.0, 1.0 - ctx.combat().getKnockbackResist(le));
                         le.setVelocity(le.getVelocity().add(new Vector(0, 0.48 * resist, 0)));
                     }
                 }
@@ -508,8 +503,7 @@ public class WindElementSkill implements IDragonElementSkill {
                     List<LivingEntity> hit = ctx.combat().dealElementalAoE(ctx, strike, 3.8, scaled, elem, false, null, 1, 1.0);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
-                        if (resist <= 0.01) continue;
+                        double resist = Math.max(0.0, 1.0 - ctx.combat().getKnockbackResist(le));
                         le.setVelocity(le.getVelocity().add(new Vector(0, 0.50 * resist, 0)));
                     }
                 }
