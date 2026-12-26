@@ -116,6 +116,7 @@ public final class DragonConfig {
     public static final int SKILL_APPROACH_TICKS = 20;
     public static final int SKILL_WINDUP_TICKS = 14;
     public static final int REJOIN_ORBIT_TICKS = 14;
+    public static final int SHIFT_REJOIN_TICKS = 50; // 2.5s xoắn mượt từ đỉnh tâm về lại quỹ đạo ngoài
 
     // Special BA kiểu "vọt lên -> khựng gập cổ -> xả quạt"
     public static final int SBA_RISE_END_TICK = 7;

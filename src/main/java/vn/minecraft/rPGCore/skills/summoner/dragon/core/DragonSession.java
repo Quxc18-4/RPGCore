@@ -120,6 +120,11 @@ public class DragonSession implements DragonContext {
     private Vector currFwd = new Vector(0, 0, 1);
     private double orbitAngle = 0.0;
     private int arrivalTicks = 0, sbaTicks = 0, shiftTicks = 0, rejoinTicks = 0;
+    private Location rejoinStartCenter;
+    private double rejoinStartRadius = 0.0, rejoinStartAngle = 0.0, rejoinStartY = 0.0;
+    private double rejoinStartOmega = 0.032, rejoinAngle = 0.0;
+    private int rejoinTotalTicks = DragonConfig.REJOIN_ORBIT_TICKS;
+    private boolean rejoinFromShift = false;
     private List<LivingEntity> sbaTargets = new ArrayList<>();
 
     private IDragonElementSkill activeSkill = DragonElementSkillRegistry.get(ElemKind.FIRE);
@@ -481,17 +486,66 @@ public class DragonSession implements DragonContext {
             }
             case REJOIN_ORBIT -> {
                 rejoinTicks++;
-                orbitAngle += 0.025;
-                double t = flight.easeInOutQuad(Math.min(1.0, rejoinTicks / (double) DragonConfig.REJOIN_ORBIT_TICKS));
-                Location goal = flight.computeOrbitPoint(w, orbitCenter, orbitAngle);
-                Location pos = flight.lerpLocation(rejoinStartPos, goal, t);
-                Vector blend = goal.toVector().subtract(rejoinStartPos.toVector()).normalize().multiply(1.0 - t)
-                        .add(new Vector(-Math.sin(orbitAngle), 0, Math.cos(orbitAngle)).multiply(t));
-                if (blend.lengthSquared() > 1e-4) currFwd = flight.slerpDirection(currFwd, blend, Math.toRadians(16.0));
-                moveMainSmooth(pos, currFwd, 0.28f);
-                mount.syncUnridden(currPos);
-                updateTrails(currPos, currFwd, false);
-                if (rejoinTicks >= DragonConfig.REJOIN_ORBIT_TICKS) setCombatAirImmediate();
+                if (rejoinFromShift) {
+                    LivingEntity smart = SummonPetManager.getSmartTarget(owner);
+                    boolean hasTarget = smart != null && smart.isValid() && !smart.isDead()
+                            && smart.getWorld().equals(w) && CombatManager.canTarget(owner, smart);
+                    Location anchor = hasTarget ? smart.getLocation() : owner.getLocation();
+                    orbitCenter = flight.lerpLocation(orbitCenter, anchor, 0.06);
+
+                    double u = Math.min(1.0, rejoinTicks / (double) Math.max(1, rejoinTotalTicks));
+                    double ss = u * u * (3.0 - 2.0 * u);
+
+                    // Tốc độ góc nối khít từ cuối P3b (shiftSweepSign * 0.05) về COMBAT_AIR (+0.032)
+                    double omega = rejoinStartOmega + (0.032 - rejoinStartOmega) * ss;
+                    rejoinAngle += omega;
+
+                    double r = rejoinStartRadius + (DragonConfig.ORBIT_RADIUS - rejoinStartRadius) * ss;
+                    Location centerNow = flight.lerpLocation(rejoinStartCenter, orbitCenter, ss);
+                    double goalOrbitY = flight.computeOrbitPoint(w, orbitCenter, rejoinAngle).getY();
+                    double y = rejoinStartY + (goalOrbitY - rejoinStartY) * ss;
+
+                    Location nextPos = new Location(w,
+                            centerNow.getX() + Math.cos(rejoinAngle) * r,
+                            y,
+                            centerNow.getZ() + Math.sin(rejoinAngle) * r);
+                    Vector prevVec = (currPos != null) ? currPos.toVector() : rejoinStartPos.toVector();
+                    Vector moveDir = nextPos.toVector().subtract(prevVec);
+                    double stepSpeed = moveDir.length();
+                    if (stepSpeed > 1e-4) {
+                        currFwd = flight.slerpDirection(currFwd, moveDir.multiply(1.0 / stepSpeed), Math.toRadians(12.0));
+                    }
+                    moveMainSmooth(nextPos, currFwd, 0.30f);
+                    mount.syncUnridden(currPos);
+                    updateTrails(currPos, currFwd, false);
+
+                    if (DragonConfig.DEBUG_AI_LOG && (rejoinTicks == 1 || rejoinTicks == rejoinTotalTicks / 2 || rejoinTicks == rejoinTotalTicks)) {
+                        Location dLoc = mainDragon.getBukkitDragon().getLocation();
+                        debugAi("Shift REJOIN t=" + rejoinTicks + "/" + rejoinTotalTicks
+                                + " | spd=" + String.format("%.2f", stepSpeed) + " b/t"
+                                + " | r=" + String.format("%.1f", r)
+                                + " | y=" + String.format("%.1f", y)
+                                + " | pitch=" + String.format("%.1f", dLoc.getPitch()));
+                    }
+
+                    if (rejoinTicks >= rejoinTotalTicks) {
+                        orbitAngle = rejoinAngle;
+                        rejoinFromShift = false;
+                        setCombatAirImmediate();
+                    }
+                } else {
+                    orbitAngle += 0.025;
+                    double t = flight.easeInOutQuad(Math.min(1.0, rejoinTicks / (double) DragonConfig.REJOIN_ORBIT_TICKS));
+                    Location goal = flight.computeOrbitPoint(w, orbitCenter, orbitAngle);
+                    Location pos = flight.lerpLocation(rejoinStartPos, goal, t);
+                    Vector blend = goal.toVector().subtract(rejoinStartPos.toVector()).normalize().multiply(1.0 - t)
+                            .add(new Vector(-Math.sin(orbitAngle), 0, Math.cos(orbitAngle)).multiply(t));
+                    if (blend.lengthSquared() > 1e-4) currFwd = flight.slerpDirection(currFwd, blend, Math.toRadians(16.0));
+                    moveMainSmooth(pos, currFwd, 0.28f);
+                    mount.syncUnridden(currPos);
+                    updateTrails(currPos, currFwd, false);
+                    if (rejoinTicks >= DragonConfig.REJOIN_ORBIT_TICKS) setCombatAirImmediate();
+                }
             }
             case MOUNTED -> {
                 if (mainDragon != null) {
@@ -599,10 +653,10 @@ public class DragonSession implements DragonContext {
                 vfx.spawnTelegraphSpiral(w, shiftGroundCenter, DragonConfig.SHIFT_RAIN_RADIUS, previewNext, chargeTick);
             }
             if (chargeTick == 1) {
-                w.playSound(shiftApexLoc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 4.5f, 1.05f);
+                playSkyCue(shiftApexLoc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 0.95f, 1.05f, 76.0, "warden_charge");
                 debugAi("Shift P2 absorb start (3.0s) old=" + shiftOldElem.name() + " -> next=" + previewNext.name());
             } else if (chargeTick % 15 == 0) {
-                w.playSound(currPos, Sound.BLOCK_BEACON_AMBIENT, 4.2f, 0.9f + (float) p * 0.7f);
+                playSkyCue(currPos, Sound.BLOCK_BEACON_AMBIENT, 0.65f, 0.9f + (float) p * 0.7f, 76.0, null);
             }
         } else if (shiftTicks <= DragonConfig.SHIFT_ORB_RISE_END_TICK) {
             // Pha 3a (0.5s): Đổi hệ + nâng lõi orb BlockDisplay lên +6 block
@@ -865,8 +919,8 @@ public class DragonSession implements DragonContext {
         Collections.shuffle(candidates, rng);
 
         vfx.spawnSphereBurst(w, shiftOrbApexLoc, 4.2, 28, DragonConfig.primaryColor(currentElement), 2.1f, currentElement);
-        w.playSound(shiftOrbApexLoc, Sound.ENTITY_GENERIC_EXPLODE, 4.8f, 1.35f);
-        w.playSound(shiftOrbApexLoc, Sound.ENTITY_ENDER_DRAGON_SHOOT, 4.8f, 1.15f);
+        playSkyCue(shiftOrbApexLoc, Sound.ENTITY_GENERIC_EXPLODE, 0.95f, 1.25f, 80.0, "barrage_explode");
+        playSkyCue(shiftOrbApexLoc, Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.95f, 1.10f, 80.0, null);
 
         int maxTracked = Math.min(candidates.size(), Math.max(1, boltCount / 2));
         int untrackedCount = Math.max(1, boltCount - maxTracked);
@@ -1101,7 +1155,7 @@ public class DragonSession implements DragonContext {
 
         buildShiftArcLut(w);
 
-        w.playSound(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 3.2f, 0.8f);
+        playSkyCue(shiftBaseLoc, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.80f, 0.80f, 72.0, null);
         debugAi("Shift START | old=" + shiftOldElem.name() + " next=" + shiftNextElem.name()
                 + " | startR=" + String.format("%.1f", shiftStartRadius)
                 + " startAng=" + String.format("%.1f", Math.toDegrees(shiftStartAngle)) + "°"
@@ -1121,7 +1175,11 @@ public class DragonSession implements DragonContext {
                 DragonConfig.primaryColor(currentElement), indoorMode ? 1.8f : 2.6f, currentElement);
         if (!indoorMode) {
             world().spawnParticle(Particle.FIREWORK, center, 28, 2.0, 1.5, 2.0, 0.24);
-            world().playSound(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 4.5f, 0.85f);
+            playSkyCue(center, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 1.0f, 0.85f, 76.0, "shift_burst");
+            playSkyCue(center, Sound.BLOCK_END_PORTAL_SPAWN, 0.55f, 1.35f, 76.0, null);
+            playSkyCue(center, currentElement.sound, 0.95f, 1.15f, 76.0, null);
+        } else {
+            world().playSound(center, currentElement.sound, 1.0f, 1.2f);
         }
         world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 4.2f, 1.2f);
         updateDragonName();
@@ -1136,7 +1194,35 @@ public class DragonSession implements DragonContext {
         long now = System.currentTimeMillis();
         lastSubSkillAt = now - DragonConfig.SUB_SKILL_CD_MS + 2_000L;
         lastSubBaAt = now - DragonConfig.SUB_BA_CD_MS + 4_500L;
-        finishSkill();
+        beginShiftRejoin();
+    }
+
+    private void beginShiftRejoin() {
+        if (indoorMode) { finishSkill(); return; }
+        state = DragonState.REJOIN_ORBIT;
+        rejoinTicks = 0;
+        rejoinTotalTicks = DragonConfig.SHIFT_REJOIN_TICKS;
+        rejoinFromShift = true;
+        rejoinStartPos = currPos.clone();
+        rejoinStartCenter = (shiftGroundCenter != null && shiftGroundCenter.getWorld().equals(world()))
+                ? shiftGroundCenter.clone()
+                : owner.getLocation().clone();
+        rejoinStartRadius = Math.hypot(
+                rejoinStartPos.getX() - rejoinStartCenter.getX(),
+                rejoinStartPos.getZ() - rejoinStartCenter.getZ());
+        rejoinStartAngle = Math.atan2(
+                rejoinStartPos.getZ() - rejoinStartCenter.getZ(),
+                rejoinStartPos.getX() - rejoinStartCenter.getX());
+        rejoinAngle = rejoinStartAngle;
+        rejoinStartY = rejoinStartPos.getY();
+        rejoinStartOmega = shiftSweepSign * 0.05;
+
+        LivingEntity smart = SummonPetManager.getSmartTarget(owner);
+        orbitCenter = (smart != null && smart.isValid() && !smart.isDead() && smart.getWorld().equals(world()))
+                ? smart.getLocation().clone()
+                : owner.getLocation().clone();
+        orbitAngle = rejoinAngle;
+        updateDragonName();
     }
 
     private void beginElementSkill(LivingEntity target) {
@@ -1316,6 +1402,7 @@ public class DragonSession implements DragonContext {
         activeRainHitMap = null;
         absorbWisps.clear();
         shiftTrackedEnemies.clear();
+        rejoinFromShift = false;
         removeShiftOrb();
     }
 
@@ -1384,7 +1471,11 @@ public class DragonSession implements DragonContext {
     @Override public void finishSkill() {
         if (indoorMode) { state = DragonState.COMBAT_AIR; updateDragonName(); return; }
         brain.notifyActionFinished(Type.ELEMENT_SKILL);
-        state = DragonState.REJOIN_ORBIT; rejoinTicks = 0; rejoinStartPos = currPos.clone();
+        state = DragonState.REJOIN_ORBIT;
+        rejoinTicks = 0;
+        rejoinTotalTicks = DragonConfig.REJOIN_ORBIT_TICKS;
+        rejoinFromShift = false;
+        rejoinStartPos = currPos.clone();
         LivingEntity smart = SummonPetManager.getSmartTarget(owner);
         orbitCenter = (smart != null && smart.getWorld().equals(world())) ? smart.getLocation().clone() : owner.getLocation().clone();
         orbitAngle = Math.atan2(currPos.getZ() - orbitCenter.getZ(), currPos.getX() - orbitCenter.getX());
@@ -1450,5 +1541,20 @@ public class DragonSession implements DragonContext {
             scaleAttr.setBaseValue(Math.max(0.0625, Math.min(16.0, DragonConfig.MINI_DRAGON_SCALE)));
         }
         return phantom;
+    }
+    private void playSkyCue(Location sourceLoc, Sound sound, float baseVol, float pitch, double maxRange, String logTag) {
+        World w = sourceLoc.getWorld();
+        if (w == null) return;
+        for (Player p : w.getPlayers()) {
+            double dist = p.getLocation().distance(sourceLoc);
+            if (dist > maxRange) continue;
+            float falloff = (float) Math.max(0.30, 1.0 - (dist / maxRange) * 0.65);
+            float gain = Math.min(1.0f, baseVol * falloff);
+            p.playSound(p.getLocation(), sound, SoundCategory.MASTER, gain, pitch);
+            if (logTag != null && DragonConfig.DEBUG_AI_LOG && p.equals(owner)) {
+                debugAi("SFX " + logTag + " | dist=" + String.format("%.1f", dist)
+                        + " | gain=" + String.format("%.2f", gain));
+            }
+        }
     }
 }
