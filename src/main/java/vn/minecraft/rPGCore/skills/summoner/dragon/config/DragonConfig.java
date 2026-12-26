@@ -70,8 +70,19 @@ public final class DragonConfig {
     public static final long SUB_SKILL_CD_MS = 14_000L;
     public static final int MAX_SPECIAL_PER_ROTATION = 2;
 
-    public static final int ARRIVAL_TICKS_OUTDOOR = 44;
+    public static final int ARRIVAL_RIFT_PREOPEN_TICKS = 16;   // 0.0 -> 0.8s: chỉ mở khe nứt từ tâm, chưa spawn rồng
+    public static final int ARRIVAL_RIFT_HOLD_TICKS = 32;      // 0.8 -> 1.6s: spawn rồng ở t=16 & trồi xuyên khe
+    public static final int ARRIVAL_FLYBY_END_TICK = 54;       // 1.6 -> 2.7s: lao xiên & low flyby (giữ 22t)
+    public static final int ARRIVAL_TICKS_OUTDOOR = 74;        // 2.7 -> 3.7s: bốc cong nối quỹ đạo r=19 (giữ 20t)
     public static final int ARRIVAL_TICKS_INDOOR = 26;
+
+    // Thông số Rift giáng lâm (chỉ ngoài trời, ~43b 3D từ người chơi)
+    public static final double ARRIVAL_RIFT_DIST = 32.0;
+    public static final double ARRIVAL_RIFT_HEIGHT_OFFSET = 29.0;
+    public static final double ARRIVAL_FLYBY_HEIGHT = 6.5;
+    public static final double ARRIVAL_RIFT_HALF_HEIGHT = 8.5; // cao tổng ~17 block
+    public static final double ARRIVAL_RIFT_HALF_WIDTH = 2.6;  // rộng tổng ~5.2 block (chưa tính tia sóng)
+    public static final int ARRIVAL_RIFT_LIFE_TICKS = 70;      // mở -> giữ -> khép ngược về tâm (age 56..70)
     public static final int ROTATION_ACTIVE_TICKS = 600; // 30s
 
     // Precondition & buffer AI cho ELEMENT_SHIFT

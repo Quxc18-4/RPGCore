@@ -96,6 +96,7 @@ public class DragonSession implements DragonContext {
     private DragonElement currentElement, shiftOldElem, shiftNextElem;
     private final Deque<DragonElement> elementBag = new ArrayDeque<>();
     private UUID lockEntityId;
+    private SummonerClass pendingSummonerClass;
     private PuppetEnderDragon mainDragon;
     private final List<PuppetEnderDragon> miniDragons = new ArrayList<>();
     private final List<Phantom> miniPhantoms = new ArrayList<>();
@@ -108,7 +109,11 @@ public class DragonSession implements DragonContext {
     private int subBaUsedInRotation = 0, specialUsedInRotation = 0;
     private long lastSubSkillAt, lastSubBaAt;
 
-    private Location currPos, orbitCenter, arrivalP0, arrivalP1, arrivalP2, sbaBasePos, rejoinStartPos;
+    private Location currPos, orbitCenter, sbaBasePos, rejoinStartPos;
+    private Location arrivalFlybyCenter, arrivalRiftCenter;
+    private Location arrP1Start, arrP1End, arrP2_1, arrP2_2, arrP2_3, arrP3_1, arrP3_2, arrP3_3;
+    private double arrivalExitAngle = 0.0;
+    private boolean arrivalRiftBreached = false, arrivalFlybyFired = false, arrivalPullupFired = false;
     private Location shiftBaseLoc, shiftGroundCenter, shiftApexLoc, shiftOrbApexLoc;
     private double shiftStartRadius = 0.0, shiftStartAngle = 0.0, shiftStartY = 0.0, shiftSweepSign = 1.0;
     private double shiftInnerAngle = 0.0;
@@ -148,7 +153,7 @@ public class DragonSession implements DragonContext {
         this.rpgOwner = rpgOwner;
         this.level = level;
         this.indoorMode = !openSky;
-        this.maxTicks = durationSec * 20;
+        this.maxTicks = durationSec * 20 + (openSky ? DragonConfig.ARRIVAL_TICKS_OUTDOOR : 0);
         this.miniCount = miniCount;
         this.lockManaAmount = lockManaAmount;
         this.totalAvailableAtCast = totalAvailable;
@@ -233,35 +238,73 @@ public class DragonSession implements DragonContext {
         Vector right = lookFlat.clone().crossProduct(new Vector(0, 1, 0)).normalize();
 
         if (!indoorMode) {
-            double endY = Math.min(w.getMaxHeight() - 12.0, base.getY() + DragonConfig.CRUISE_HEIGHT);
-            double startY = Math.min(w.getMaxHeight() - 5.0, base.getY() + 34.0);
-            arrivalP0 = base.clone().subtract(lookFlat.clone().multiply(28.0)).add(right.clone().multiply(18.0));
-            arrivalP0.setY(startY);
-            arrivalP1 = base.clone().add(lookFlat.clone().multiply(10.0)).add(right.clone().multiply(14.0));
-            arrivalP1.setY((startY + endY) * 0.5 + 3.0);
-            arrivalP2 = base.clone().add(lookFlat.clone().multiply(DragonConfig.ORBIT_RADIUS));
-            arrivalP2.setY(endY);
+            arrivalTicks = 0;
+            arrivalRiftBreached = false;
+            arrivalFlybyFired = false;
+            arrivalPullupFired = false;
 
-            currPos = arrivalP0.clone();
-            currFwd = flight.bezierTangent(arrivalP0, arrivalP1, arrivalP2, 0.02);
+            LivingEntity smart = SummonPetManager.getSmartTarget(owner);
+            boolean hasSmart = smart != null && smart.isValid() && !smart.isDead()
+                    && smart.getWorld().equals(w) && CombatManager.canTarget(owner, smart)
+                    && smart.getLocation().distanceSquared(base) <= 32.0 * 32.0;
+            Location rawAnchor = hasSmart ? smart.getLocation().clone() : base.clone();
+            double gY = flight.findGroundY(w, rawAnchor.getX(), rawAnchor.getY() + 2.0, rawAnchor.getZ());
+            arrivalFlybyCenter = new Location(w, rawAnchor.getX(), gY, rawAnchor.getZ());
+            orbitCenter = arrivalFlybyCenter.clone();
+
+            double sideSign = rng.nextBoolean() ? 1.0 : -1.0;
+            Vector riftDir = lookFlat.clone().multiply(0.985).add(right.clone().multiply(sideSign * 0.17)).normalize();
+            Vector flightDir = riftDir.clone().multiply(-1.0);
+            Vector riftRight = riftDir.clone().crossProduct(new Vector(0, 1, 0)).normalize();
+
+            double riftY = Math.min(w.getMaxHeight() - 12.0,
+                    Math.max(gY + 18.0, gY + DragonConfig.ARRIVAL_RIFT_HEIGHT_OFFSET));
+            double hScale = Math.max(0.65, (riftY - gY) / DragonConfig.ARRIVAL_RIFT_HEIGHT_OFFSET);
+
+            arrivalRiftCenter = arrivalFlybyCenter.clone()
+                    .add(riftDir.clone().multiply(DragonConfig.ARRIVAL_RIFT_DIST))
+                    .add(0, riftY - gY, 0);
+
+            // Pha 1: xuất phát sau mặt khe 2.5b -> xuyên thẳng qua rãnh ra trước 7b
+            arrP1Start = arrivalFlybyCenter.clone()
+                    .add(riftDir.clone().multiply(DragonConfig.ARRIVAL_RIFT_DIST + 2.5))
+                    .add(0, (riftY - gY) + 1.8, 0);
+            arrP1End = arrivalFlybyCenter.clone()
+                    .add(riftDir.clone().multiply(DragonConfig.ARRIVAL_RIFT_DIST - 7.0))
+                    .add(0, 25.0 * hScale, 0);
+
+            // Pha 2: lao xiên -33° -> lướt Low Flyby sát y+6.5 qua tâm bãi quái
+            arrP2_1 = arrivalFlybyCenter.clone().add(riftDir.clone().multiply(16.0)).add(0, 19.0 * hScale, 0);
+            arrP2_2 = arrivalFlybyCenter.clone().add(riftDir.clone().multiply(4.0)).add(0, 1.8, 0);
+            arrP2_3 = arrivalFlybyCenter.clone().add(flightDir.clone().multiply(7.5)).add(0, DragonConfig.ARRIVAL_FLYBY_HEIGHT, 0);
+
+            // Pha 3: bốc cong kéo pitch +24° -> 0°, mở ra quỹ đạo r=19 và nối khít tốc độ góc +0.032
+            double exitAng0 = Math.atan2(arrP2_3.getZ() - arrivalFlybyCenter.getZ(), arrP2_3.getX() - arrivalFlybyCenter.getX());
+            arrivalExitAngle = exitAng0 + 0.55;
+            arrP3_1 = arrP2_3.clone().add(flightDir.clone().multiply(6.8)).add(0, 3.1, 0);
+            arrP3_3 = flight.computeOrbitPoint(w, arrivalFlybyCenter, arrivalExitAngle);
+            Vector orbitTang = new Vector(-Math.sin(arrivalExitAngle), 0, Math.cos(arrivalExitAngle));
+            arrP3_2 = arrP3_3.clone().subtract(orbitTang.clone().multiply(4.5));
+
+            currPos = arrP1Start.clone();
+            currFwd = arrP1End.toVector().subtract(arrP1Start.toVector()).normalize();
             flight.initAngles(currFwd);
 
-            Location sp = currPos.clone();
-            float[] yp = flight.rawDragonYawPitch(currFwd);
-            sp.setYaw(yp[0]); sp.setPitch(yp[1]);
+            mainDragon = null;
+            lockEntityId = null;
 
-            mainDragon = PuppetEnderDragon.spawn(plugin, sp, owner.getUniqueId().toString(), 1.0);
-            if (mainDragon == null) return false;
-            mainDragon.initVirtualHealth(DEFAULT_VIRTUAL_MAX_HP);
-            mount.spawnSeat(sp);
-            lockEntityId = mainDragon.getBukkitDragon().getUniqueId();
-            updateDragonName();
+            vfx.spawnDimensionalRift(this, arrivalRiftCenter, riftRight, flightDir,
+                    currentElement, DragonConfig.ARRIVAL_RIFT_LIFE_TICKS);
+            vfx.spawnRiftBeaconPillar(this, arrivalFlybyCenter, gY + 26.0, currentElement, 38);
+            playSkyCue(arrivalRiftCenter, Sound.BLOCK_END_PORTAL_SPAWN, 0.80f, 1.15f, 80.0, "rift_open");
+            playSkyCue(arrivalRiftCenter, Sound.ENTITY_WARDEN_ROAR, 0.55f, 0.50f, 85.0, "rift_roar");
+            debugAi("Arrival RIFT OPEN | elem=" + currentElement.name() + " | target=" + hasSmart
+                    + " | riftY=" + String.format("%.1f", riftY) + " | gY=" + String.format("%.1f", gY));
 
-            w.playSound(base, Sound.ENTITY_ENDER_DRAGON_GROWL, 2.4f, 0.72f);
-            w.playSound(base, Sound.BLOCK_END_PORTAL_SPAWN, 1.2f, 1.3f);
-            vfx.spawnSphereBurst(w, arrivalP0, 4.5, 28, DragonConfig.primaryColor(currentElement), 2.2f, currentElement);
-            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §eThượng Cổ Long Vương §fđã giáng lâm! §8| §fHệ: " + currentElement.getBadge()
-                    + " §7(" + (maxTicks / 20) + "s • Khóa §b" + (int) lockManaAmount + " Mana§7)");
+            int combatSec = Math.max(0, (maxTicks - DragonConfig.ARRIVAL_TICKS_OUTDOOR) / 20);
+            String arrivalSec = String.format(Locale.ROOT, "%.1f", DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0);
+            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §eThượng Cổ Long Vương §fđang xé khe nứt giáng lâm! §8| §fHệ: " + currentElement.getBadge()
+                    + " §7(" + combatSec + "s chiến đấu + " + arrivalSec + "s mở cổng • Khóa §b" + (int) lockManaAmount + " Mana§7)");
         } else {
             Location rift = base.clone().add(0, 2.6, 0);
             for (int i = 0; i < miniCount; i++) {
@@ -278,8 +321,12 @@ public class DragonSession implements DragonContext {
                     + " §7(" + (maxTicks / 20) + "s • Khóa §b" + (int) lockManaAmount + " Mana§7)");
         }
 
-        lockIdMap.put(lockEntityId, this);
-        sClass.registerPet(lockEntityId, lockManaAmount, rpgOwner, "Thượng Cổ Long Vương");
+        if (lockEntityId != null) {
+            lockIdMap.put(lockEntityId, this);
+            sClass.registerPet(lockEntityId, lockManaAmount, rpgOwner, "Thượng Cổ Long Vương");
+        } else {
+            this.pendingSummonerClass = sClass;
+        }
         rpgOwner.updateMoveSpeed();
         controllerTask = new BukkitRunnable() { @Override public void run() { tick(); } }.runTaskTimer(plugin, 1L, 1L);
         return true;
@@ -319,9 +366,14 @@ public class DragonSession implements DragonContext {
     private void tick() {
         if (ended || !owner.isOnline() || owner.isDead()) { cleanup(true, true); return; }
 
+        boolean isPreOpenRift = !indoorMode
+                && state == DragonState.SUMMON_ARRIVAL
+                && arrivalTicks < DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS;
         boolean badWorld = indoorMode
                 ? (miniPhantoms.isEmpty() || !miniPhantoms.get(0).isValid() || !miniPhantoms.get(0).getWorld().equals(owner.getWorld()))
-                : (mainDragon == null || !mainDragon.getBukkitDragon().isValid() || !mainDragon.getBukkitDragon().getWorld().equals(owner.getWorld()));
+                : (isPreOpenRift
+                ? (arrivalRiftCenter == null || !arrivalRiftCenter.getWorld().equals(owner.getWorld()))
+                : (mainDragon == null || !mainDragon.getBukkitDragon().isValid() || !mainDragon.getBukkitDragon().getWorld().equals(owner.getWorld())));
         if (badWorld) { cleanup(true, true); return; }
 
         if (elapsedTicks % 20 == 0) {
@@ -381,16 +433,86 @@ public class DragonSession implements DragonContext {
         switch (state) {
             case SUMMON_ARRIVAL -> {
                 arrivalTicks++;
-                double easeT = 1.0 - Math.pow(1.0 - Math.min(1.0, arrivalTicks / (double) DragonConfig.ARRIVAL_TICKS_OUTDOOR), 2.2);
-                Location pos = flight.bezierPoint(arrivalP0, arrivalP1, arrivalP2, easeT);
-                currFwd = flight.slerpDirection(currFwd, flight.bezierTangent(arrivalP0, arrivalP1, arrivalP2, easeT), Math.toRadians(14.0));
-                moveMainSmooth(pos, currFwd, 0.34f);
-                mount.syncUnridden(pos);
-                updateTrails(pos, currFwd, true);
+                // Pha 0 (1..16): chỉ có khe nứt đang xé từ tâm, chưa có rồng
+                if (arrivalTicks <= DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS) {
+                    if (arrivalTicks == DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS && !spawnMainDragonAtRift()) {
+                        cleanup(false, true);
+                        return;
+                    }
+                    return;
+                }
+                if (mainDragon == null) return;
+
+                Location prevPos = (currPos != null) ? currPos.clone() : arrP1Start.clone();
+                Location pos;
+                boolean intenseTrail = true;
+
+                if (arrivalTicks <= DragonConfig.ARRIVAL_RIFT_HOLD_TICKS) {
+                    int p1Len = Math.max(1, DragonConfig.ARRIVAL_RIFT_HOLD_TICKS - DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS);
+                    double u = (arrivalTicks - DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS) / (double) p1Len;
+                    double s = 0.25 * u + 0.75 * u * u;
+                    pos = flight.lerpLocation(arrP1Start, arrP1End, s);
+                    Vector dir = arrP1End.toVector().subtract(arrP1Start.toVector()).normalize();
+                    currFwd = flight.slerpDirection(currFwd, dir, Math.toRadians(12.0));
+                    moveMainSmooth(pos, currFwd, 0.34f);
+
+                    if (!arrivalRiftBreached && s >= 0.26) {
+                        arrivalRiftBreached = true;
+                        vfx.spawnRiftBreachFlash(w, arrivalRiftCenter, currentElement);
+                        playSkyCue(arrivalRiftCenter, currentElement.sound, 0.70f, 0.90f, 80.0, null);
+                        playSkyCue(arrivalRiftCenter, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.70f, 0.75f, 80.0, null);
+                    }
+                } else if (arrivalTicks <= DragonConfig.ARRIVAL_FLYBY_END_TICK) {
+                    int p2Len = Math.max(1, DragonConfig.ARRIVAL_FLYBY_END_TICK - DragonConfig.ARRIVAL_RIFT_HOLD_TICKS);
+                    double t = (arrivalTicks - DragonConfig.ARRIVAL_RIFT_HOLD_TICKS) / (double) p2Len;
+                    double tw = Math.max(0.0, Math.min(1.0, t - 0.055 * Math.sin(2.0 * Math.PI * t)));
+                    pos = cubicBezier(w, arrP1End, arrP2_1, arrP2_2, arrP2_3, tw);
+                    double minSafeY = flight.findGroundY(w, pos.getX(), pos.getY() + 3.0, pos.getZ()) + 3.5;
+                    if (pos.getY() < minSafeY) pos.setY(minSafeY);
+                    Vector tan = cubicBezierTangent(arrP1End, arrP2_1, arrP2_2, arrP2_3, tw);
+                    currFwd = flight.slerpDirection(currFwd, tan, Math.toRadians(18.0));
+                    moveMainSmooth(pos, currFwd, 0.42f);
+
+                    if (!arrivalFlybyFired && arrivalTicks >= DragonConfig.ARRIVAL_RIFT_HOLD_TICKS + 16) {
+                        arrivalFlybyFired = true;
+                        playSkyCue(pos, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.95f, 0.70f, 76.0, "flyby_flap");
+                        playSkyCue(pos, Sound.ENTITY_ENDER_DRAGON_GROWL, 0.90f, 0.92f, 76.0, "flyby_growl");
+                        playSkyCue(pos, currentElement.sound, 0.85f, 1.05f, 76.0, null);
+                        vfx.spawnLowFlybyShockwave(this, arrivalFlybyCenter, currentElement);
+                    }
+                } else {
+                    int p3Len = Math.max(1, DragonConfig.ARRIVAL_TICKS_OUTDOOR - DragonConfig.ARRIVAL_FLYBY_END_TICK);
+                    double u = Math.min(1.0, (arrivalTicks - DragonConfig.ARRIVAL_FLYBY_END_TICK) / (double) p3Len);
+                    pos = cubicBezier(w, arrP2_3, arrP3_1, arrP3_2, arrP3_3, u);
+                    Vector tan = cubicBezierTangent(arrP2_3, arrP3_1, arrP3_2, arrP3_3, u);
+                    currFwd = flight.slerpDirection(currFwd, tan, Math.toRadians(16.0));
+                    moveMainSmooth(pos, currFwd, 0.36f);
+                    intenseTrail = u < 0.35;
+
+                    if (!arrivalPullupFired && arrivalTicks >= DragonConfig.ARRIVAL_FLYBY_END_TICK + 4) {
+                        arrivalPullupFired = true;
+                        playSkyCue(pos, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.65f, 0.85f, 76.0, null);
+                    }
+                }
+
+                mount.syncUnridden(currPos);
+                vfx.updateTrailsAndAura(w, currPos, currFwd, currentElement, elapsedTicks, flight.getLastYawDelta(), intenseTrail, true);
+
+                if (DragonConfig.DEBUG_AI_LOG && (arrivalTicks == DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS + 1
+                        || arrivalTicks == 24 || arrivalTicks == DragonConfig.ARRIVAL_RIFT_HOLD_TICKS
+                        || arrivalTicks == 42 || arrivalTicks == DragonConfig.ARRIVAL_RIFT_HOLD_TICKS + 16
+                        || arrivalTicks == DragonConfig.ARRIVAL_FLYBY_END_TICK
+                        || arrivalTicks == 64 || arrivalTicks == DragonConfig.ARRIVAL_TICKS_OUTDOOR)) {
+                    double spd = currPos.distance(prevPos);
+                    Location dLoc = mainDragon.getBukkitDragon().getLocation();
+                    debugAi("Arrival t=" + arrivalTicks + "/" + DragonConfig.ARRIVAL_TICKS_OUTDOOR
+                            + " | spd=" + String.format("%.2f", spd) + " b/t"
+                            + " | y=" + String.format("%.1f", currPos.getY())
+                            + " | pitch=" + String.format("%.1f", dLoc.getPitch()));
+                }
+
                 if (arrivalTicks >= DragonConfig.ARRIVAL_TICKS_OUTDOOR) {
                     enterCombatAirAfterArrival();
-                    vfx.spawnSphereBurst(w, pos, 5.2, 26, DragonConfig.primaryColor(currentElement), 2.0f, currentElement);
-                    w.playSound(pos, Sound.ENTITY_ENDER_DRAGON_FLAP, 1.8f, 0.9f);
                 }
             }
             case COMBAT_AIR -> {
@@ -1063,6 +1185,18 @@ public class DragonSession implements DragonContext {
                 b0 * p0.getZ() + b1 * p1.getZ() + b2 * p2.getZ() + b3 * p3.getZ());
     }
 
+    private static Vector cubicBezierTangent(Location p0, Location p1, Location p2, Location p3, double t) {
+        double u = 1.0 - t;
+        double c0 = 3.0 * u * u;
+        double c1 = 6.0 * u * t;
+        double c2 = 3.0 * t * t;
+        Vector v = new Vector(
+                c0 * (p1.getX() - p0.getX()) + c1 * (p2.getX() - p1.getX()) + c2 * (p3.getX() - p2.getX()),
+                c0 * (p1.getY() - p0.getY()) + c1 * (p2.getY() - p1.getY()) + c2 * (p3.getY() - p2.getY()),
+                c0 * (p1.getZ() - p0.getZ()) + c1 * (p2.getZ() - p1.getZ()) + c2 * (p3.getZ() - p2.getZ()));
+        return v.lengthSquared() > 1e-6 ? v.normalize() : new Vector(0, 0, 1);
+    }
+
     private boolean canTriggerSpecialBANow(LivingEntity smart) {
         if (indoorMode || subBaUsedInRotation >= DragonConfig.MAX_SUB_BA_PER_ROTATION) return false;
         if (System.currentTimeMillis() - lastSubBaAt < DragonConfig.SUB_BA_CD_MS) return false;
@@ -1181,7 +1315,6 @@ public class DragonSession implements DragonContext {
         } else {
             world().playSound(center, currentElement.sound, 1.0f, 1.2f);
         }
-        world().playSound(center, currentElement.sound, indoorMode ? 1.0f : 4.2f, 1.2f);
         updateDragonName();
         owner.spigot().sendMessage(ChatMessageType.ACTION_BAR,
                 TextComponent.fromLegacyText("§d[Long Vương] §7Chuyển nguyên tố: " + currentElement.getBadge()));
@@ -1345,6 +1478,7 @@ public class DragonSession implements DragonContext {
     public void cleanup(boolean startRealCooldown, boolean releaseLock) {
         if (ended) return;
         ended = true;
+        pendingSummonerClass = null;
         if (controllerTask != null) controllerTask.cancel();
         subTasks.forEach(BukkitTask::cancel);
         subTasks.clear();
@@ -1505,10 +1639,39 @@ public class DragonSession implements DragonContext {
         lastSubSkillAt = now - DragonConfig.SUB_SKILL_CD_MS + 2_500L;
         lastSubBaAt = now - DragonConfig.SUB_BA_CD_MS + 4_500L;
         if (!indoorMode && currPos != null) {
-            orbitCenter = owner.getLocation().clone();
-            orbitAngle = Math.atan2(currPos.getZ() - orbitCenter.getZ(), currPos.getX() - orbitCenter.getX());
+            if (arrivalFlybyCenter != null && arrivalFlybyCenter.getWorld().equals(world())) {
+                orbitCenter = arrivalFlybyCenter.clone();
+                orbitAngle = arrivalExitAngle;
+            } else {
+                orbitCenter = owner.getLocation().clone();
+                orbitAngle = Math.atan2(currPos.getZ() - orbitCenter.getZ(), currPos.getX() - orbitCenter.getX());
+            }
         }
         updateDragonName();
+    }
+    private boolean spawnMainDragonAtRift() {
+        Location sp = arrP1Start.clone();
+        float[] yp = flight.rawDragonYawPitch(currFwd);
+        sp.setYaw(yp[0]);
+        sp.setPitch(yp[1]);
+
+        mainDragon = PuppetEnderDragon.spawn(plugin, sp, owner.getUniqueId().toString(), 1.0);
+        if (mainDragon == null) return false;
+        mainDragon.initVirtualHealth(DEFAULT_VIRTUAL_MAX_HP);
+        mount.spawnSeat(sp);
+        lockEntityId = mainDragon.getBukkitDragon().getUniqueId();
+        lockIdMap.put(lockEntityId, this);
+        if (pendingSummonerClass != null) {
+            pendingSummonerClass.registerPet(lockEntityId, lockManaAmount, rpgOwner, "Thượng Cổ Long Vương");
+            pendingSummonerClass = null;
+        }
+        updateDragonName();
+
+        playSkyCue(arrivalRiftCenter, Sound.ENTITY_ENDER_DRAGON_GROWL, 0.90f, 0.72f, 85.0, "rift_spawn_growl");
+        playSkyCue(arrivalRiftCenter, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.75f, 0.70f, 85.0, null);
+        debugAi("Arrival DRAGON SPAWNED at t=" + arrivalTicks + " | pos=" + String.format("%.1f, %.1f, %.1f",
+                sp.getX(), sp.getY(), sp.getZ()));
+        return true;
     }
     void setCombatAirImmediate() { state = DragonState.COMBAT_AIR; updateDragonName(); }
     boolean isBaReady() { return baTimer >= baCdTicks; }
