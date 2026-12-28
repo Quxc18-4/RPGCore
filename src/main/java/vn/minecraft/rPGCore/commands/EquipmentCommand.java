@@ -94,16 +94,6 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
                 }
                 player.getInventory().addItem(item);
             }
-
-            for (int n = 0; n < amount; n++) {
-                ItemStack item;
-                if (isTrinket) {
-                    item = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats);
-                } else {
-                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality);
-                }
-                player.getInventory().addItem(item);
-            }
             player.sendMessage("§aĐã roll thành công " + amount + " trang bị!");
         } catch (Exception e) {
             player.sendMessage("§cLỗi cú pháp! Vui lòng nhập đúng format.");
