@@ -39,18 +39,23 @@ public class TrinketGenerator {
 
     // Hàm gọi nhanh (Chỉ truyền level, mọi thứ random)
     public static ItemStack createTrinket(String type, int level) {
-        return createTrinket(type, level, null, -1, -1);
+        return createTrinket(type, level, null, -1, -1, -1);
     }
 
     // Hàm cầu nối (Wrapper) cho TrinketRandomCraftGUI để tránh lỗi Code
     public static ItemStack createTrinketExact(String type, int level, String forceLineage, int forceSubStats, int exactTier) {
-        return createTrinket(type, level, forceLineage, exactTier, forceSubStats);
+        return createTrinket(type, level, forceLineage, exactTier, forceSubStats, -1);
+    }
+
+    // Giữ overload 5 tham số để tương thích ngược với ConsumableListener và các class khác
+    public static ItemStack createTrinket(String type, int level, String inputLineage, int inputTier, int inputSubStats) {
+        return createTrinket(type, level, inputLineage, inputTier, inputSubStats, -1);
     }
 
     // ==========================================
     // HÀM MASTER: XỬ LÝ TOÀN BỘ LOGIC GACHA (GỘP CHUNG)
     // ==========================================
-    public static ItemStack createTrinket(String type, int level, String inputLineage, int inputTier, int inputSubStats) {
+    public static ItemStack createTrinket(String type, int level, String inputLineage, int inputTier, int inputSubStats, int inputQuality) {
         Random rand = new Random();
 
         // 1. Xử lý Tier (Phẩm chất)
@@ -80,15 +85,20 @@ public class TrinketGenerator {
         String tierColor = (String) TIERS[tierIndex][0];
         double tierMulti = (double) TIERS[tierIndex][2];
 
-        // 3. Xử lý Quality (Độ hoàn thiện)
-        int totalQualityWeight = 0;
-        for (Object[] q : QUALITY_DB) totalQualityWeight += (int) q[3];
-        int qualityRoll = rand.nextInt(totalQualityWeight);
-        int currentWeightQ = 0;
-        Object[] chosenQuality = QUALITY_DB[0];
-        for (Object[] q : QUALITY_DB) {
-            currentWeightQ += (int) q[3];
-            if (qualityRoll < currentWeightQ) { chosenQuality = q; break; }
+        // 3. Xử lý Quality (Độ hoàn thiện, hỗ trợ ép cố định quality:0-7)
+        Object[] chosenQuality;
+        if (inputQuality >= 0 && inputQuality < QUALITY_DB.length) {
+            chosenQuality = QUALITY_DB[inputQuality];
+        } else {
+            int totalQualityWeight = 0;
+            for (Object[] q : QUALITY_DB) totalQualityWeight += (int) q[3];
+            int qualityRoll = rand.nextInt(totalQualityWeight);
+            int currentWeightQ = 0;
+            chosenQuality = QUALITY_DB[0];
+            for (Object[] q : QUALITY_DB) {
+                currentWeightQ += (int) q[3];
+                if (qualityRoll < currentWeightQ) { chosenQuality = q; break; }
+            }
         }
 
         String[] qualityNames = (String[]) chosenQuality[0];

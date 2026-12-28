@@ -7,10 +7,12 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -50,6 +52,28 @@ public class ConsumableListener implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         cleanupPlayer(event.getPlayer().getUniqueId());
+    }
+
+    private int countEmptySlots(Player player) {
+        int empty = 0;
+        for (ItemStack slot : player.getInventory().getStorageContents()) {
+            if (slot == null || slot.getType() == Material.AIR) {
+                empty++;
+            }
+        }
+        return empty;
+    }
+
+    private boolean giveOrDrop(Player player, ItemStack item) {
+        if (item == null || item.getType() == Material.AIR) return false;
+        Map<Integer, ItemStack> leftovers = player.getInventory().addItem(item);
+        if (!leftovers.isEmpty()) {
+            for (ItemStack leftover : leftovers.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+            }
+            return true;
+        }
+        return false;
     }
 
     @EventHandler
@@ -186,7 +210,9 @@ public class ConsumableListener implements Listener {
                 } else player.sendMessage("§f§l[!] §aBạn đã uống Sữa. Cơ thể hoàn toàn khỏe mạnh!");
 
                 player.playSound(player.getLocation(), Sound.ENTITY_WANDERING_TRADER_DRINK_MILK, 1f, 1f);
-                player.getInventory().addItem(new ItemStack(Material.BUCKET));
+                if (giveOrDrop(player, new ItemStack(Material.BUCKET))) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, xô rỗng đã rơi xuống dưới chân bạn!");
+                }
                 consumed = true;
             }
             else if (itemId.equals("potion_digestion")) {
@@ -194,7 +220,9 @@ public class ConsumableListener implements Listener {
                 boredomManager.reduceAnorexia(player.getUniqueId(), currentPts * 0.5);
                 player.sendMessage("§e§l[!] §aBụng bạn nhẹ đi hẳn! Đã giảm 50% độ ngấy.");
                 player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_DRINK, 1f, 1f);
-                player.getInventory().addItem(new ItemStack(Material.GLASS_BOTTLE));
+                if (giveOrDrop(player, new ItemStack(Material.GLASS_BOTTLE))) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, chai rỗng đã rơi xuống dưới chân bạn!");
+                }
                 consumed = true;
             }
             else if (itemId.equals("potion_anti_anorexia")) {
@@ -202,15 +230,26 @@ public class ConsumableListener implements Listener {
                 boredomManager.reduceAnorexia(player.getUniqueId(), 100.0);
                 player.sendMessage("§e§l[!] §aChứng biếng ăn đã bị đánh bay! Bạn lại thèm ăn rồi!");
                 player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_DRINK, 1f, 1f);
-                player.getInventory().addItem(new ItemStack(Material.BUCKET));
+                if (giveOrDrop(player, new ItemStack(Material.BUCKET))) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, xô rỗng đã rơi xuống dưới chân bạn!");
+                }
                 consumed = true;
             }
             else if (itemId.equals("misc_lunch_bag")) {
-                if (player.getInventory().firstEmpty() == -1) {
-                    player.sendMessage("§cTúi đồ của bạn đã đầy!"); return;
+                if (countEmptySlots(player) < 3) {
+                    player.sendMessage("§c§l[!] §cTúi đồ cần ít nhất 3 ô trống để mở Túi Cơm Hộp!");
+                    return;
                 }
-                for (int i = 0; i < 3; i++) player.getInventory().addItem(cookingManager.generateRandomSoup(player));
+                boolean droppedAny = false;
+                for (int i = 0; i < 3; i++) {
+                    if (giveOrDrop(player, cookingManager.generateRandomSoup(player))) {
+                        droppedAny = true;
+                    }
+                }
                 player.sendMessage("§e§l[!] §aBạn đã mở Túi Cơm Hộp và nhận được 3 Bát Súp ngẫu nhiên!");
+                if (droppedAny) {
+                    player.sendMessage("§e§l[!] §fMột số bát súp đã rơi xuống dưới chân bạn do thiếu ô trống!");
+                }
                 player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_LEATHER, 1f, 1f);
                 consumed = true;
             }
@@ -289,23 +328,43 @@ public class ConsumableListener implements Listener {
             }
 
             else if (itemId.equals("bag_seeds_common")) {
+                if (countEmptySlots(player) < 1) {
+                    player.sendMessage("§c§l[!] §cTúi đồ của bạn đã đầy, hãy dọn trống trước khi mở túi hạt giống!");
+                    return;
+                }
                 List<String> commons = Arrays.asList("seed_carrot", "seed_potato", "seed_beetroot", "seed_pumpkin", "seed_melon", "seed_wheat", "seed_sweet_berry", "seed_glow_berry", "seed_mushroom", "seed_red_mushroom", "seed_kelp", "seed_cocoa", "seed_cucumber");
                 Random r = new Random();
+                boolean droppedAny = false;
                 for (int i = 0; i < 16; i++) {
-                    player.getInventory().addItem(itemManager.buildItem(commons.get(r.nextInt(commons.size())), 1));
+                    if (giveOrDrop(player, itemManager.buildItem(commons.get(r.nextInt(commons.size())), 1))) {
+                        droppedAny = true;
+                    }
                 }
                 player.sendMessage("§a§l[!] §fBạn đã khui Túi Hạt Giống Hỗn Hợp và nhận được 16 hạt ngẫu nhiên!");
+                if (droppedAny) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, một số hạt giống đã rơi xuống dưới chân bạn!");
+                }
                 player.playSound(player.getLocation(), Sound.ITEM_BUNDLE_DROP_CONTENTS, 1f, 1f);
                 consumed = true;
             }
             else if (itemId.equals("bag_seeds_magic")) {
+                if (countEmptySlots(player) < 1) {
+                    player.sendMessage("§c§l[!] §cTúi đồ của bạn đã đầy, hãy dọn trống trước khi mở túi hạt giống!");
+                    return;
+                }
                 List<String> magics = Arrays.asList("seed_magic_golden_carrot", "seed_magic_flame_beetroot", "seed_magic_golden_melon", "seed_magic_glowing_mushroom", "seed_magic_star_wheat", "seed_magic_soul_sweet_berry", "seed_magic_crystal_kelp", "seed_magic_dragon_cocoa", "seed_magic_mana_potato", "seed_magic_chaos_glow_berry");
                 Random r = new Random();
                 int amt = 5 + r.nextInt(4);
+                boolean droppedAny = false;
                 for (int i = 0; i < amt; i++) {
-                    player.getInventory().addItem(itemManager.buildItem(magics.get(r.nextInt(magics.size())), 1));
+                    if (giveOrDrop(player, itemManager.buildItem(magics.get(r.nextInt(magics.size())), 1))) {
+                        droppedAny = true;
+                    }
                 }
                 player.sendMessage("§5§l[!] §fMa thuật bùng nổ! Nhận được " + amt + " hạt ma thuật ngẫu nhiên.");
+                if (droppedAny) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, một số hạt giống đã rơi xuống dưới chân bạn!");
+                }
                 player.playSound(player.getLocation(), Sound.ITEM_BUNDLE_DROP_CONTENTS, 1f, 1.3f);
                 consumed = true;
             }
@@ -314,19 +373,18 @@ public class ConsumableListener implements Listener {
             // LOGIC MỞ TÚI GACHA CẦN CÂU
             // ==========================================
             else if (itemId.startsWith("bag_fishing_rod_")) {
-                if (player.getInventory().firstEmpty() == -1) {
-                    player.sendMessage("§cTúi đồ của bạn đã đầy, không thể mở thêm!");
+                if (countEmptySlots(player) < 1) {
+                    player.sendMessage("§c§l[!] §cTúi đồ của bạn đã đầy, không thể mở thêm!");
                     return;
                 }
 
-                // Mẹo nhỏ: Đổi chữ "bag_" thành "tool_" để ra đúng ID của Cần câu tương ứng
                 String targetRodId = itemId.replace("bag_", "tool_");
-
-                // Khi gọi buildItem, ItemManager sẽ TỰ ĐỘNG đổ xúc xắc dòng Buff và Độ bền
                 ItemStack dynamicRod = itemManager.buildItem(targetRodId, 1);
 
                 if (dynamicRod != null) {
-                    player.getInventory().addItem(dynamicRod);
+                    if (giveOrDrop(player, dynamicRod)) {
+                        player.sendMessage("§e§l[!] §fTúi đồ đầy, cần câu đã rơi xuống dưới chân bạn!");
+                    }
                     player.sendMessage("§b§l[!] §fBạn đã mở túi và nhận được: " + dynamicRod.getItemMeta().getDisplayName());
                     player.playSound(player.getLocation(), Sound.ITEM_BUNDLE_DROP_CONTENTS, 1f, 1.2f);
                     player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.5f, 1.5f);
@@ -345,12 +403,10 @@ public class ConsumableListener implements Listener {
                 org.bukkit.NamespacedKey uidKey = new org.bukkit.NamespacedKey(RPGCore.getInstance(), "bag_uuid");
                 String bagUuid = meta.getPersistentDataContainer().getOrDefault(uidKey, PersistentDataType.STRING, "");
 
-                // NẾU TÚI CHƯA CÓ ID -> Cấp ID mới và kiểm tra xem có dữ liệu cũ cần chuyển đổi không
                 if (bagUuid.isEmpty()) {
                     bagUuid = UUID.randomUUID().toString();
                     meta.getPersistentDataContainer().set(uidKey, PersistentDataType.STRING, bagUuid);
 
-                    // --- MIGRATION: Cứu dữ liệu hạt giống cũ ---
                     org.bukkit.NamespacedKey oldContentKey = new org.bukkit.NamespacedKey(RPGCore.getInstance(), "pouch_content");
                     String oldRawData = meta.getPersistentDataContainer().getOrDefault(oldContentKey, PersistentDataType.STRING, "");
 
@@ -365,16 +421,13 @@ public class ConsumableListener implements Listener {
                             ItemStack seedItem = itemManager.buildItem(id, amount);
                             if (seedItem != null) pouchInv.setItem(slotIdx, seedItem);
                         }
-                        // Xóa data NBT cũ đi cho nhẹ túi
                         meta.getPersistentDataContainer().remove(oldContentKey);
                     }
                     item.setItemMeta(meta);
                 } else {
-                    // Nếu túi đã có ID chuẩn thì load từ File YML
                     RPGCore.getInstance().getBackpackManager().loadBackpack(bagUuid, pouchInv);
                 }
 
-                // Ghi nhớ Player đang mở túi này
                 activeBags.put(player.getUniqueId(), bagUuid);
 
                 player.openInventory(pouchInv);
@@ -388,7 +441,6 @@ public class ConsumableListener implements Listener {
             else if (itemId.equals("misc_mount_packaged")) {
                 vn.minecraft.rPGCore.mounts.data.PlayerMountProfile profile = plugin.getMountManager().getProfile(player.getUniqueId());
 
-                // Tìm slot trống ưu tiên từ 1 -> 2 -> 3
                 int emptySlot = -1;
                 for (int i = 1; i <= 3; i++) {
                     if (profile.getUnlockedSlots() >= i && !profile.hasMountAt(i)) {
@@ -399,10 +451,9 @@ public class ConsumableListener implements Listener {
 
                 if (emptySlot == -1) {
                     player.sendMessage("§c§l[!] §cTất cả các ô chuồng ngựa của bạn đã đầy hoặc chưa được mở khóa!");
-                    return; // Hủy, không tiêu hao item
+                    return;
                 }
 
-                // Đọc dữ liệu từ NBT của thẻ bài
                 ItemMeta meta = item.getItemMeta();
                 org.bukkit.persistence.PersistentDataContainer data = meta.getPersistentDataContainer();
 
@@ -417,10 +468,8 @@ public class ConsumableListener implements Listener {
                 mountData.setTierStorage(data.getOrDefault(new org.bukkit.NamespacedKey(RPGCore.getInstance(), "mount_st"), PersistentDataType.INTEGER, 1));
                 mountData.setInventoryBase64(data.getOrDefault(new org.bukkit.NamespacedKey(RPGCore.getInstance(), "mount_inv"), PersistentDataType.STRING, ""));
 
-                // Lưu vào chuồng
                 profile.setMountAt(emptySlot, mountData);
                 RPGCore.getInstance().getMountDataManager().saveProfile(player.getUniqueId(), true, false);
-                // DESPAWN ACTIVE MOUNT
                 plugin.getMountManager().despawnMount(player, false);
 
                 player.sendMessage("§a§l[Chuồng Ngựa] §fĐã thêm §e" + arch.getDisplayName() + " §fvào ô chuồng số §b" + emptySlot + "!");
@@ -445,6 +494,11 @@ public class ConsumableListener implements Listener {
             consumed = true;
         }
         else if (itemId.startsWith("bag_weapon_") || itemId.startsWith("bag_armor_") || itemId.startsWith("bag_trinket_")) {
+            if (countEmptySlots(player) < 1) {
+                player.sendMessage("§c§l[!] §cTúi đồ của bạn đã đầy! Hãy dọn ít nhất 1 ô trống trước khi mở túi.");
+                return;
+            }
+
             String type;
             String typeName;
 
@@ -453,7 +507,6 @@ public class ConsumableListener implements Listener {
             } else if (itemId.startsWith("bag_armor_")) {
                 type = "armor"; typeName = "Phòng Cụ";
             } else {
-                // Tự động random 1 trong 3 loại trang sức (Nhẫn, Dây Chuyền, Vòng Tay)
                 String[] trinketTypes = {"ring", "necklace", "bracelet"};
                 type = trinketTypes[new Random().nextInt(trinketTypes.length)];
                 typeName = "Trang Sức";
@@ -472,7 +525,6 @@ public class ConsumableListener implements Listener {
             player.sendMessage("§a§l[!] §fĐang mở Túi " + typeName + "...");
             ItemStack gachaItem;
 
-            // Nếu là túi Trang Sức thì gọi TrinketGenerator, nếu là Giáp/Vũ khí thì gọi EquipmentCommand
             if (itemId.startsWith("bag_trinket_")) {
                 gachaItem = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, playerLevel, null, tierIndex, -1);
             } else {
@@ -480,7 +532,9 @@ public class ConsumableListener implements Listener {
             }
 
             if (gachaItem != null) {
-                player.getInventory().addItem(gachaItem);
+                if (giveOrDrop(player, gachaItem)) {
+                    player.sendMessage("§e§l[!] §fTúi đồ đầy, vật phẩm đã rơi xuống dưới chân bạn!");
+                }
                 player.playSound(player.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_BLAST, 1f, 1f);
                 consumed = true;
             }
@@ -497,7 +551,17 @@ public class ConsumableListener implements Listener {
     }
 
     // ==========================================
-    // CHẶN BỎ TÚI VÀO TRONG TÚI
+    // CHẶN PHÍM F (SWAP OFFHAND) KHI ĐANG MỞ TÚI ĐỒ
+    // ==========================================
+    @EventHandler
+    public void onSwapHandWhileBagOpen(PlayerSwapHandItemsEvent event) {
+        if (activeBags.containsKey(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    // ==========================================
+    // CHẶN BỎ TÚI VÀO TRONG TÚI & CHẶN PHÍM F / PHÍM SỐ LÁCH LUẬT
     // ==========================================
     @EventHandler
     public void onPouchInventoryClick(InventoryClickEvent event) {
@@ -506,33 +570,48 @@ public class ConsumableListener implements Listener {
         boolean isMerchantBag = title.equals("§eTúi Vải Thô") || title.equals("§6Túi Da Cao Cấp") || title.equals("§5Túi Vảy Rồng");
 
         if (!isSeedPouch && !isMerchantBag) return;
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+
+        // Chặn hoàn toàn bấm F (SWAP_OFFHAND) khi đang mở túi đồ
+        if (event.getClick() == ClickType.SWAP_OFFHAND) {
+            event.setCancelled(true);
+            player.updateInventory();
+            return;
+        }
 
         ItemStack current = event.getCurrentItem();
         ItemStack cursor = event.getCursor();
+        ItemStack hotbarSwap = (event.getClick() == ClickType.NUMBER_KEY && event.getHotbarButton() >= 0 && event.getHotbarButton() < 9)
+                ? player.getInventory().getItem(event.getHotbarButton())
+                : null;
 
-        // Danh sách các túi bị cấm nhét vào nhau (Chống Inception bug)
         List<String> blockedBags = Arrays.asList("misc_seed_pouch", "bag_cloth", "bag_leather", "bag_dragon_scale");
 
         if (current != null && blockedBags.contains(itemManager.getItemId(current))) {
             event.setCancelled(true);
-            ((Player) event.getWhoClicked()).updateInventory();
+            player.updateInventory();
             return;
         }
         if (cursor != null && blockedBags.contains(itemManager.getItemId(cursor))) {
             event.setCancelled(true);
-            ((Player) event.getWhoClicked()).updateInventory();
+            player.updateInventory();
+            return;
+        }
+        if (hotbarSwap != null && blockedBags.contains(itemManager.getItemId(hotbarSwap))) {
+            event.setCancelled(true);
+            player.updateInventory();
             return;
         }
 
-        // Logic cũ cho Túi Hạt Giống
         if (isSeedPouch) {
             if (event.getRawSlot() < 27) {
-                if (cursor != null && cursor.getType() != Material.AIR) {
-                    String cId = itemManager.getItemId(cursor);
+                ItemStack placing = (event.getClick() == ClickType.NUMBER_KEY) ? hotbarSwap : cursor;
+                if (placing != null && placing.getType() != Material.AIR) {
+                    String cId = itemManager.getItemId(placing);
                     if (cId == null || !cId.startsWith("seed_")) {
                         event.setCancelled(true);
-                        ((Player) event.getWhoClicked()).updateInventory();
-                        event.getWhoClicked().sendMessage("§cTúi Trữ Hạt chỉ chấp nhận lưu trữ các loại hạt giống nông nghiệp!");
+                        player.updateInventory();
+                        player.sendMessage("§cTúi Trữ Hạt chỉ chấp nhận lưu trữ các loại hạt giống nông nghiệp!");
                     }
                 }
             } else {
@@ -540,8 +619,8 @@ public class ConsumableListener implements Listener {
                     String cId = itemManager.getItemId(current);
                     if (cId == null || !cId.startsWith("seed_")) {
                         event.setCancelled(true);
-                        ((Player) event.getWhoClicked()).updateInventory();
-                        event.getWhoClicked().sendMessage("§cTúi Trữ Hạt chỉ chấp nhận lưu trữ các loại hạt giống nông nghiệp!");
+                        player.updateInventory();
+                        player.sendMessage("§cTúi Trữ Hạt chỉ chấp nhận lưu trữ các loại hạt giống nông nghiệp!");
                     }
                 }
             }
@@ -557,15 +636,12 @@ public class ConsumableListener implements Listener {
         boolean isSeedPouch = title.equals("§2Túi Trữ Hạt");
         boolean isMerchantBag = title.equals("§eTúi Vải Thô") || title.equals("§6Túi Da Cao Cấp") || title.equals("§5Túi Vảy Rồng");
 
-        // Nếu không phải là túi của RPGCore thì bỏ qua
         if (!isSeedPouch && !isMerchantBag) return;
 
         Player player = (Player) event.getPlayer();
 
-        // Lấy UUID của túi mà người chơi này đang mở ra
         String bagUuid = activeBags.remove(player.getUniqueId());
 
-        // Nếu hợp lệ, lưu thẳng đồ trong GUI xuống file YML
         if (bagUuid != null) {
             RPGCore.getInstance().getBackpackManager().saveBackpack(bagUuid, event.getInventory());
             player.playSound(player.getLocation(), Sound.BLOCK_CHEST_CLOSE, 1f, 1f);

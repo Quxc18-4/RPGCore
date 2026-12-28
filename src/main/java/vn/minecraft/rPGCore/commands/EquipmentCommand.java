@@ -14,7 +14,6 @@ import java.util.*;
 
 public class EquipmentCommand implements CommandExecutor, TabCompleter {
 
-    // CHUYỂN CÁC BIẾN NÀY THÀNH STATIC ĐỂ DÙNG TRONG HÀM STATIC
     private static final Object[][] TIERS = {
             {"§7", "common", 1.0}, {"§a", "uncommon", 1.2}, {"§b", "rare", 1.5}, {"§5", "epic", 1.8},
             {"§d", "mythical", 2.2}, {"§6", "heroic", 2.8}, {"§c", "legendary", 3.5}, {"§e", "divine", 5.0}
@@ -55,7 +54,7 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         if (!player.hasPermission("rpgcore.admin")) return true;
 
         if (args.length < 3 || !args[0].equalsIgnoreCase("roll")) {
-            player.sendMessage("§eCú pháp: /eq roll <weapon|armor> <level> [class] [tier] [lineage] [sub:X] [set:1|2|3|4] [num:X]");
+            player.sendMessage("§eCú pháp: /eq roll <weapon|armor|ring|necklace|bracelet> <level> [class] [tier] [lineage] [sub:X] [set:1|2|3|4] [quality:0-7] [num:X]");
             return true;
         }
 
@@ -64,24 +63,44 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             int level = Integer.parseInt(args[2]);
 
             String inputClass = null; int inputTier = -1; String inputLineage = null;
-            int inputSubStats = -1; int inputArmorPiece = -1; int amount = 1;
+            int inputSubStats = -1; int inputArmorPiece = -1; int inputQuality = -1; int amount = 1;
 
             for (int i = 3; i < args.length; i++) {
                 String arg = args[i].toLowerCase();
                 if (arg.startsWith("sub:")) inputSubStats = Integer.parseInt(arg.substring(4));
                 else if (arg.startsWith("set:")) inputArmorPiece = Integer.parseInt(arg.substring(4));
                 else if (arg.startsWith("num:")) amount = Integer.parseInt(arg.substring(4));
+                else if (arg.startsWith("quality:")) {
+                    int q = Integer.parseInt(arg.substring(8));
+                    if (q < 0 || q >= QUALITY_DB.length) {
+                        player.sendMessage("§cQuality không hợp lệ! Nhập từ 0 đến " + (QUALITY_DB.length - 1) + " (0 = Rusty, 1 = Old, ..., 7 = Divine).");
+                        return true;
+                    }
+                    inputQuality = q;
+                }
                 else if (VALID_CLASSES.contains(arg)) inputClass = arg;
                 else if (VALID_TIERS.contains(arg)) inputTier = VALID_TIERS.indexOf(arg);
                 else if (ALL_LINEAGES.contains(arg)) inputLineage = arg;
             }
 
+            boolean isTrinket = type.equals("ring") || type.equals("necklace") || type.equals("bracelet");
+
             for (int n = 0; n < amount; n++) {
                 ItemStack item;
-                if (type.equals("ring") || type.equals("necklace") || type.equals("bracelet")) {
+                if (isTrinket) {
+                    item = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats, inputQuality);
+                } else {
+                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality);
+                }
+                player.getInventory().addItem(item);
+            }
+
+            for (int n = 0; n < amount; n++) {
+                ItemStack item;
+                if (isTrinket) {
                     item = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats);
                 } else {
-                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece);
+                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality);
                 }
                 player.getInventory().addItem(item);
             }
@@ -93,9 +112,13 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
     }
 
     // =========================================================================
-    // API CÔNG KHAI ĐỂ CÁC PLUGIN KHÁC GỌI MÀ KHÔNG BỊ ÉP NHÉT VÀO INVENTORY
+    // API CÔNG KHAI (GIỮ OVERLOAD 7 THAM SỐ ĐỂ TƯƠNG THÍCH NGƯỢC)
     // =========================================================================
     public static ItemStack createGachaItem(String type, int level, String inputClass, int inputTier, String inputLineage, int inputSubStats, int inputArmorPiece) {
+        return createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, -1);
+    }
+
+    public static ItemStack createGachaItem(String type, int level, String inputClass, int inputTier, String inputLineage, int inputSubStats, int inputArmorPiece, int inputQuality) {
         Random rand = new Random();
         boolean isWeapon = type.equals("weapon");
 
@@ -129,15 +152,20 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         String tierColor = (String) TIERS[tierIndex][0];
         double tierMulti = (double) TIERS[tierIndex][2];
 
-        // Gacha Quality
-        int totalQualityWeight = 0;
-        for (Object[] q : QUALITY_DB) totalQualityWeight += (int) q[3];
-        int qualityRoll = rand.nextInt(totalQualityWeight);
-        int currentWeight = 0;
-        Object[] chosenQuality = QUALITY_DB[0];
-        for (Object[] q : QUALITY_DB) {
-            currentWeight += (int) q[3];
-            if (qualityRoll < currentWeight) { chosenQuality = q; break; }
+        // Gacha Quality (hỗ trợ ép cố định quality:0-7)
+        Object[] chosenQuality;
+        if (inputQuality >= 0 && inputQuality < QUALITY_DB.length) {
+            chosenQuality = QUALITY_DB[inputQuality];
+        } else {
+            int totalQualityWeight = 0;
+            for (Object[] q : QUALITY_DB) totalQualityWeight += (int) q[3];
+            int qualityRoll = rand.nextInt(totalQualityWeight);
+            int currentWeight = 0;
+            chosenQuality = QUALITY_DB[0];
+            for (Object[] q : QUALITY_DB) {
+                currentWeight += (int) q[3];
+                if (qualityRoll < currentWeight) { chosenQuality = q; break; }
+            }
         }
 
         String[] qualityNames = (String[]) chosenQuality[0];
@@ -251,7 +279,7 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
                     currentWeightRoll += baseWeight;
                     if (roll < currentWeightRoll) {
                         chosenIndex = index;
-                        availableIndices.remove(j); // Chống trùng dòng
+                        availableIndices.remove(j);
                         break;
                     }
                 }
@@ -272,7 +300,7 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             lore.add("");
         }
 
-        // [FIX]: Chỉ gắn bard_fast_equip (ATTACK_SPEED +100) cho vũ khí, không gắn lên giáp
+        // Chỉ gắn bard_fast_equip (ATTACK_SPEED +100) cho vũ khí, không gắn lên giáp
         if (isWeapon) {
             org.bukkit.attribute.AttributeModifier speedMod = new org.bukkit.attribute.AttributeModifier(
                     org.bukkit.NamespacedKey.minecraft("bard_fast_equip"),
@@ -417,14 +445,23 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2) completions.addAll(Arrays.asList("weapon", "armor", "ring", "necklace", "bracelet"));
         else if (args.length == 3) completions.addAll(Arrays.asList("1", "10", "50", "100"));
         else if (args.length >= 4) {
-            completions.addAll(VALID_CLASSES); completions.addAll(VALID_TIERS); completions.addAll(ALL_LINEAGES);
+            String current = args[args.length - 1].toLowerCase();
+            if (current.startsWith("quality:")) {
+                for (int i = 0; i < QUALITY_DB.length; i++) {
+                    completions.add("quality:" + i);
+                }
+                return completions;
+            }
+            completions.addAll(VALID_CLASSES);
+            completions.addAll(VALID_TIERS);
+            completions.addAll(ALL_LINEAGES);
+            for (int i = 0; i < QUALITY_DB.length; i++) {
+                completions.add("quality:" + i);
+            }
         }
         return completions;
     }
 
-    // ==========================================
-    // [HỆ THỐNG MỚI]: ĐỊNH NGHĨA DÒNG PHỤ TƯƠNG THÍCH VỚI DÒNG DÕI
-    // ==========================================
     private static List<String> getPreferredStats(String lineage) {
         switch (lineage.toLowerCase()) {
             case "vampiric": return Arrays.asList("Tỉ lệ hồi phục", "Tỉ lệ Giáp", "Tỉ lệ Kháng phép");
@@ -440,9 +477,6 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    // ==========================================
-    // [HỆ THỐNG MỚI]: TỈ LỆ SỐ DÒNG THEO PHẨM CHẤT (TIER)
-    // ==========================================
     private static int getSubStatsCount(int tierIndex, Random rand) {
         int[][] chances = {
                 {60, 30, 9, 1, 0},   // 0: Common (Max 4, tỉ lệ ra 4 cực thấp 1%)
