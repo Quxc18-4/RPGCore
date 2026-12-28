@@ -1,18 +1,32 @@
 package vn.minecraft.rPGCore.player;
 
+import com.google.common.collect.Multimap;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.EquipmentSlotGroup;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.RPGClass;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.ResolvedWeapon;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.WeaponType;
 import vn.minecraft.rPGCore.managers.FoodBuffManager;
 import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.data.PlayerAttributeData;
 import vn.minecraft.rPGCore.player.data.PlayerSkillData;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +45,8 @@ public class RPGPlayer {
     // 1. Thêm biến trạng thái chống double-click khi đổi slot (đặt cạnh biến activeSlot)
     private boolean switchingSlot = false;
     private long lastSlotSwitch = 0L;
+    // Lưu thời điểm đòn đánh hợp lệ gần nhất để tính lực vung tay theo tốc độ đánh
+    private long lastAttackMs = 0L;
 
     // [MỚI]: Biến lưu trữ tổng số Năng lượng đang bị thế chấp bởi thú triệu hồi
     private double reservedResource = 0;
@@ -60,15 +76,16 @@ public class RPGPlayer {
 
         public double expBonus = 0.0; public double manaRegen = 0.0; public double dropRate = 0.0;
 
-        // ==========================================
-        // [TRINKET]: KHAI BÁO CÁC CHỈ SỐ ĐỘC QUYỀN
-        // ==========================================
-        public double trueDamageRate = 0.0;     // Sát thương chuẩn
-        public double bossDamageBonus = 0.0;    // Sát thương lên Boss
-        public double thornsDamage = 0.0;       // Phản sát thương
-        public double periodicShield = 0.0;     // Hộ Thể Tuần Hoàn
-        public double manaCostReduction = 0.0;  // Giảm tiêu hao NL
-        public double staticManaRegen = 0.0;    // Hồi Năng lượng Tĩnh
+        // [TRINKET]
+        public double trueDamageRate = 0.0;
+        public double bossDamageBonus = 0.0;
+        public double thornsDamage = 0.0;
+        public double periodicShield = 0.0;
+        public double manaCostReduction = 0.0;
+        public double staticManaRegen = 0.0;
+
+        // [OFFHAND]: Đánh dấu đang cầm Round Shield hợp lệ ở tay phụ để tính phạt tốc độ
+        public boolean hasRoundShieldOffhand = false;
 
         public Map<String, Integer> setCounts = new HashMap<>();
     }
@@ -81,13 +98,9 @@ public class RPGPlayer {
         this.currentResource = defaultClass.getMaxResource();
         this.attributeData = new PlayerAttributeData(this);
         this.skillData = new PlayerSkillData();
-        // ---> THÊM ĐOẠN CODE NÀY VÀO ĐÂY (TRƯỚC DẤU ĐÓNG NGOẶC CỦA HÀM) <---
-        // ==========================================
-        // [TÂN THỦ]: KHỞI TẠO CẤP ĐỘ VÀ KỸ NĂNG CƠ BẢN
-        // ==========================================
         if (this.bukkitPlayer.getLevel() == 0) {
             this.bukkitPlayer.setLevel(1);
-            this.skillData.setSkillPoints(1); // Cấp sẵn 1 SP để học chiêu đầu tiên
+            this.skillData.setSkillPoints(1);
         }
     }
 
@@ -101,24 +114,17 @@ public class RPGPlayer {
     public void setCurrentExp(double exp) { this.currentExp = exp; }
     public PlayerStats getStats() { return currentStats; }
 
-    // ==========================================
-    // [MỚI]: GETTER/SETTER CHO CẤP ĐỘ (LEVEL)
-    // ==========================================
     public int getLevel() { return this.bukkitPlayer.getLevel(); }
     public void setLevel(int level) { this.bukkitPlayer.setLevel(level); }
 
-    // 2. Hàm KÍCH HOẠT (Reset) đồng hồ giao tranh
-    // Bất cứ khi nào người chơi đánh/bị đánh, ta sẽ gọi hàm này.
     public void setInCombat() {
         this.lastCombatTime = System.currentTimeMillis();
     }
-    // 3. Hàm KIỂM TRA trạng thái giao tranh
-    // Trả về true nếu chưa qua 10 giây kể từ lần cuối đánh nhau.
+
     public boolean isInCombat() {
         return (System.currentTimeMillis() - this.lastCombatTime) <= 10000L;
     }
-    // 4. Hàm ÉP THOÁT giao tranh (Tùy chọn cực kỳ hữu ích)
-    // Dùng khi Sát thủ dùng Bom Khói muốn tàng hình và xóa aggro ngay lập tức.
+
     public void removeCombat() {
         this.lastCombatTime = 0;
     }
@@ -135,19 +141,50 @@ public class RPGPlayer {
     }
 
     // ==========================================
+    // CÔNG THỨC PHẠT TỐC ĐỘ ROUND SHIELD OFFHAND (ĐỌC TỪ CONFIG.YML)
+    // ==========================================
+    public static double applyRoundShieldOffhandPenalty(double rawBonusSpeed) {
+        RPGCore plugin = RPGCore.getInstance();
+        String mode = "BONUS";
+        String curve = "SMOOTH";
+        double zeroThreshold = 300.0;
+        double minSpeedFloor = -100.0;
+
+        if (plugin != null && plugin.getConfig() != null) {
+            mode = plugin.getConfig().getString("shield-penalty.mode", "BONUS").toUpperCase();
+            curve = plugin.getConfig().getString("shield-penalty.curve", "SMOOTH").toUpperCase();
+            zeroThreshold = Math.max(1.0, plugin.getConfig().getDouble("shield-penalty.zero-threshold", 300.0));
+            minSpeedFloor = plugin.getConfig().getDouble("shield-penalty.min-speed-floor", -100.0);
+        }
+
+        double inputSpeed = "TOTAL".equals(mode) ? (100.0 + rawBonusSpeed) : rawBonusSpeed;
+        double finalSpeedMod;
+
+        if (inputSpeed >= zeroThreshold) {
+            finalSpeedMod = inputSpeed - zeroThreshold;
+        } else if ("STEPPED".equals(curve)) {
+            double step = zeroThreshold / 4.0;
+            finalSpeedMod = -100.0 + (Math.floor(Math.max(0.0, inputSpeed) / step) * 25.0);
+        } else {
+            finalSpeedMod = -100.0 + ((inputSpeed * 100.0) / zeroThreshold);
+        }
+
+        finalSpeedMod = Math.max(minSpeedFloor, finalSpeedMod);
+
+        // [Hook Phase 1]: P008 Ý Chí Pháo Đài (Dân Thường) giảm mức phạt âm khi finalSpeedMod < 0 tại đây
+        return finalSpeedMod;
+    }
+
+    // ==========================================
     // TÍNH TOÁN TỔNG TẤT CẢ CHỈ SỐ
     // ==========================================
     public Map<String, Double> getTotalStatsMap() {
         Map<String, Double> map = new java.util.LinkedHashMap<>();
         UUID uuid = bukkitPlayer.getUniqueId();
-        FoodBuffManager foodManager = vn.minecraft.rPGCore.RPGCore.getInstance().getFoodBuffManager();
+        FoodBuffManager foodManager = RPGCore.getInstance().getFoodBuffManager();
 
-        // [THÊM 2 MANAGER CỦA DƯỢC SƯ]
-        vn.minecraft.rPGCore.managers.AlchemistBuffManager potionManager = vn.minecraft.rPGCore.RPGCore.getInstance().getAlchemistBuffManager();
-        vn.minecraft.rPGCore.managers.ToxicityManager toxManager = vn.minecraft.rPGCore.RPGCore.getInstance().getToxicityManager();
-
-        boolean isArcher = currentClass != null && currentClass.getId().equalsIgnoreCase("archer");
-        boolean isMage = currentClass != null && currentClass.getId().equalsIgnoreCase("mage");
+        vn.minecraft.rPGCore.managers.AlchemistBuffManager potionManager = RPGCore.getInstance().getAlchemistBuffManager();
+        vn.minecraft.rPGCore.managers.ToxicityManager toxManager = RPGCore.getInstance().getToxicityManager();
 
         int str = attributeData.getAttribute("STR");
         int intel = attributeData.getAttribute("INT");
@@ -155,14 +192,11 @@ public class RPGPlayer {
         int agi = attributeData.getAttribute("AGI");
         int luk = attributeData.getAttribute("LUK");
 
-        // ==========================================
         // 1. SÁT THƯƠNG
-        // ==========================================
         double strMultiplier = 1.0 + (str * 0.005);
         double intMultiplier = 1.0 + (intel * 0.005);
         double foodMultiplier = 1.0 + (foodManager.getBonus(uuid, FoodBuffManager.StatType.DMG) / 100.0);
 
-        // [THÊM MULTIPLIER TỪ THUỐC VÀ TRÚNG ĐỘC MANA]
         double potionDmgMultiplier = 1.0 + (potionManager.getBonus(uuid, "Sát thương (%)") / 100.0);
         double manaSicknessMult = Math.max(0.0, 1.0 - toxManager.getManaSicknessDebuff(uuid));
 
@@ -219,7 +253,20 @@ public class RPGPlayer {
         map.put("Kháng hiệu ứng", currentStats.effectResistance + potionManager.getBonus(uuid, "Kháng hiệu ứng"));
 
         // 6. TỐC ĐỘ VÀ PHỤ TRỢ
-        double atkSpeed = currentStats.attackSpeed + foodManager.getBonus(uuid, FoodBuffManager.StatType.ATK_SPEED) + potionManager.getBonus(uuid, "Tốc độ đánh");
+        double atkSpeed = currentStats.attackSpeed
+                + foodManager.getBonus(uuid, FoodBuffManager.StatType.ATK_SPEED)
+                + potionManager.getBonus(uuid, "Tốc độ đánh");
+
+        PotionEffect fatigue = bukkitPlayer.getPotionEffect(PotionEffectType.MINING_FATIGUE);
+        if (fatigue != null) {
+            RPGCore plugin = RPGCore.getInstance();
+            double penaltyPerLvl = (plugin != null && plugin.getConfig() != null)
+                    ? plugin.getConfig().getDouble("attack-speed.mining-fatigue-penalty-per-level", 10.0)
+                    : 10.0;
+            double fatiguePenalty = penaltyPerLvl * (fatigue.getAmplifier() + 1);
+            // [Hook Phase 1]: P074 Phá Mệt Mỏi (Dân Thường) giảm fatiguePenalty tại đây
+            atkSpeed -= fatiguePenalty;
+        }
         map.put("Tốc độ đánh", atkSpeed);
 
         double cdr = currentStats.cooldownReduction + (intel * 0.1) + foodManager.getBonus(uuid, FoodBuffManager.StatType.CDR) + potionManager.getBonus(uuid, "Giảm hồi chiêu");
@@ -235,9 +282,7 @@ public class RPGPlayer {
         map.put("Hồi Năng lượng", currentStats.manaRegen + potionManager.getBonus(uuid, "Hồi Năng lượng"));
         map.put("Tỉ lệ rớt đồ", currentStats.dropRate + (luk * 0.1) + foodManager.getBonus(uuid, FoodBuffManager.StatType.DROP_RATE));
 
-        // ==========================================
-        // [TRINKET]: ĐẨY CHỈ SỐ MỚI VÀO MAP XUẤT RA
-        // ==========================================
+        // [TRINKET]
         map.put("Sát thương chuẩn", currentStats.trueDamageRate);
         map.put("Sát thương lên Boss", currentStats.bossDamageBonus);
         map.put("Phản sát thương", currentStats.thornsDamage);
@@ -245,7 +290,6 @@ public class RPGPlayer {
         map.put("Giảm tiêu hao Năng lượng", currentStats.manaCostReduction);
         map.put("Hồi Năng lượng cố định", currentStats.staticManaRegen);
 
-        // Chạy các statModifiers toàn cục đúng 1 lần trước nội tại Class (đã gỡ vòng lặp trùng trong RPGClass)
         for (vn.minecraft.rPGCore.managers.CombatManager.IStatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.statModifiers) {
             mod.applyBonusStats(this.bukkitPlayer, map);
         }
@@ -253,13 +297,37 @@ public class RPGPlayer {
         if (currentClass != null) {
             currentClass.applyPassiveBonusStats(this, map);
         }
+
+        // Áp phạt tốc độ Round Shield offhand SAU khi cộng hết buff/passive tốc độ
+        if (currentStats != null && currentStats.hasRoundShieldOffhand) {
+            double totalBonusMoveSpeed = map.getOrDefault("Tốc độ di chuyển", 0.0);
+            map.put("Tốc độ di chuyển", applyRoundShieldOffhandPenalty(totalBonusMoveSpeed));
+        }
+
         return map;
+    }
+
+    private boolean isRpgEquipmentItem(ItemStack item, List<String> lore) {
+        if (item.hasItemMeta() && EquipmentTagUtil.KEY_ITEM_KIND != null) {
+            PersistentDataContainer pdc = item.getItemMeta().getPersistentDataContainer();
+            if (pdc.has(EquipmentTagUtil.KEY_ITEM_KIND, PersistentDataType.STRING)
+                    || (EquipmentTagUtil.KEY_TRINKET_TYPE != null
+                    && pdc.has(EquipmentTagUtil.KEY_TRINKET_TYPE, PersistentDataType.STRING))) {
+                return true;
+            }
+        }
+        if (lore != null) {
+            for (String line : lore) {
+                if (ChatColor.stripColor(line).trim().startsWith("▶ Thuộc class:")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public void updateEquipmentStats() {
         this.currentStats = new PlayerStats();
-        ItemStack mainHand = bukkitPlayer.getInventory().getItemInMainHand();
-
         ItemStack[] allEquips = getAllEquippedItems();
 
         String playerClassId = this.currentClass != null ? this.currentClass.getId() : "none";
@@ -267,31 +335,50 @@ public class RPGPlayer {
                 ? ChatColor.stripColor(ChatColor.translateAlternateColorCodes('&', this.currentClass.getDisplayName()))
                 : "None";
 
-        for (ItemStack item : allEquips) {
-            if (item == null || !item.hasItemMeta() || !item.getItemMeta().hasLore()) continue;
-            if (item.getItemMeta().hasDisplayName() && item.getItemMeta().getDisplayName().startsWith("§8§m")) continue;
+        for (int slotIdx = 0; slotIdx < allEquips.length; slotIdx++) {
+            ItemStack item = allEquips[slotIdx];
+            if (item == null || item.getType().isAir() || !item.hasItemMeta() || !item.getItemMeta().hasLore()) continue;
 
             List<String> lore = item.getItemMeta().getLore();
-            boolean isWeapon = (item.equals(mainHand));
-            boolean isValidClass = false;
+            if (!isRpgEquipmentItem(item, lore)) continue;
 
-            for (String line : lore) {
-                String cleanLine = ChatColor.stripColor(line).trim();
-                if (cleanLine.startsWith("▶ Thuộc class:")) {
-                    String reqClass = cleanLine.replace("▶ Thuộc class:", "").trim();
-                    if (reqClass.equalsIgnoreCase("Tất cả") || reqClass.equalsIgnoreCase(playerClassId) || reqClass.equalsIgnoreCase(playerClassName)) {
-                        isValidClass = true;
-                    }
-                    break;
+            boolean isMainHand = (slotIdx == 4);
+            boolean isOffHand = (slotIdx == 5);
+            boolean isWeaponSlot = isMainHand || isOffHand;
+
+            // Gỡ bard_fast_equip (+100) cũ trên mọi trang bị RPG (gồm cả giáp/đồ cũ tay phụ)
+            // và gắn modifier trung lập 0.0 cho vũ khí đang cầm tay chính
+            if (sanitizeAttackSpeedModifier(item, isMainHand)) {
+                writeBackEquippedItem(slotIdx, item);
+            }
+
+            if (item.getItemMeta().hasDisplayName() && item.getItemMeta().getDisplayName().startsWith("§8§m")) continue;
+
+            // Tay chính: chặn cầm giáp/trinket trong tay để ăn thêm chỉ số
+            if (isMainHand && !EquipmentTagUtil.isWeapon(item)) {
+                continue;
+            }
+
+            // Tay phụ: chỉ chấp nhận Round Shield (tránh cầm 2 kiếm hoặc Tower/Greatshield miễn phạt tốc)
+            if (isOffHand) {
+                ResolvedWeapon offWeapon = EquipmentTagUtil.resolveWeapon(item);
+                if (offWeapon == null || !WeaponType.ROUND_SHIELD.id.equalsIgnoreCase(offWeapon.weaponType())) {
+                    continue;
                 }
             }
-            if (!isValidClass) continue;
+
+            // Kiểm tra quyền trang bị qua PDC (+ fallback lore cho đồ cũ; Dân Thường được phép cầm mọi vũ khí)
+            if (!EquipmentTagUtil.canEquipForStats(playerClassId, playerClassName, item)) continue;
+
+            if (isOffHand) {
+                currentStats.hasRoundShieldOffhand = true;
+            }
 
             for (String line : lore) {
                 String clean = ChatColor.stripColor(line).trim();
                 if (clean.isEmpty()) continue;
 
-                if (!isWeapon && clean.startsWith("✦ Thuộc tính Dòng dõi (")) {
+                if (!isWeaponSlot && clean.startsWith("✦ Thuộc tính Dòng dõi (")) {
                     String lineage = clean.substring(clean.indexOf("(") + 1, clean.indexOf(")")).toLowerCase();
                     currentStats.setCounts.put(lineage, currentStats.setCounts.getOrDefault(lineage, 0) + 1);
                     continue;
@@ -341,9 +428,6 @@ public class RPGPlayer {
                                     case "Nhận Kinh nghiệm": currentStats.expBonus += val; break;
                                     case "Hồi Năng lượng": currentStats.manaRegen += val; break;
                                     case "Tỉ lệ rớt đồ": currentStats.dropRate += val; break;
-                                    // ==========================================
-                                    // [TRINKET]: ĐỌC CHỈ SỐ MỚI TỪ LORE
-                                    // ==========================================
                                     case "Sát thương chuẩn": currentStats.trueDamageRate += val; break;
                                     case "Sát thương lên Boss": currentStats.bossDamageBonus += val; break;
                                     case "Phản sát thương": currentStats.thornsDamage += val; break;
@@ -360,7 +444,80 @@ public class RPGPlayer {
         applySetBonuses();
         updateSetVisuals();
         updateMaxStats();
-        updateMoveSpeed();
+        Map<String, Double> totalStats = getTotalStatsMap();
+        updateMoveSpeed(totalStats);
+        updateAttackSpeed(totalStats);
+    }
+
+    /** Tự động gỡ modifier cũ "bard_fast_equip" (+100) trên trang bị RPG và gắn modifier trung lập 0.0 cho vũ khí tay chính */
+    private boolean sanitizeAttackSpeedModifier(ItemStack item, boolean isMainHand) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return false;
+        ItemMeta meta = item.getItemMeta();
+        boolean changed = false;
+
+        Multimap<Attribute, AttributeModifier> existing = meta.getAttributeModifiers();
+        if (existing != null && existing.containsKey(Attribute.ATTACK_SPEED)) {
+            Collection<AttributeModifier> aspdToCheck = meta.getAttributeModifiers(Attribute.ATTACK_SPEED);
+            if (aspdToCheck != null) {
+                for (AttributeModifier mod : new ArrayList<>(aspdToCheck)) {
+                    if ("bard_fast_equip".equalsIgnoreCase(mod.getKey().getKey())) {
+                        meta.removeAttributeModifier(Attribute.ATTACK_SPEED, mod);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        // Gắn modifier 0.0 để ghi đè tốc đánh mặc định của vật liệu Vanilla (Rìu -3.0, Chùy -3.4, Kiếm -2.4...)
+        if (isMainHand && EquipmentTagUtil.isWeapon(item) && EquipmentTagUtil.KEY_NEUTRAL_ASPD != null) {
+            boolean hasNeutral = false;
+            Collection<AttributeModifier> aspdMods = meta.getAttributeModifiers(Attribute.ATTACK_SPEED);
+            if (aspdMods != null) {
+                for (AttributeModifier mod : aspdMods) {
+                    if (EquipmentTagUtil.KEY_NEUTRAL_ASPD.equals(mod.getKey())) {
+                        hasNeutral = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasNeutral) {
+                AttributeModifier neutral = new AttributeModifier(
+                        EquipmentTagUtil.KEY_NEUTRAL_ASPD,
+                        0.0,
+                        AttributeModifier.Operation.ADD_NUMBER,
+                        EquipmentSlotGroup.MAINHAND
+                );
+                meta.addAttributeModifier(Attribute.ATTACK_SPEED, neutral);
+                changed = true;
+            }
+            if (!meta.hasItemFlag(ItemFlag.HIDE_ATTRIBUTES)) {
+                meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            item.setItemMeta(meta);
+        }
+        return changed;
+    }
+
+    /** Ghi ngược item đã sửa meta về đúng ô trang bị (an toàn cả khi Bukkit trả bản copy) */
+    private void writeBackEquippedItem(int slotIdx, ItemStack item) {
+        switch (slotIdx) {
+            case 0 -> bukkitPlayer.getInventory().setBoots(item);
+            case 1 -> bukkitPlayer.getInventory().setLeggings(item);
+            case 2 -> bukkitPlayer.getInventory().setChestplate(item);
+            case 3 -> bukkitPlayer.getInventory().setHelmet(item);
+            case 4 -> bukkitPlayer.getInventory().setItemInMainHand(item);
+            case 5 -> bukkitPlayer.getInventory().setItemInOffHand(item);
+            default -> {
+                int trinketIdx = slotIdx - 6;
+                if (trinketIdx >= 0 && trinketIdx < this.trinkets.length) {
+                    this.trinkets[trinketIdx] = item;
+                }
+            }
+        }
     }
 
     private void applySetBonuses() {
@@ -389,28 +546,15 @@ public class RPGPlayer {
         ItemStack[] allEquips = getAllEquippedItems();
 
         for (ItemStack item : allEquips) {
-            if (item == null || !item.hasItemMeta() || !item.getItemMeta().hasLore()) continue;
+            if (item == null || item.getType().isAir() || !item.hasItemMeta() || !item.getItemMeta().hasLore()) continue;
 
             ItemMeta meta = item.getItemMeta();
             List<String> lore = meta.getLore();
 
-            // ==========================================
-            // [MÀNG LỌC BẢO VỆ]: Phân biệt Trang bị vs Vật phẩm
-            // ==========================================
-            boolean isEquipment = false;
-            for (String l : lore) {
-                if (ChatColor.stripColor(l).trim().startsWith("▶ Thuộc class:")) {
-                    isEquipment = true;
-                    break;
-                }
-            }
-
-            // Nếu không phải là Trang Bị/Vũ Khí -> THA MẠNG (Bỏ qua luôn)
-            if (!isEquipment) continue;
+            if (!isRpgEquipmentItem(item, lore)) continue;
 
             boolean updated = false;
 
-            // Tự động ép cờ ẩn các thông số mặc định của Minecraft
             if (!meta.hasItemFlag(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES)) {
                 meta.addItemFlags(
                         org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES,
@@ -459,7 +603,6 @@ public class RPGPlayer {
         org.bukkit.attribute.AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
 
         if (maxHpAttr != null) {
-            // [FIX BUG UI]: Chỉ set lại máu nếu max HP thực sự thay đổi
             if (maxHpAttr.getBaseValue() != safeMaxHealth) {
                 maxHpAttr.setBaseValue(safeMaxHealth);
                 this.bukkitPlayer.setHealthScale(20.0);
@@ -467,18 +610,91 @@ public class RPGPlayer {
             }
         }
 
-        // Vẫn phải ép máu hiện tại xuống để tránh lỗi vượt trần HP
         if (this.bukkitPlayer.getHealth() > safeMaxHealth) {
             this.bukkitPlayer.setHealth(safeMaxHealth);
         }
     }
 
+    public double computeFinalAttackSpeed(ItemStack mainHand, double bonusAtkSpeedPct) {
+        RPGCore plugin = RPGCore.getInstance();
+        double unarmedBase = 1.80;
+        double minSpeed = 0.45;
+        double maxSpeed = 4.00;
+        double baseSpeed;
+
+        ResolvedWeapon w = EquipmentTagUtil.resolveWeapon(mainHand);
+        if (plugin != null && plugin.getConfig() != null) {
+            unarmedBase = plugin.getConfig().getDouble("attack-speed.unarmed-base", 1.80);
+            minSpeed = plugin.getConfig().getDouble("attack-speed.min-speed", 0.45);
+            maxSpeed = plugin.getConfig().getDouble("attack-speed.max-speed", 4.00);
+            baseSpeed = EquipmentTagUtil.getBaseAttackSpeed(w, unarmedBase);
+            if (w != null && plugin.getConfig().isSet("attack-speed.weapon-overrides." + w.weaponType())) {
+                baseSpeed = plugin.getConfig().getDouble("attack-speed.weapon-overrides." + w.weaponType(), baseSpeed);
+            }
+        } else {
+            baseSpeed = EquipmentTagUtil.getBaseAttackSpeed(w, unarmedBase);
+        }
+
+        double multiplier = Math.max(0.20, 1.0 + (bonusAtkSpeedPct / 100.0));
+        return Math.max(minSpeed, Math.min(maxSpeed, baseSpeed * multiplier));
+    }
+
     public void updateMoveSpeed() {
+        updateMoveSpeed(getTotalStatsMap());
+    }
+
+    private void updateMoveSpeed(Map<String, Double> totalStats) {
         AttributeInstance moveSpeedAttr = this.bukkitPlayer.getAttribute(Attribute.MOVEMENT_SPEED);
         if (moveSpeedAttr != null) {
-            double totalSpeedBonus = getTotalStatsMap().getOrDefault("Tốc độ di chuyển", 0.0);
-            moveSpeedAttr.setBaseValue(0.1 * (1.0 + (totalSpeedBonus / 100.0)));
+            double totalSpeedBonus = totalStats.getOrDefault("Tốc độ di chuyển", 0.0);
+            moveSpeedAttr.setBaseValue(Math.max(0.0, 0.1 * (1.0 + (totalSpeedBonus / 100.0))));
         }
+    }
+
+    public void updateAttackSpeed() {
+        updateAttackSpeed(getTotalStatsMap());
+    }
+
+    private void updateAttackSpeed(Map<String, Double> totalStats) {
+        AttributeInstance attackSpeedAttr = this.bukkitPlayer.getAttribute(Attribute.ATTACK_SPEED);
+        if (attackSpeedAttr != null) {
+            ItemStack mainHand = this.bukkitPlayer.getInventory().getItemInMainHand();
+            double bonusAtkSpeed = totalStats.getOrDefault("Tốc độ đánh", 0.0);
+            attackSpeedAttr.setBaseValue(computeFinalAttackSpeed(mainHand, bonusAtkSpeed));
+        }
+    }
+
+    /**
+     * Kiểm tra & cập nhật nhịp ra đòn cho cả cận chiến lẫn đòn thường tầm xa (Mage/Summoner/Bard).
+     * @return -1.0 nếu bị chặn (chế độ BLOCK); hoặc hệ số lực đòn trong khoảng [0.20 .. 1.00].
+     */
+    public double consumeSwingCharge(ItemStack mainHand) {
+        double bonusAtkSpeed = getTotalStatsMap().getOrDefault("Tốc độ đánh", 0.0);
+        double aspd = computeFinalAttackSpeed(mainHand, bonusAtkSpeed);
+        double intervalMs = 1000.0 / Math.max(0.1, aspd);
+
+        long now = System.currentTimeMillis();
+        double rawCharge = (this.lastAttackMs == 0L) ? 1.0 : ((now - this.lastAttackMs) / intervalMs);
+        double charge = Math.min(1.0, Math.max(0.0, rawCharge));
+
+        RPGCore plugin = RPGCore.getInstance();
+        String mode = (plugin != null && plugin.getConfig() != null)
+                ? plugin.getConfig().getString("attack-speed.enforce-mode", "SCALE").toUpperCase()
+                : "SCALE";
+        double fullThreshold = (plugin != null && plugin.getConfig() != null)
+                ? plugin.getConfig().getDouble("attack-speed.full-charge-threshold", 0.90)
+                : 0.90;
+        double minCharge = (plugin != null && plugin.getConfig() != null)
+                ? plugin.getConfig().getDouble("attack-speed.min-charge-to-hit", 0.45)
+                : 0.45;
+
+        if ("BLOCK".equals(mode) && charge < minCharge) {
+            return -1.0;
+        }
+
+        this.lastAttackMs = now;
+        if (charge >= fullThreshold) return 1.0;
+        return Math.max(0.20, charge);
     }
 
     public double getTotalMaxHealth() {
@@ -487,58 +703,37 @@ public class RPGPlayer {
         double vitBonus = this.attributeData.getAttribute("VIT") * 25.0;
 
         double equipHp = currentStats != null ? (currentStats.maxHealth * currentStats.hpMultiplier) : 0.0;
-        double foodMaxHp = vn.minecraft.rPGCore.RPGCore.getInstance().getFoodBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), vn.minecraft.rPGCore.managers.FoodBuffManager.StatType.MAX_HP);
+        double foodMaxHp = RPGCore.getInstance().getFoodBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), FoodBuffManager.StatType.MAX_HP);
+        double potionFlatHp = RPGCore.getInstance().getAlchemistBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), "Máu tối đa");
 
-        // [LẤY THÊM MÁU TỪ BÌNH THUỐC]
-        double potionFlatHp = vn.minecraft.rPGCore.RPGCore.getInstance().getAlchemistBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), "Máu tối đa");
-
-        // TỔNG MÁU (Chưa tính nội tại Class)
         double totalMaxHp = baseHp + levelBonus + vitBonus + equipHp + foodMaxHp + potionFlatHp;
-
-        // ĐẶC QUYỀN GLOBAL SCALING TỪ CLASS
         double classGlobalMultiplier = this.currentClass != null ? this.currentClass.getGlobalMaxHpMultiplier(this) : 0.0;
 
-        // Nhân tổng máu với hệ số của Class
         return Math.max(1.0, totalMaxHp * (1.0 + classGlobalMultiplier));
     }
 
     public double getRequiredExp() {
         int level = this.bukkitPlayer.getLevel();
-
-        // 1. ĐƯỜNG CONG CƠ SỞ (Tăng trưởng mượt mà, không bị vọt lố)
         double baseExp = 300 + (level * 150) + (Math.pow(level, 3.0) * 1.5);
+        double stageMultiplier = 1.0;
 
-        // 2. HỆ SỐ NHÂN THEO GIAI ĐOẠN (Ép Hardcore theo Design của bác)
-        double stageMultiplier = 1.0; // Lv 1 - 15
+        if (level >= 16 && level < 22) stageMultiplier = 1.5;
+        else if (level >= 22 && level < 32) stageMultiplier = 3.0;
+        else if (level >= 32 && level < 50) stageMultiplier = 6.0;
+        else if (level >= 50 && level < 75) stageMultiplier = 15.0;
+        else if (level >= 75 && level < 101) stageMultiplier = 30.0;
+        else if (level >= 101 && level < 150) stageMultiplier = 50.0;
+        else if (level >= 150) stageMultiplier = 80.0;
 
-        if (level >= 16 && level < 22) {
-            stageMultiplier = 1.5;     // Hơi chững lại (1-2 tuần)
-        } else if (level >= 22 && level < 32) {
-            stageMultiplier = 3.0;     // Bắt đầu khó (> 2 tuần)
-        } else if (level >= 32 && level < 50) {
-            stageMultiplier = 6.0;     // Cao (1-2 tháng)
-        } else if (level >= 50 && level < 75) {
-            stageMultiplier = 15.0;    // Cày cuốc (3 tháng)
-        } else if (level >= 75 && level < 101) {
-            stageMultiplier = 30.0;    // Dài hạn (6 tháng)
-        } else if (level >= 101 && level < 150) {
-            stageMultiplier = 50.0;    // Rất dài hạn (1 năm)
-        } else if (level >= 150) {
-            stageMultiplier = 80.0;    // Tối thượng (2 năm)
-        }
-
-        // Ví dụ Cấp 180: Cần khoảng ~696 Triệu EXP để lên cấp
         return baseExp * stageMultiplier;
     }
+
     public void addExp(double amount) {
         this.currentExp += amount;
         while (this.currentExp >= getRequiredExp()) {
             this.currentExp -= getRequiredExp();
             int newLevel = this.bukkitPlayer.getLevel() + 1;
             this.bukkitPlayer.setLevel(newLevel);
-            // ==========================================
-            // [ĐÃ CHỈNH SỬA] Tăng điểm cộng AP từ 3 lên 4
-            // ==========================================
             this.attributeData.addUnspentAttrPoints(4);
             this.skillData.addSkillPoints(1);
             updateMaxStats();
@@ -547,23 +742,24 @@ public class RPGPlayer {
         }
         updateExpBar();
     }
+
     public void updateExpBar() {
         float progress = (float) (this.currentExp / getRequiredExp());
         this.bukkitPlayer.setExp(Math.min(0.999f, progress));
     }
+
     public void loseDeathExp(double percentage) {
         if (this.currentExp <= 0) return;
         double lostAmount = this.currentExp * percentage;
         this.currentExp = Math.max(0, this.currentExp - lostAmount);
         updateExpBar();
         this.bukkitPlayer.sendMessage("§c§lBẠN ĐÃ TỬ VONG!");
-        this.bukkitPlayer.sendMessage("§cHình phạt cấp độ > 20: Mất §e" + (int)lostAmount + " EXP §c(15% tiến độ).");
+        this.bukkitPlayer.sendMessage("§cHình phạt cấp độ > 20: Mất §e" + (int) lostAmount + " EXP §c(15% tiến độ).");
     }
+
     public void heal(double amount) {
         if (!this.bukkitPlayer.isDead()) {
-            // [KIỂM TRA CHẶN HỒI PHỤC]
             if (StatusEffectManager.isHealingBlocked(this.bukkitPlayer)) {
-                // Gửi Action Bar để tránh spam Chat
                 this.bukkitPlayer.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
                         net.md_5.bungee.api.chat.TextComponent.fromLegacyText("§cBạn đang bị vết thương sâu, không thể hồi phục!"));
                 return;
@@ -575,27 +771,21 @@ public class RPGPlayer {
             this.bukkitPlayer.setHealth(newHp);
         }
     }
-    // ==========================================
-    // 1. HỆ THỐNG ĐỔI CLASS (Chỉ gọi khi người chơi BẤM CHỌN CLASS ở Menu GUI)
-    // ==========================================
+
     public void changeClass(RPGClass newClass) {
-        if (newClass == null) return; // Chặn đứng ngay nếu dữ liệu Class truyền vào bị hỏng
+        if (newClass == null) return;
 
         try {
             if (this.currentClass != null && !this.currentClass.getId().equalsIgnoreCase(newClass.getId())) {
-
-                // Thu hồi toàn bộ thú triệu hồi nếu đang ở class Summoner (dùng chung cho cả đổi Class lẫn đổi Slot)
                 if (this.currentClass instanceof vn.minecraft.rPGCore.classes.impl.SummonerClass) {
                     ((vn.minecraft.rPGCore.classes.impl.SummonerClass) this.currentClass).clearAllPets(this.bukkitPlayer);
                 }
 
-                // Dọn dẹp tàn dư của Class cũ (Kiểm tra an toàn dữ liệu)
                 if (this.skillData != null) {
                     this.skillData.clearAllSkills();
                     this.skillData.clearAllBinds();
                 }
 
-                // Backup SP và bắn thông báo
                 if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
                     int currentLevel = this.bukkitPlayer.getLevel();
                     if (this.skillData != null) this.skillData.setSkillPoints(currentLevel);
@@ -606,9 +796,6 @@ public class RPGPlayer {
                 }
             }
 
-            // ==========================================
-            // [CƠ CHẾ MAGE]: ROLL NGUYÊN TỐ LẦN ĐẦU TIÊN
-            // ==========================================
             if (newClass.getId().equalsIgnoreCase("mage")) {
                 if (this.unlockedElements == null) {
                     this.unlockedElements = new java.util.ArrayList<>();
@@ -645,7 +832,6 @@ public class RPGPlayer {
                 }
             }
 
-            // Gọi hàm Gán Class
             setClass(newClass);
 
         } catch (Exception e) {
@@ -657,28 +843,28 @@ public class RPGPlayer {
         }
     }
 
-    // ==========================================
-    // 2. HỆ THỐNG GÁN CLASS (Chạy im lặng khi vào game / Load Data)
-    // ==========================================
     public void setClass(RPGClass newClass) {
         if (newClass == null) return;
 
         try {
-            // [QUAN TRỌNG]: Quét dọn sạch sẽ buff/metadata của Class cũ trước khi áp dụng
             cleanUpClassData();
-
             this.currentClass = newClass;
             this.currentResource = getTotalMaxResource();
             updateMaxStats();
 
-            if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline() && !this.bukkitPlayer.isDead()) {
-                double targetHealth = getTotalMaxHealth();
-                // [CHỐNG CRASH BUKKIT]: Bukkit sẽ ném IllegalArgumentException nếu setHealth cao hơn Max Health
-                org.bukkit.attribute.AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                if (maxHpAttr != null) {
-                    targetHealth = Math.min(targetHealth, maxHpAttr.getValue());
+            if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
+                Map<String, Double> totalStats = getTotalStatsMap();
+                updateMoveSpeed(totalStats);
+                updateAttackSpeed(totalStats);
+
+                if (!this.bukkitPlayer.isDead()) {
+                    double targetHealth = getTotalMaxHealth();
+                    org.bukkit.attribute.AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                    if (maxHpAttr != null) {
+                        targetHealth = Math.min(targetHealth, maxHpAttr.getValue());
+                    }
+                    this.bukkitPlayer.setHealth(Math.max(0.1, targetHealth));
                 }
-                this.bukkitPlayer.setHealth(Math.max(0.1, targetHealth));
             }
         } catch (Exception e) {
             org.bukkit.Bukkit.getLogger().severe("[RPGCore] Khong the ap dung du lieu Class moi!");
@@ -688,12 +874,10 @@ public class RPGPlayer {
 
     public void setCurrentResource(double currentResource) {
         try {
-            // Ép giới hạn an toàn
             this.currentResource = Math.max(0, Math.min(currentResource, getUsableMaxResource()));
 
-            // [FIX BUG UI]: Ép BossBar cập nhật với điều kiện chống Null Pointer toàn diện
             if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
-                vn.minecraft.rPGCore.RPGCore plugin = vn.minecraft.rPGCore.RPGCore.getInstance();
+                RPGCore plugin = RPGCore.getInstance();
                 if (plugin != null && plugin.getBossBarManager() != null) {
                     plugin.getBossBarManager().updateBars(this.bukkitPlayer, this);
                 }
@@ -704,20 +888,15 @@ public class RPGPlayer {
         }
     }
 
-    // ==========================================
-    // [DỌN DẸP LỖI CHUYỂN PHÁI]: XÓA METADATA & TASK RÁC
-    // ==========================================
     public void cleanUpClassData() {
         if (this.bukkitPlayer == null || !this.bukkitPlayer.isOnline()) return;
 
-        org.bukkit.plugin.Plugin plugin = vn.minecraft.rPGCore.RPGCore.getInstance();
+        org.bukkit.plugin.Plugin plugin = RPGCore.getInstance();
 
-        // [FIX BUG TÀNG HÌNH]: Ép hiện hình lập tức với toàn server trước khi xóa tàn dư
         for (Player p : Bukkit.getOnlinePlayers()) {
             p.showPlayer(plugin, this.bukkitPlayer);
         }
 
-        // Danh sách các Key Meta "tồn đọng" dễ gây bug
         String[] keysToClear = {
                 // Nhóm Assassin (Thêm key Tàng hình vào để Task của kỹ năng tự động chết)
                 "Assassin_Stealth", "Assassin_Smoke_Bomb_Active",
@@ -732,30 +911,24 @@ public class RPGPlayer {
                 "PASSIVE_RUNNING_bard_maestro_journey", "BARD_PENDING_DIST"
         };
 
-        // 1. Xóa Metadata
         for (String key : keysToClear) {
             if (this.bukkitPlayer.hasMetadata(key)) {
                 this.bukkitPlayer.removeMetadata(key, plugin);
             }
         }
 
-        // 2. Reset các hiệu ứng Vanilla (Xóa tàng hình, xóa chậm, xóa Jump Boost)
         for (org.bukkit.potion.PotionEffect effect : this.bukkitPlayer.getActivePotionEffects()) {
             this.bukkitPlayer.removePotionEffect(effect.getType());
         }
 
-        // 3. Reset các chỉ số ngầm của Core
-        vn.minecraft.rPGCore.managers.StatusEffectManager.removeAbsoluteRoot(this.bukkitPlayer);
-        vn.minecraft.rPGCore.managers.StatusEffectManager.removeCustomHover(this.bukkitPlayer);
+        StatusEffectManager.removeAbsoluteRoot(this.bukkitPlayer);
+        StatusEffectManager.removeCustomHover(this.bukkitPlayer);
 
-        // 4. Giải phóng hoàn toàn Năng lượng thế chấp
         this.reservedResource = 0;
         this.currentResource = 0;
+        this.lastAttackMs = 0L;
     }
 
-    // ==========================================
-    // [ĐÃ CHỈNH SỬA] Tỷ lệ Resource: Mana = 1.0 INT, Rage = 0.5 STR, Khác = 1.0 STR
-    // ==========================================
     public double getTotalMaxResource() {
         double baseRes = this.currentClass != null ? this.currentClass.getMaxResource() : 100.0;
 
@@ -766,25 +939,19 @@ public class RPGPlayer {
         if (isMana) {
             attrBonus = this.attributeData.getAttribute("INT") * 1.0;
         } else if (isRage) {
-            // [CƠ CHẾ WARRIOR]: Nộ khí chỉ nhận 0.5 mỗi điểm STR để tránh lạm phát
             attrBonus = this.attributeData.getAttribute("STR") * 0.5;
         } else {
             attrBonus = this.attributeData.getAttribute("STR") * 1.0;
         }
-        // [MỚI]: Cộng thêm lượng Năng lượng bonus từ nội tại Class
         double bonusFromPassives = getTotalStatsMap().getOrDefault("Năng lượng tối đa", 0.0);
 
         return baseRes + attrBonus + bonusFromPassives;
     }
 
-    // ==========================================
-    // QUẢN LÝ NĂNG LƯỢNG THẾ CHẤP (MANA RESERVATION)
-    // ==========================================
     public double getReservedResource() { return this.reservedResource; }
 
     public void addReservedResource(double amount) {
         this.reservedResource += amount;
-        // Nếu Mana hiện tại đang cao hơn mức cho phép sau khi thế chấp thì ép nó xuống
         setCurrentResource(this.currentResource);
     }
 
@@ -792,7 +959,6 @@ public class RPGPlayer {
         this.reservedResource = Math.max(0, this.reservedResource - amount);
     }
 
-    // Hàm lấy Max Mana thực tế được phép sử dụng
     public double getUsableMaxResource() {
         return Math.max(0, getTotalMaxResource() - this.reservedResource);
     }
@@ -807,34 +973,31 @@ public class RPGPlayer {
     public boolean hasElement(String element) {
         return this.unlockedElements.contains(element.toUpperCase());
     }
-    // ==========================================
-    // [TRINKET]: MẢNG LƯU TRỮ 4 Ô TRANG SỨC
-    // ==========================================
+
     private ItemStack[] trinkets = new ItemStack[4];
 
     public ItemStack[] getTrinkets() { return trinkets; }
     public ItemStack getTrinket(int index) { return trinkets[index]; }
     public void setTrinket(int index, ItemStack item) {
         this.trinkets[index] = item;
-        updateEquipmentStats(); // Tự động cập nhật chỉ số khi đeo/tháo trang sức
+        updateEquipmentStats();
     }
-    // ==========================================
-    // HÀM PHỤ: LẤY TOÀN BỘ TRANG BỊ ĐANG ĐEO (GIÁP + VŨ KHÍ + TRANG SỨC)
-    // ==========================================
+
+    /** 0..3: giáp | 4: tay chính | 5: tay phụ (chỉ nhận Round Shield) | 6..9: trinket */
     private ItemStack[] getAllEquippedItems() {
         ItemStack[] armor = bukkitPlayer.getInventory().getArmorContents();
         ItemStack mainHand = bukkitPlayer.getInventory().getItemInMainHand();
+        ItemStack offHand = bukkitPlayer.getInventory().getItemInOffHand();
 
-        ItemStack[] allEquips = new ItemStack[9];
+        ItemStack[] allEquips = new ItemStack[10];
         System.arraycopy(armor, 0, allEquips, 0, 4);
         allEquips[4] = mainHand;
-        System.arraycopy(this.trinkets, 0, allEquips, 5, 4);
+        allEquips[5] = offHand;
+        System.arraycopy(this.trinkets, 0, allEquips, 6, 4);
 
         return allEquips;
     }
-    // ==========================================
-    // KIỂM TRA SỐ LƯỢNG MẢNH TRANG BỊ CỦA SET BỘ
-    // ==========================================
+
     public boolean hasSetBonus(String lineage, int requiredPieces) {
         if (this.currentStats == null || this.currentStats.setCounts == null) return false;
         return this.currentStats.setCounts.getOrDefault(lineage.toLowerCase(), 0) >= requiredPieces;

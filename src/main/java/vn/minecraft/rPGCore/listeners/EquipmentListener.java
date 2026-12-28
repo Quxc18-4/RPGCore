@@ -1,5 +1,6 @@
 package vn.minecraft.rPGCore.listeners;
 
+import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -12,11 +13,13 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.RPGClass;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
 import vn.minecraft.rPGCore.player.PlayerManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
@@ -28,34 +31,40 @@ public class EquipmentListener implements Listener {
         this.playerManager = playerManager;
     }
 
-    // 1. CHẶN MẶC BẰNG CHUỘT PHẢI KHI CẦM TRÊN TAY
+    // 1. CHẶN MẶC GIÁP / ĐỠ KHIÊN BẰNG CHUỘT PHẢI KHI CẦM TRÊN TAY
     @EventHandler
     public void onRightClickEquip(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
 
         ItemStack item = event.getItem();
-        if (item == null || !isArmor(item.getType())) return;
+        if (item == null || (!isArmor(item.getType()) && item.getType() != Material.SHIELD)) return;
 
         Player player = event.getPlayer();
         if (!canPlayerUse(player, item)) {
             event.setCancelled(true);
             player.updateInventory();
-        } else {
-            org.bukkit.Bukkit.getScheduler().runTaskLater(RPGCore.getInstance(), () -> {
-                if (!player.isOnline()) return;
-                RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
-                if (rpgPlayer != null) rpgPlayer.updateEquipmentStats();
-            }, 1L);
+        } else if (isArmor(item.getType())) {
+            scheduleStatsUpdate(player);
         }
     }
 
-    // 2. CHẶN KÉO THẢ, SHIFT-CLICK VÀ PHÍM SỐ TRONG INVENTORY
+    // 2. CHẶN ĐỔI TAY PHỤ BẰNG PHÍM F VÀ CẬP NHẬT CHỈ SỐ (vd: Round Shield offhand)
+    @EventHandler(ignoreCancelled = true)
+    public void onSwapOffhand(PlayerSwapHandItemsEvent event) {
+        Player player = event.getPlayer();
+        if (!canPlayerUse(player, event.getOffHandItem()) || !canPlayerUse(player, event.getMainHandItem())) {
+            event.setCancelled(true);
+            return;
+        }
+        scheduleStatsUpdate(player);
+    }
+
+    // 3. CHẶN KÉO THẢ, SHIFT-CLICK, PHÍM SỐ VÀ PHÍM F TRONG INVENTORY
     @EventHandler(ignoreCancelled = true)
     public void onEquipItem(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) return;
-        Player player = (Player) event.getWhoClicked();
+        if (!(event.getWhoClicked() instanceof Player player)) return;
 
-        // Chặn Shift-Click (Mặc nhanh)
+        // Chặn Shift-Click (Mặc nhanh giáp)
         if (event.getClick() == ClickType.SHIFT_LEFT || event.getClick() == ClickType.SHIFT_RIGHT) {
             ItemStack clickedItem = event.getCurrentItem();
             if (clickedItem != null && isArmor(clickedItem.getType())) {
@@ -87,21 +96,50 @@ public class EquipmentListener implements Listener {
             }
         }
 
-        // Chỉ quét lại chỉ số khi thao tác thực sự có thể làm thay đổi giáp hoặc vũ khí tay chính
+        // Chặn Kéo Thả hoặc Phím Số (1-9) trực tiếp vào ô tay phụ (slot 40)
+        if (event.getClickedInventory() == player.getInventory() && event.getSlot() == 40) {
+            ItemStack cursorItem = event.getCursor();
+            if (cursorItem != null && cursorItem.getType() != Material.AIR) {
+                if (!canPlayerUse(player, cursorItem)) {
+                    event.setCancelled(true);
+                    return;
+                }
+            }
+            if (event.getClick() == ClickType.NUMBER_KEY) {
+                int hotbarButton = event.getHotbarButton();
+                if (hotbarButton >= 0 && hotbarButton < 9) {
+                    ItemStack hotbarItem = player.getInventory().getItem(hotbarButton);
+                    if (hotbarItem != null && hotbarItem.getType() != Material.AIR && !canPlayerUse(player, hotbarItem)) {
+                        event.setCancelled(true);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Chặn nhấn phím F khi đang trỏ chuột vào món đồ trong túi
+        if (event.getClick() == ClickType.SWAP_OFFHAND) {
+            ItemStack current = event.getCurrentItem();
+            if (current != null && current.getType() != Material.AIR && !canPlayerUse(player, current)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+
+        // Chỉ quét lại chỉ số khi thao tác thực sự có thể làm thay đổi giáp, tay chính hoặc tay phụ
         if (mayChangeEquipment(event, player)) {
-            org.bukkit.Bukkit.getScheduler().runTaskLater(RPGCore.getInstance(), () -> {
-                if (!player.isOnline()) return;
-                RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
-                if (rpgPlayer != null) rpgPlayer.updateEquipmentStats();
-            }, 1L);
+            scheduleStatsUpdate(player);
         }
     }
 
-    // Khi cuộn chuột đổi vũ khí -> Cập nhật chỉ số
+    // 4. KHI CUỘN CHUỘT ĐỔI VŨ KHÍ -> CẬP NHẬT CHỈ SỐ
     @EventHandler
     public void onWeaponSwap(PlayerItemHeldEvent event) {
-        Player player = event.getPlayer();
-        org.bukkit.Bukkit.getScheduler().runTaskLater(RPGCore.getInstance(), () -> {
+        scheduleStatsUpdate(event.getPlayer());
+    }
+
+    private void scheduleStatsUpdate(Player player) {
+        Bukkit.getScheduler().runTaskLater(RPGCore.getInstance(), () -> {
             if (!player.isOnline()) return;
             RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
             if (rpgPlayer != null) rpgPlayer.updateEquipmentStats();
@@ -110,6 +148,8 @@ public class EquipmentListener implements Listener {
 
     private boolean mayChangeEquipment(InventoryClickEvent event, Player player) {
         if (event.getSlotType() == InventoryType.SlotType.ARMOR) return true;
+        if (event.getClickedInventory() == player.getInventory() && event.getSlot() == 40) return true;
+        if (event.getClick() == ClickType.SWAP_OFFHAND) return true;
 
         int heldSlot = player.getInventory().getHeldItemSlot();
         if (event.getClickedInventory() == player.getInventory() && event.getSlot() == heldSlot) return true;
@@ -135,10 +175,10 @@ public class EquipmentListener implements Listener {
     }
 
     // ==============================================
-    // HÀM KIỂM TRA TỔNG HỢP: CLASS & LEVEL LOCK
+    // HÀM KIỂM TRA TỔNG HỢP: CLASS & LEVEL LOCK (PDC + FALLBACK LORE)
     // ==============================================
     public boolean canPlayerUse(Player player, ItemStack item) {
-        if (item == null || !item.hasItemMeta() || !item.getItemMeta().hasLore()) return true;
+        if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) return true;
 
         RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
         RPGClass currentClass = rpgPlayer != null ? rpgPlayer.getCurrentClass() : null;
@@ -146,35 +186,14 @@ public class EquipmentListener implements Listener {
         String pClassName = (currentClass != null && currentClass.getDisplayName() != null)
                 ? ChatColor.stripColor(ChatColor.translateAlternateColorCodes('&', currentClass.getDisplayName()))
                 : "None";
-        int pLevel = player.getLevel();
 
-        boolean classMatch = false;
-        boolean hasClassReq = false;
-        int reqLevel = 0;
-
-        for (String line : item.getItemMeta().getLore()) {
-            String clean = ChatColor.stripColor(line).trim();
-
-            if (clean.startsWith("▶ Thuộc class:")) {
-                hasClassReq = true;
-                String reqClass = clean.replace("▶ Thuộc class:", "").trim();
-                if (reqClass.equalsIgnoreCase("Tất cả") || reqClass.equalsIgnoreCase(pClassId) || reqClass.equalsIgnoreCase(pClassName)) {
-                    classMatch = true;
-                }
-            }
-
-            if (clean.startsWith("▶ Yêu cầu cấp độ:")) {
-                try { reqLevel = Integer.parseInt(clean.replace("▶ Yêu cầu cấp độ:", "").trim()); }
-                catch (Exception ignored) {}
-            }
-        }
-
-        if (hasClassReq && !classMatch) {
+        if (!EquipmentTagUtil.canEquipForStats(pClassId, pClassName, item)) {
             sendWarning(player, "§c§l[!] §fBạn không thể sử dụng trang bị của Chức Nghiệp khác!");
             return false;
         }
 
-        if (pLevel < reqLevel) {
+        int reqLevel = EquipmentTagUtil.getReqLevel(item);
+        if (player.getLevel() < reqLevel) {
             sendWarning(player, "§c§l[!] §fTrình độ của bạn chưa đủ! (Yêu cầu cấp " + reqLevel + ")");
             return false;
         }
@@ -204,6 +223,6 @@ public class EquipmentListener implements Listener {
 
     private boolean isArmor(Material m) {
         String n = m.name();
-        return n.endsWith("_HELMET") || n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS") || n.endsWith("_BOOTS") || m == Material.SHIELD;
+        return n.endsWith("_HELMET") || n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS") || n.endsWith("_BOOTS");
     }
 }
