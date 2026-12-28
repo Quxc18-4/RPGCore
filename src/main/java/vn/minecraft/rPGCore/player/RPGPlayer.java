@@ -245,6 +245,11 @@ public class RPGPlayer {
         map.put("Giảm tiêu hao Năng lượng", currentStats.manaCostReduction);
         map.put("Hồi Năng lượng cố định", currentStats.staticManaRegen);
 
+        // Chạy các statModifiers toàn cục đúng 1 lần trước nội tại Class (đã gỡ vòng lặp trùng trong RPGClass)
+        for (vn.minecraft.rPGCore.managers.CombatManager.IStatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.statModifiers) {
+            mod.applyBonusStats(this.bukkitPlayer, map);
+        }
+
         if (currentClass != null) {
             currentClass.applyPassiveBonusStats(this, map);
         }
@@ -720,7 +725,7 @@ public class RPGPlayer {
                 // Nhóm Mage
                 "Mage_Domain_Channeling", "Mage_Domain_Phase", "Light_Blink_Combo",
                 // Nhóm Summoner
-                "Resonance_Stats", "RPG_Absorption_Shield", "Hard_Shield_Active",
+                "Resonance_Stats", "RPG_Absorption_Shield", "Light_Shield_Amount", "Hard_Shield_Active",
                 "Summoner_Pet",
                 // Nhóm bard
                 "BARD_TONE_VISUALIZER", "BARD_AUTO_TONE_TASK", "BARD_TONES_LIST", "BARD_TONE_COUNT",

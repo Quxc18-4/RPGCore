@@ -108,7 +108,7 @@ public abstract class RPGClass {
 
         boolean isPvP = (attacker instanceof Player) || (attacker != null && attacker.hasMetadata("Summoner_Pet"));
 
-// ==========================================
+        // ==========================================
         // 2. PHÂN LỌC VẬT LÝ / PHÉP THUẬT & TRỪ GIÁP (CHUẨN MOBA)
         // ==========================================
         if (!isPvP && attacker != null) {
@@ -124,11 +124,14 @@ public abstract class RPGClass {
             damage = Math.max(1.0, damage);
         }
 
-        // 3. MÀNG LỌC % MIỄN THƯƠNG
+        // 3. MÀNG LỌC % MIỄN THƯƠNG (Gom tổng + khóa trần 65% chống bất tử)
+        double totalReduction = 0.0;
         for (vn.minecraft.rPGCore.managers.CombatManager.ICombatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.combatModifiers) {
-            double reduction = mod.getIncomingDamageReduction(victim, attacker);
-            damage *= (1.0 - reduction);
+            totalReduction += mod.getIncomingDamageReduction(victim, attacker);
         }
+        // Không chặn cận dưới 0.0 để giữ nguyên debuff tăng sát thương nhận vào (nếu modifier trả số âm)
+        totalReduction = Math.min(0.65, totalReduction);
+        damage *= (1.0 - totalReduction);
 
         // ==========================================
         // [RADAR BẮT LỖI]: Bác BẮT BUỘC để dòng này lại để test nhé!
@@ -172,10 +175,7 @@ public abstract class RPGClass {
     // Cho phép Class tự cộng thêm % nội tại vào Status của nhân vật
     // ==========================================
     public void applyPassiveBonusStats(RPGPlayer rpgPlayer, java.util.Map<String, Double> stats) {
-        // Sau khi Class con cộng xong nội tại, hàm cha sẽ ép tất cả về đúng Cap
-        for (vn.minecraft.rPGCore.managers.CombatManager.IStatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.statModifiers) {
-            mod.applyBonusStats(rpgPlayer.getBukkitPlayer(), stats);
-        }
+        // Vòng lặp CombatManager.statModifiers đã dời lên RPGPlayer.getTotalStatsMap() để chạy đúng 1 lần cho mọi Class
         applyOffensivePassives(stats);
     }
 

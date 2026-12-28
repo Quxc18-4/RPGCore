@@ -31,6 +31,7 @@ import java.util.UUID;
 public class ArcherClass extends RPGClass implements Listener {
 
     private final Map<UUID, Long> nextShootTime = new HashMap<>();
+    private EquipmentListener equipmentListener;
 
     public ArcherClass(String id, String displayName, Material icon, List<String> description,
                        double maxHealth, double maxResource, ResourceType resourceType,
@@ -39,6 +40,13 @@ public class ArcherClass extends RPGClass implements Listener {
         this.armorPenCap = 80.0;
 
         RPGCore.getInstance().getServer().getPluginManager().registerEvents(this, RPGCore.getInstance());
+    }
+
+    private EquipmentListener getEquipmentListener() {
+        if (this.equipmentListener == null) {
+            this.equipmentListener = new EquipmentListener(RPGCore.getInstance().getPlayerManager());
+        }
+        return this.equipmentListener;
     }
 
     @Override
@@ -210,12 +218,10 @@ public class ArcherClass extends RPGClass implements Listener {
                 (event.getHitEntity() != null ? event.getHitEntity().getLocation() : arrow.getLocation());
 
         // 1. GÂY SÁT THƯƠNG NẾU TRÚNG QUÁI
-        if (event.getHitEntity() instanceof LivingEntity && event.getHitEntity() != shooter) {
-            LivingEntity target = (LivingEntity) event.getHitEntity();
+        if (event.getHitEntity() instanceof LivingEntity target && CombatManager.canTarget(shooter, target)) {
             ItemStack weapon = shooter.getInventory().getItemInMainHand();
 
-            EquipmentListener eqListener = new EquipmentListener(plugin.getPlayerManager());
-            if (eqListener.canPlayerUse(shooter, weapon)) {
+            if (getEquipmentListener().canPlayerUse(shooter, weapon)) {
 
                 String weaponType = "BOW";
                 if (isNormalHit) {
@@ -354,11 +360,19 @@ public class ArcherClass extends RPGClass implements Listener {
                     DurabilityManager.damageItem(shooter, rpgShooter, weapon, durabilityLoss);
                 }
                 // ==========================================
-                // [FIX LỖI COMBO ẢO]: Bọc cờ Ghost_L_Blocker trước khi ép sát thương
+                // [FIX LỖI COMBO ẢO & HÚT MÁU X2]: Bọc try/finally quanh Ghost_L_Blocker, truyền triggerLifeSteal = false
                 // ==========================================
-                shooter.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
-                CombatManager.applySkillDamage(shooter, target, finalDamage);
-                shooter.removeMetadata("Ghost_L_Blocker", plugin);
+                boolean hadGhostLock = shooter.hasMetadata("Ghost_L_Blocker");
+                if (!hadGhostLock) {
+                    shooter.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
+                }
+                try {
+                    CombatManager.applySkillDamage(shooter, target, finalDamage, false);
+                } finally {
+                    if (!hadGhostLock) {
+                        shooter.removeMetadata("Ghost_L_Blocker", plugin);
+                    }
+                }
             }
         }
 
@@ -417,27 +431,30 @@ public class ArcherClass extends RPGClass implements Listener {
                 }.runTaskTimer(plugin, 0L, 1L);
             }
             else if (cType.equals("arrow_ice") && event.getHitBlock() != null) {
-                arrow.getLocation().getWorld().playSound(arrow.getLocation(), org.bukkit.Sound.BLOCK_SNOW_BREAK, 1.0f, 0.5f);
-                new BukkitRunnable() {
-                    int ticks = 0;
-                    @Override
-                    public void run() {
-                        if (ticks >= 60) { this.cancel(); return; }
-                        double rx = (Math.random() * 6) - 3, rz = (Math.random() * 6) - 3, ry = Math.random() * 2.5 + 0.5;
-                        arrow.getLocation().getWorld().spawnParticle(Particle.SNOWFLAKE, arrow.getLocation().clone().add(rx, ry, rz), 2, 0.2, 0.2, 0.2, 0.01);
-                        arrow.getLocation().getWorld().spawnParticle(Particle.WHITE_ASH, arrow.getLocation().clone().add(rx, 0.1, rz), 1, 0, 0, 0, 0);
+                final Location iceLoc = arrow.getLocation().clone();
+                if (iceLoc.getWorld() != null) {
+                    iceLoc.getWorld().playSound(iceLoc, org.bukkit.Sound.BLOCK_SNOW_BREAK, 1.0f, 0.5f);
+                    new BukkitRunnable() {
+                        int ticks = 0;
+                        @Override
+                        public void run() {
+                            if (ticks >= 60 || iceLoc.getWorld() == null) { this.cancel(); return; }
+                            double rx = (Math.random() * 6) - 3, rz = (Math.random() * 6) - 3, ry = Math.random() * 2.5 + 0.5;
+                            iceLoc.getWorld().spawnParticle(Particle.SNOWFLAKE, iceLoc.clone().add(rx, ry, rz), 2, 0.2, 0.2, 0.2, 0.01);
+                            iceLoc.getWorld().spawnParticle(Particle.WHITE_ASH, iceLoc.clone().add(rx, 0.1, rz), 1, 0, 0, 0, 0);
 
-                        if (ticks % 10 == 0) {
-                            for (org.bukkit.entity.Entity e : arrow.getLocation().getWorld().getNearbyEntities(arrow.getLocation(), 3.0, 2.0, 3.0)) {
-                                // [ĐÃ SỬA]: Dùng CombatManager.canTarget
-                                if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
-                                    StatusEffectManager.applyEffect((LivingEntity) e, PotionEffectType.SLOWNESS, 40, 0);
+                            if (ticks % 10 == 0) {
+                                for (org.bukkit.entity.Entity e : iceLoc.getWorld().getNearbyEntities(iceLoc, 3.0, 2.0, 3.0)) {
+                                    // [ĐÃ SỬA]: Dùng CombatManager.canTarget
+                                    if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
+                                        StatusEffectManager.applyEffect((LivingEntity) e, PotionEffectType.SLOWNESS, 40, 0);
+                                    }
                                 }
                             }
+                            ticks++;
                         }
-                        ticks++;
-                    }
-                }.runTaskTimer(plugin, 0L, 1L);
+                    }.runTaskTimer(plugin, 0L, 1L);
+                }
             }
             else if (cType.equals("arrow_explosive")) {
                 hitLoc.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, hitLoc, 1);
@@ -452,52 +469,63 @@ public class ArcherClass extends RPGClass implements Listener {
                 }
             }
             else if (cType.equals("arrow_blackhole")) {
-                Location exactHitLoc = arrow.getLocation();
-                new BukkitRunnable() {
-                    int ticks = 0;
-                    Location center = exactHitLoc.clone().add(0, 1.0, 0);
-                    @Override
-                    public void run() {
-                        if (ticks >= 30) {
-                            center.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, center, 1);
-                            center.getWorld().spawnParticle(Particle.GUST_EMITTER_LARGE, center, 1);
-                            center.getWorld().playSound(center, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 1.0f);
+                final Location exactHitLoc = arrow.getLocation().clone();
+                if (exactHitLoc.getWorld() != null) {
+                    new BukkitRunnable() {
+                        int ticks = 0;
+                        Location center = exactHitLoc.clone().add(0, 1.0, 0);
+                        @Override
+                        public void run() {
+                            if (center.getWorld() == null) { this.cancel(); return; }
+                            if (ticks >= 30) {
+                                center.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, center, 1);
+                                center.getWorld().spawnParticle(Particle.GUST_EMITTER_LARGE, center, 1);
+                                center.getWorld().playSound(center, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 1.0f);
+
+                                for (org.bukkit.entity.Entity e : center.getWorld().getNearbyEntities(center, 6.0, 6.0, 6.0)) {
+                                    // [ĐÃ SỬA]: Dùng CombatManager.canTarget
+                                    if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
+                                        Vector pushVec = e.getLocation().toVector().subtract(center.toVector());
+                                        if (pushVec.lengthSquared() < 0.0001) {
+                                            pushVec = new Vector(Math.random() - 0.5, 0, Math.random() - 0.5);
+                                            if (pushVec.lengthSquared() < 0.0001) pushVec = new Vector(1, 0, 0);
+                                        }
+                                        Vector push = pushVec.normalize().multiply(1.8).setY(0.6);
+                                        e.setVelocity(push);
+                                    }
+                                }
+                                this.cancel();
+                                return;
+                            }
+
+                            Particle.DustOptions whiteDust = new Particle.DustOptions(org.bukkit.Color.WHITE, 1.5f);
+                            for (int i = 0; i < 20; i++) {
+                                double phi = Math.acos(2 * Math.random() - 1), theta = 2 * Math.PI * Math.random();
+                                center.getWorld().spawnParticle(Particle.DUST, center.clone().add(0.4 * Math.sin(phi) * Math.cos(theta), 0.4 * Math.sin(phi) * Math.sin(theta), 0.4 * Math.cos(phi)), 1, whiteDust);
+                            }
+
+                            Particle.DustOptions cyanDust = new Particle.DustOptions(org.bukkit.Color.fromRGB(173, 216, 230), 1.2f);
+                            double z1 = 1.2 * Math.sin(ticks * 0.4);
+                            center.getWorld().spawnParticle(Particle.DUST, center.clone().add(1.2 * Math.cos(ticks * 0.4), z1 * Math.sin(Math.toRadians(40)), z1 * Math.cos(Math.toRadians(40))), 1, cyanDust);
+                            double z2 = 1.8 * Math.sin(-ticks * 0.3);
+                            center.getWorld().spawnParticle(Particle.DUST, center.clone().add(1.8 * Math.cos(-ticks * 0.3), z2 * Math.sin(Math.toRadians(-40)), z2 * Math.cos(Math.toRadians(-40))), 1, cyanDust);
+
+                            if (ticks % 10 == 0) center.getWorld().playSound(center, org.bukkit.Sound.ITEM_ELYTRA_FLYING, 1.0f, 1.5f);
 
                             for (org.bukkit.entity.Entity e : center.getWorld().getNearbyEntities(center, 6.0, 6.0, 6.0)) {
                                 // [ĐÃ SỬA]: Dùng CombatManager.canTarget
                                 if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
-                                    Vector push = e.getLocation().toVector().subtract(center.toVector()).normalize().multiply(1.8).setY(0.6);
-                                    e.setVelocity(push);
+                                    Vector pullVec = center.toVector().subtract(e.getLocation().toVector());
+                                    if (pullVec.lengthSquared() > 0.0001) {
+                                        Vector pull = pullVec.normalize().multiply(0.2);
+                                        e.setVelocity(e.getVelocity().add(StatusEffectManager.calculateResistedVelocity((LivingEntity) e, pull)));
+                                    }
                                 }
                             }
-                            this.cancel();
-                            return;
+                            ticks++;
                         }
-
-                        Particle.DustOptions whiteDust = new Particle.DustOptions(org.bukkit.Color.WHITE, 1.5f);
-                        for (int i = 0; i < 20; i++) {
-                            double phi = Math.acos(2 * Math.random() - 1), theta = 2 * Math.PI * Math.random();
-                            center.getWorld().spawnParticle(Particle.DUST, center.clone().add(0.4 * Math.sin(phi) * Math.cos(theta), 0.4 * Math.sin(phi) * Math.sin(theta), 0.4 * Math.cos(phi)), 1, whiteDust);
-                        }
-
-                        Particle.DustOptions cyanDust = new Particle.DustOptions(org.bukkit.Color.fromRGB(173, 216, 230), 1.2f);
-                        double z1 = 1.2 * Math.sin(ticks * 0.4);
-                        center.getWorld().spawnParticle(Particle.DUST, center.clone().add(1.2 * Math.cos(ticks * 0.4), z1 * Math.sin(Math.toRadians(40)), z1 * Math.cos(Math.toRadians(40))), 1, cyanDust);
-                        double z2 = 1.8 * Math.sin(-ticks * 0.3);
-                        center.getWorld().spawnParticle(Particle.DUST, center.clone().add(1.8 * Math.cos(-ticks * 0.3), z2 * Math.sin(Math.toRadians(-40)), z2 * Math.cos(Math.toRadians(-40))), 1, cyanDust);
-
-                        if (ticks % 10 == 0) center.getWorld().playSound(center, org.bukkit.Sound.ITEM_ELYTRA_FLYING, 1.0f, 1.5f);
-
-                        for (org.bukkit.entity.Entity e : center.getWorld().getNearbyEntities(center, 6.0, 6.0, 6.0)) {
-                            // [ĐÃ SỬA]: Dùng CombatManager.canTarget
-                            if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
-                                Vector pull = center.toVector().subtract(e.getLocation().toVector()).normalize().multiply(0.2);
-                                e.setVelocity(e.getVelocity().add(StatusEffectManager.calculateResistedVelocity((LivingEntity)e, pull)));
-                            }
-                        }
-                        ticks++;
-                    }
-                }.runTaskTimer(plugin, 0L, 1L);
+                    }.runTaskTimer(plugin, 0L, 1L);
+                }
             }
         }
 

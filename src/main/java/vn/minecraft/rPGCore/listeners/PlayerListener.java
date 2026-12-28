@@ -476,6 +476,8 @@ public class PlayerListener implements Listener {
                 StatusEffectManager.removeCustomHover(player, false);
             }
 
+            CombatManager.cleanupPlayer(event.getPlayer().getUniqueId());
+
             bossBarManager.removeBars(player);
 
             // ==========================================

@@ -15,16 +15,16 @@ import vn.minecraft.rPGCore.database.MongoManager;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class BackpackManager {
 
     private final RPGCore plugin;
     private final MongoCollection<Document> collection;
 
-    // Bộ đệm RAM (Cache) siêu tốc
-    private final Map<String, ItemStack[]> cache = new HashMap<>();
+    // Bộ đệm RAM (Cache) an toàn đa luồng
+    private final Map<String, ItemStack[]> cache = new ConcurrentHashMap<>();
 
     public BackpackManager(RPGCore plugin) {
         this.plugin = plugin;
@@ -37,16 +37,16 @@ public class BackpackManager {
     public void saveBackpack(String uuid, Inventory inv) {
         ItemStack[] contents = inv.getContents();
 
-        // 1. [ĐÃ FIX]: CLONE TỪNG VẬT PHẨM ĐỂ TRÁNH LỖI THAM CHIẾU CỦA BUKKIT
+        // 1. Clone từng vật phẩm để tránh lỗi tham chiếu của Bukkit và race condition trên luồng async
         ItemStack[] clonedForCache = new ItemStack[contents.length];
         for (int i = 0; i < contents.length; i++) {
             clonedForCache[i] = (contents[i] != null) ? contents[i].clone() : null;
         }
         cache.put(uuid, clonedForCache);
 
-        // 2. Chuyển đổi và đẩy xuống MongoDB ở luồng chạy nền (Async)
+        // 2. Chuyển đổi từ bản snapshot đã clone và đẩy xuống MongoDB ở luồng chạy nền (Async)
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            String base64 = inventoryToBase64(contents);
+            String base64 = inventoryToBase64(clonedForCache);
             Document doc = new Document("_id", uuid).append("items_base64", base64);
             collection.replaceOne(Filters.eq("_id", uuid), doc, new ReplaceOptions().upsert(true));
         });
@@ -56,12 +56,14 @@ public class BackpackManager {
     // ĐỌC TÚI ĐỒ (Ưu tiên đọc từ RAM trước)
     // ==========================================
     public void loadBackpack(String uuid, Inventory inv) {
-        // 1. Kiểm tra RAM trước.
+        int targetSize = inv.getSize();
+
+        // 1. Kiểm tra RAM trước
         if (cache.containsKey(uuid)) {
-            // [ĐÃ FIX]: Phải Clone mảng từ Cache ra để dùng
             ItemStack[] cachedItems = cache.get(uuid);
-            ItemStack[] clonedForInv = new ItemStack[cachedItems.length];
-            for (int i = 0; i < cachedItems.length; i++) {
+            ItemStack[] clonedForInv = new ItemStack[targetSize];
+            int limit = Math.min(cachedItems.length, targetSize);
+            for (int i = 0; i < limit; i++) {
                 clonedForInv[i] = (cachedItems[i] != null) ? cachedItems[i].clone() : null;
             }
             inv.setContents(clonedForInv);
@@ -77,19 +79,19 @@ public class BackpackManager {
             if (items != null && items.length > 0) {
                 cache.put(uuid, items);
 
-                // Clone đưa vào Inv
-                ItemStack[] clonedForInv = new ItemStack[items.length];
-                for (int i = 0; i < items.length; i++) {
+                ItemStack[] clonedForInv = new ItemStack[targetSize];
+                int limit = Math.min(items.length, targetSize);
+                for (int i = 0; i < limit; i++) {
                     clonedForInv[i] = (items[i] != null) ? items[i].clone() : null;
                 }
                 inv.setContents(clonedForInv);
             }
         } else {
-            cache.put(uuid, new ItemStack[inv.getSize()]);
+            cache.put(uuid, new ItemStack[targetSize]);
         }
     }
 
-    // [MỚI]: Dọn RAM khi người chơi thoát game (Tránh tràn bộ nhớ)
+    // Dọn RAM khi người chơi thoát game (Tránh tràn bộ nhớ)
     public void removeCache(String uuid) {
         cache.remove(uuid);
     }
@@ -102,7 +104,6 @@ public class BackpackManager {
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             BukkitObjectOutputStream dataOutput = new BukkitObjectOutputStream(outputStream);
 
-            // [ĐÃ FIX]: Lưu từng item một thay vì lưu nguyên mảng
             dataOutput.writeInt(items.length);
             for (ItemStack item : items) {
                 dataOutput.writeObject(item);
@@ -122,7 +123,6 @@ public class BackpackManager {
             ByteArrayInputStream inputStream = new ByteArrayInputStream(Base64.getDecoder().decode(data));
             BukkitObjectInputStream dataInput = new BukkitObjectInputStream(inputStream);
 
-            // [ĐÃ FIX]: Giải mã từng item một
             int size = dataInput.readInt();
             ItemStack[] items = new ItemStack[size];
             for (int i = 0; i < size; i++) {
