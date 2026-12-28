@@ -1,7 +1,12 @@
 package vn.minecraft.rPGCore.skills.summoner;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.Tag;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
@@ -14,7 +19,8 @@ import vn.minecraft.rPGCore.skills.ISkill;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonCombatService;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonEventListener;
-import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonFlightController;
+// [TẠM TẮT RỒNG CON]
+// import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonFlightController;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonSession;
 import vn.minecraft.rPGCore.skills.summoner.pets.ElementalDragonProfile;
 import vn.minecraft.rPGCore.skills.summoner.pets.ElementalDragonProfile.DragonElement;
@@ -25,6 +31,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DragonSummonUltimateSkill implements ISkill {
 
     public static final String META_DRAGON_ULT = DragonConfig.META_DRAGON_ULT;
+
+    // [KIỂM TRA KHÔNG GIAN] Căn theo sải cánh/đuôi Long Vương (trái/phải 5.4b, đuôi 5.8b)
+    // MAX_AXIS_SCAN = MIN_DRAGON_DIAMETER để không bị chặn nhầm khi đứng sát 1 bức tường
+    private static final int MIN_DRAGON_CEILING_HEIGHT = 12;
+    private static final int MIN_DRAGON_DIAMETER = 14;
+    private static final int MAX_AXIS_SCAN = MIN_DRAGON_DIAMETER;
 
     private final JavaPlugin plugin;
     private static JavaPlugin pluginRef;
@@ -79,7 +91,8 @@ public class DragonSummonUltimateSkill implements ISkill {
     @Override
     public List<String> getDescription(int level) {
         int dur = DragonConfig.getBaseDurationSeconds(level);
-        int mini = DragonConfig.getBaseMiniCount(level);
+        // [TẠM TẮT RỒNG CON]
+        // int mini = DragonConfig.getBaseMiniCount(level);
         int drPct = (int) Math.round(DragonConfig.getCombatDamageReduction(level) * 100);
         int mountedDrPct = (int) Math.round(DragonConfig.MOUNTED_DAMAGE_REDUCTION * 100);
         int baPct = (int) Math.round(profile.getBaImpactMult(level) * 100);
@@ -87,7 +100,8 @@ public class DragonSummonUltimateSkill implements ISkill {
         int bombPct = (int) Math.round(profile.getBombMult(level) * 100);
         int divePct = (int) Math.round(profile.getDiveMult(level) * 100);
         int rainPct = (int) Math.round(profile.getBombMult(level) * DragonConfig.SHIFT_RAIN_BOLT_BOMB_RATIO * 100);
-        int overcapPct = (int) Math.round(DragonConfig.INDOOR_OVERCAP_DMG_BONUS * 100);
+        // [TẠM TẮT RỒNG CON]
+        // int overcapPct = (int) Math.round(DragonConfig.INDOOR_OVERCAP_DMG_BONUS * 100);
         int maxEarlyPct = (int) Math.round(DragonConfig.MAX_EARLY_DETONATE_BONUS * 100);
         int rotSec = DragonConfig.ROTATION_ACTIVE_TICKS / 20;
         int warnSec = DragonConfig.ASCEND_WARNING_TICKS / 20;
@@ -106,14 +120,17 @@ public class DragonSummonUltimateSkill implements ISkill {
                 "§8[Triệu Hồi - Thượng Cổ Long Vương]:",
                 "§7- Triệu hồi §61 Thượng Cổ Long Vương §7giáng lâm dưới vòm trời.",
                 "§7- Mỗi §b" + (int) DragonConfig.OUTDOOR_BONUS_MANA_STEP + " Mana dư§7: kéo dài thêm §a+" + DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP + " giây§7.",
-                "",
-                "§8[Triệu Hồi - Tiểu Long Vương]:",
-                "§7- Nơi Hang Tối, triệu hồi §e" + mini + " Tiểu Long Vương §7(tối đa §e" + DragonConfig.MAX_MINI_DRAGONS + "§7).",
-                "§7- Mỗi §b" + (int) DragonConfig.INDOOR_BONUS_MANA_STEP + " Mana§7: thêm §e+1 con §7& §a+" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + " giây §8(đủ giới hạn: §c+" + overcapPct + "% ST§8).",
+                "§7- Yêu cầu không gian tối thiểu: cao §e" + MIN_DRAGON_CEILING_HEIGHT + " §7& rộng §e" + MIN_DRAGON_DIAMETER + "×" + MIN_DRAGON_DIAMETER + " §7block.",
+                // [TẠM TẮT RỒNG CON]
+                // "",
+                // "§8[Triệu Hồi - Tiểu Long Vương]:",
+                // "§7- Nơi Hang Tối, triệu hồi §e" + mini + " Tiểu Long Vương §7(tối đa §e" + DragonConfig.MAX_MINI_DRAGONS + "§7).",
+                // "§7- Mỗi §b" + (int) DragonConfig.INDOOR_BONUS_MANA_STEP + " Mana§7: thêm §e+1 con §7& §a+" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + " giây §8(đủ giới hạn: §c+" + overcapPct + "% ST§8).",
                 "",
                 "§b§l❖ PHƯỚC LÀNH CỦA THÁNH LONG ❖",
                 "§7Mỗi §a" + rotSec + "s§7, Thượng Cổ Long Vương chuyển hệ và giáng §e" + DragonConfig.SHIFT_RAIN_BOLT_COUNT + " tia §c" + rainPct + "% §fST Phép§7.",
-                "§7Mỗi Tiểu Long Vương nắm giữ cố định §a1 nguyên tố§7 riêng.",
+                // [TẠM TẮT RỒNG CON]
+                // "§7Mỗi Tiểu Long Vương nắm giữ cố định §a1 nguyên tố§7 riêng.",
                 "§cHỏa: §7Thiên Hỏa Lưu Tinh §c" + bombPct + "% ST Phép §8| §bBăng: §7Hàn Băng Phi Kích §c" + bombPct + "% ST Phép",
                 "§fGió: §7Cuồng Phong Hỗn Độn §c" + bombPct + "% ST Phép §8| §6Đại Địa: §7Đại Địa Rung Chấn §c" + bombPct + "% ST Phép",
                 "§3Tâm Linh: §7Điều Khiển Linh Hồn §c" + bombPct + "% ST Phép §8| §eÁnh Sáng: §7Thánh Quang Phán Quyết §c" + bombPct + "% ST Phép",
@@ -159,6 +176,14 @@ public class DragonSummonUltimateSkill implements ISkill {
         player.removeMetadata(cdKey, plugin);
         PERSISTENT_COOLDOWNS.remove(ownerId);
 
+        // Chặn trước khi kiểm tra Mana / thu hồi pet / gắn CD nếu hang quá hẹp hoặc trần quá thấp
+        String spaceError = checkDragonSummonSpace(player.getLocation());
+        if (spaceError != null) {
+            player.sendMessage(spaceError);
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+            return false;
+        }
+
         double maxMana = rpgPlayer.getTotalMaxResource();
         double avail = Math.min(maxMana, rpgPlayer.getCurrentResource() + sClass.previewRecalledPetMana(ownerId));
         if (avail < DragonConfig.BASE_MANA_REQUIRED) {
@@ -168,14 +193,19 @@ public class DragonSummonUltimateSkill implements ISkill {
 
         sClass.recallAllPetsForDragon(player);
         double excess = Math.max(0.0, avail - DragonConfig.BASE_MANA_REQUIRED);
-        boolean openSky = DragonFlightController.hasOpenSky(player.getLocation());
+        // [TẠM TẮT RỒNG CON] Qua kiểm tra không gian thì luôn triệu hồi Thượng Cổ Long Vương
+        // boolean openSky = DragonFlightController.hasOpenSky(player.getLocation());
+        boolean openSky = true;
         int durSec = DragonConfig.getBaseDurationSeconds(level);
         int miniCount = 1;
 
         if (openSky) {
             durSec += ((int) Math.floor(excess / DragonConfig.OUTDOOR_BONUS_MANA_STEP))
                     * DragonConfig.OUTDOOR_BONUS_SECONDS_PER_STEP;
-        } else {
+        }
+        // [TẠM TẮT RỒNG CON]
+        /*
+        else {
             int baseMini = DragonConfig.getBaseMiniCount(level);
             int totalSteps = (int) Math.floor(excess / DragonConfig.INDOOR_BONUS_MANA_STEP);
             int maxAddable = Math.max(0, DragonConfig.MAX_MINI_DRAGONS - baseMini);
@@ -183,8 +213,9 @@ public class DragonSummonUltimateSkill implements ISkill {
             miniCount = baseMini + bonusMinis;
             durSec += totalSteps * DragonConfig.INDOOR_BONUS_DURATION_SECONDS;
         }
+        */
 
-        long arrivalBufferSec = openSky ? (long) Math.ceil(DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0) : 0L;
+        long arrivalBufferSec = (long) Math.ceil(DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0);
         player.setMetadata(cdKey, new FixedMetadataValue(plugin, now + (durSec + arrivalBufferSec + 15L) * 1000L));
         DragonElement startElem = profile.pickStartingElement(player);
         DragonSession session = new DragonSession(
@@ -200,6 +231,73 @@ public class DragonSummonUltimateSkill implements ISkill {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Kiểm tra không gian triệu hồi Long Vương.
+     * Trả về null nếu đủ rộng; trả về thông báo lỗi nếu bị kẹt hang/trần thấp.
+     */
+    public static String checkDragonSummonSpace(Location origin) {
+        World world = (origin != null) ? origin.getWorld() : null;
+        if (world == null) return "§cKhông xác định được vị trí triệu hồi!";
+
+        int cx = origin.getBlockX();
+        int cy = origin.getBlockY();
+        int cz = origin.getBlockZ();
+        int minY = world.getMinHeight();
+        int maxY = world.getMaxHeight() - 1;
+
+        // 1. Chiều cao trần phía trên người chơi
+        for (int dy = 1; dy <= MIN_DRAGON_CEILING_HEIGHT; dy++) {
+            int y = cy + dy;
+            if (y < minY) continue;
+            if (y > maxY) break; // Trên đỉnh world = trời thoáng
+            if (isSolidWallOrRoof(world.getBlockAt(cx, y, cz))) {
+                return "§cTrần hang quá thấp! Cần tối thiểu " + MIN_DRAGON_CEILING_HEIGHT + " block chiều cao để gọi Long Vương.";
+            }
+        }
+
+        // 2. Bề rộng ngang ở 2 tầng bay (+3 và +6 block so với chân người chơi)
+        int[] checkHeights = {3, 6};
+        int minDiagSteps = (int) Math.floor(MIN_DRAGON_DIAMETER / Math.sqrt(2.0)); // 9 bước chéo
+
+        for (int dy : checkHeights) {
+            int y = cy + dy;
+            if (y < minY) continue;
+            if (y > maxY) break;
+
+            if (isSolidWallOrRoof(world.getBlockAt(cx, y, cz))) {
+                return "§cKhông gian quá hẹp để triệu hồi Long Vương!";
+            }
+
+            int spanX = countOpenRay(world, cx, y, cz, -1, 0) + countOpenRay(world, cx, y, cz, 1, 0) + 1;
+            int spanZ = countOpenRay(world, cx, y, cz, 0, -1) + countOpenRay(world, cx, y, cz, 0, 1) + 1;
+            if (spanX < MIN_DRAGON_DIAMETER || spanZ < MIN_DRAGON_DIAMETER) {
+                return "§cHang quá hẹp! Cần khoảng trống ngang tối thiểu " + MIN_DRAGON_DIAMETER + "×" + MIN_DRAGON_DIAMETER + " block để gọi Long Vương.";
+            }
+
+            int diagA = countOpenRay(world, cx, y, cz, 1, 1) + countOpenRay(world, cx, y, cz, -1, -1) + 1;
+            int diagB = countOpenRay(world, cx, y, cz, 1, -1) + countOpenRay(world, cx, y, cz, -1, 1) + 1;
+            if (diagA < minDiagSteps || diagB < minDiagSteps) {
+                return "§cHang quá hẹp để Long Vương sải cánh!";
+            }
+        }
+
+        return null;
+    }
+
+    private static int countOpenRay(World world, int startX, int y, int startZ, int stepX, int stepZ) {
+        int open = 0;
+        for (int i = 1; i <= MAX_AXIS_SCAN; i++) {
+            Block b = world.getBlockAt(startX + stepX * i, y, startZ + stepZ * i);
+            if (isSolidWallOrRoof(b)) break;
+            open++;
+        }
+        return open;
+    }
+
+    private static boolean isSolidWallOrRoof(Block block) {
+        return block.getType().isSolid() && !Tag.LEAVES.isTagged(block.getType());
     }
 
     private void applyPersistentCooldown(Player player, RPGPlayer rpgOwner, int level) {
