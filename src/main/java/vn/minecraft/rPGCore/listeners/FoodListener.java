@@ -6,6 +6,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -17,10 +19,23 @@ import vn.minecraft.rPGCore.managers.FoodBuffManager;
 import vn.minecraft.rPGCore.managers.FoodBuffManager.StatType;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 public class FoodListener implements Listener {
+
+    private static final Map<String, String> LEGACY_EFFECT_KEYS = Map.of(
+            "slow", "slowness",
+            "fast_digging", "haste",
+            "slow_digging", "mining_fatigue",
+            "increase_damage", "strength",
+            "heal", "instant_health",
+            "harm", "instant_damage",
+            "jump", "jump_boost",
+            "confusion", "nausea",
+            "damage_resistance", "resistance"
+    );
 
     private final BoredomManager boredomManager;
     private final FoodBuffManager foodBuffManager;
@@ -56,9 +71,18 @@ public class FoodListener implements Listener {
         this.POTION_EFFECTS_KEY = new NamespacedKey(plugin, "food_potion_effects");
     }
 
+    public static void cleanupPlayer(UUID uuid) {
+        fullnessTimers.remove(uuid);
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        cleanupPlayer(event.getPlayer().getUniqueId());
+    }
+
     @EventHandler
     public void onInteractEat(PlayerInteractEvent event) {
-        if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
+        if (event.getHand() != EquipmentSlot.HAND) return;
         if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
 
         ItemStack item = event.getItem();
@@ -88,20 +112,16 @@ public class FoodListener implements Listener {
         // ==========================================
         if (boredomManager.isBanned(uuid)) {
             if (spicePoints > 1.5) {
-                // Vượt ngục thành công! (Món này đủ ngon để phá cấm thực)
                 boredomManager.unban(uuid);
-                double cureAmount = (spicePoints / 0.5) * 3.0; // Mỗi 0.5 spice giảm 3%
+                double cureAmount = (spicePoints / 0.5) * 3.0;
                 boredomManager.reduceAnorexia(uuid, cureAmount);
                 player.sendMessage("§aHương vị siêu đậm đà của món ăn đã phá vỡ sự chán ăn của bạn!");
             } else {
-                // Đồ ăn nhạt nhẽo -> Từ chối ăn luôn, KHÔNG tính độ tươi hay trừ item
                 player.sendMessage("§cCổ họng bạn từ chối nuốt! Bạn không còn hứng thú ăn uống. Hãy tìm một món siêu cay/đậm đà để giải ngấy!");
                 player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_BURP, 1f, 0.5f);
-                return; // Dừng code tại đây
+                return;
             }
-        }
-        else {
-            // Vòng quay Xổ số Ngấy (Khi chưa bị cấm thực)
+        } else {
             if (boredomChance > 0 && (Math.random() * 100 < boredomChance)) {
                 boredomManager.addStrikeAndPoints(uuid);
                 player.sendMessage("§eBạn cố nhồi nhét món này vào bụng của mình...");
@@ -111,7 +131,6 @@ public class FoodListener implements Listener {
                 }
             }
 
-            // Thanh lọc điểm ngấy bằng Gia vị
             if (spicePoints > 0 && !boredomManager.isBanned(uuid)) {
                 double cureAmount = (spicePoints / 0.5) * 3.0;
                 boredomManager.reduceAnorexia(uuid, cureAmount);
@@ -127,14 +146,12 @@ public class FoodListener implements Listener {
             player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 300, 1));
             player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 200, 0));
             player.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 200, 0));
-            consumeItem(player, item); // Vẫn mất item vì lỡ cắn thử
-            return; // Ăn đồ thiu thì không nhận buff
-        }
-        else if (ageInMinutes <= maxFreshness * 0.15) {
+            consumeItem(player, item);
+            return;
+        } else if (ageInMinutes <= maxFreshness * 0.15) {
             player.sendMessage("§6Bạn húp một ngụm súp nóng hổi! Tuyệt!");
             baseDuration += 2;
-        }
-        else if (ageInMinutes >= maxFreshness * 0.75) {
+        } else if (ageInMinutes >= maxFreshness * 0.75) {
             player.sendMessage("§eMón súp đã nguội lạnh... Độ ngon giảm đi một nửa.");
             effectMultiplier = 0.5;
             baseDuration = Math.max(1, baseDuration / 2);
@@ -143,8 +160,6 @@ public class FoodListener implements Listener {
         // ==========================================
         // 4. BƠM STATS RPG VÀO NGƯỜI CHƠI
         // ==========================================
-
-        // [FIX BUG]: Ghi đè Buff - Xóa sạch các buff thức ăn trước đó để tránh cộng dồn vô hạn
         foodBuffManager.clearAllBuffs(uuid);
 
         applyStat(uuid, meta, STAT_DMG, StatType.DMG, baseDuration, effectMultiplier);
@@ -158,25 +173,26 @@ public class FoodListener implements Listener {
         applyStat(uuid, meta, STAT_CRIT, StatType.CRIT_RATE, baseDuration, effectMultiplier);
         applyStat(uuid, meta, STAT_DROP, StatType.DROP_RATE, baseDuration, effectMultiplier);
 
-        // BƠM POTION EFFECTS VÀ ÉP THỜI GIAN = NO CĂNG
+        // BƠM POTION EFFECTS VÀ ÉP THỜI GIAN = NO CĂNG (Registry.EFFECT thay cho getByName)
         String effectsStr = meta.getPersistentDataContainer().get(POTION_EFFECTS_KEY, PersistentDataType.STRING);
         if (effectsStr != null && !effectsStr.isEmpty()) {
-            // Tính số Ticks = Số phút * 60 giây * 20 ticks
             int durationTicks = (int) (baseDuration * 60 * 20 * effectMultiplier);
 
             for (String eff : effectsStr.split(";")) {
+                if (eff == null || eff.isEmpty()) continue;
                 String[] parts = eff.split(":");
-                PotionEffectType type = PotionEffectType.getByName(parts[0]);
-                int amplifier = Integer.parseInt(parts[1]);
+                PotionEffectType type = resolvePotionEffectType(parts[0]);
+                if (type == null || parts.length < 2) continue;
 
-                if (type != null) {
+                try {
+                    int amplifier = Math.max(0, Integer.parseInt(parts[1].trim()));
                     player.addPotionEffect(new PotionEffect(type, durationTicks, amplifier, false, false, false));
-                }
+                } catch (NumberFormatException ignored) {}
             }
         }
 
         // Áp dụng Debuff Quá Ngấy
-        if (meta.getPersistentDataContainer().getOrDefault(FAT_DEBUFF_KEY, PersistentDataType.BYTE, (byte)0) == 1) {
+        if (meta.getPersistentDataContainer().getOrDefault(FAT_DEBUFF_KEY, PersistentDataType.BYTE, (byte) 0) == 1) {
             foodBuffManager.applyBuff(uuid, StatType.MOVE_SPEED, -20.0 * effectMultiplier, baseDuration);
         }
 
@@ -215,14 +231,24 @@ public class FoodListener implements Listener {
     }
 
     private void consumeItem(Player player, ItemStack item) {
+        Material originalType = item.getType();
         item.setAmount(item.getAmount() - 1);
         player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EAT, 1f, 1f);
-        if (item.getType() == Material.MUSHROOM_STEW || item.getType() == Material.RABBIT_STEW || item.getType() == Material.BEETROOT_SOUP) {
+        if (originalType == Material.MUSHROOM_STEW || originalType == Material.RABBIT_STEW || originalType == Material.BEETROOT_SOUP) {
             player.getInventory().addItem(new ItemStack(Material.BOWL));
         }
 
-        // [MỚI]: BÁO CÁO HÀNH ĐỘNG ĂN CHO HỆ THỐNG NHIỆM VỤ
+        // BÁO CÁO HÀNH ĐỘNG ĂN CHO HỆ THỐNG NHIỆM VỤ
         vn.minecraft.rPGCore.jobs.core.JobQuestManager.handleAction(player, vn.minecraft.rPGCore.jobs.quests.QuestAction.CONSUME_FOOD);
         Bukkit.getPluginManager().callEvent(new vn.minecraft.rPGCore.api.events.PlayerActionTrackEvent(player, "CONSUME", 1));
+    }
+
+    private static PotionEffectType resolvePotionEffectType(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        normalized = LEGACY_EFFECT_KEYS.getOrDefault(normalized, normalized);
+        NamespacedKey key = NamespacedKey.fromString(normalized);
+        if (key == null) return null;
+        return Registry.EFFECT.get(key);
     }
 }

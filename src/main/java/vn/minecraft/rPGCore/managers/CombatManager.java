@@ -213,6 +213,7 @@ public class CombatManager {
         if (rpgPlayer.hasSetBonus("shattering", 4)) {
             trueDamageRate += 10.0;
         }
+        trueDamageRate = Math.max(0.0, Math.min(100.0, trueDamageRate));
         double trueDamagePortion = 0.0;
         if (trueDamageRate > 0) {
             trueDamagePortion = rawDamage * (trueDamageRate / 100.0); // Cắt 1 phần rawDamage ra
@@ -566,6 +567,10 @@ public class CombatManager {
     // HỆ THỐNG GÂY SÁT THƯƠNG KỸ NĂNG (DÙNG CHUNG CHO MỌI CLASS)
     // ==========================================
     public static void applySkillDamage(Player attacker, LivingEntity target, double finalDamage) {
+        applySkillDamage(attacker, target, finalDamage, true);
+    }
+
+    public static void applySkillDamage(Player attacker, LivingEntity target, double finalDamage, boolean triggerLifeSteal) {
         if (attacker == null || target == null || finalDamage <= 0.0 || target.isDead()) return;
 
         RPGCore plugin = RPGCore.getInstance();
@@ -590,7 +595,9 @@ public class CombatManager {
         if (rpgAttacker != null) {
             // Chỉ cần Kỹ năng hoặc Đệ tử gây sát thương -> Bật đồng hồ cho Chủ nhân!
             rpgAttacker.setInCombat();
-            applyLifeSteal(attacker, rpgAttacker, finalDamage, 0.0, false, true);
+            if (triggerLifeSteal) {
+                applyLifeSteal(attacker, rpgAttacker, finalDamage, 0.0, false, true);
+            }
         }
 
         // Bật đồng hồ cho Nạn nhân (Nếu nạn nhân là Player)
@@ -927,6 +934,12 @@ public class CombatManager {
 
         // 4. Nếu là quái vật hoang dã bình thường
         return true;
+    }
+
+    public static void cleanupPlayer(UUID uuid) {
+        if (uuid != null) {
+            LAST_CRIT_SFX_AT.remove(uuid);
+        }
     }
 
     // ==========================================

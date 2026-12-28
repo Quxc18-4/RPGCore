@@ -2,11 +2,13 @@ package vn.minecraft.rPGCore.listeners;
 
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -25,6 +27,7 @@ public class ComboListener implements Listener {
     private final JavaPlugin plugin;
     private final PlayerManager playerManager;
     private final SkillManager skillManager;
+    private final EquipmentListener equipmentListener;
 
     private final Map<UUID, String> currentCombos = new HashMap<>();
     private final Map<UUID, BukkitRunnable> resetTasks = new HashMap<>();
@@ -34,6 +37,7 @@ public class ComboListener implements Listener {
         this.plugin = plugin;
         this.playerManager = playerManager;
         this.skillManager = skillManager;
+        this.equipmentListener = new EquipmentListener(playerManager);
     }
 
     // ==========================================
@@ -41,7 +45,7 @@ public class ComboListener implements Listener {
     // ==========================================
     @EventHandler
     public void onPlayerClick(PlayerInteractEvent event) {
-        if (event.getHand() == org.bukkit.inventory.EquipmentSlot.OFF_HAND) return;
+        if (event.getHand() == EquipmentSlot.OFF_HAND) return;
         Player player = event.getPlayer();
         Action action = event.getAction();
         if (action == Action.PHYSICAL) return;
@@ -51,24 +55,21 @@ public class ComboListener implements Listener {
     }
 
     // ==========================================
-    // 2. BẮT SỰ KIỆN CLICK TRÚNG QUÁI VẬT (MỚI)
+    // 2. BẮT SỰ KIỆN CLICK TRÚNG QUÁI VẬT
     // ==========================================
     @EventHandler
     public void onEntityHit(EntityDamageByEntityEvent event) {
         if (event.getDamager() instanceof Player) {
             Player player = (Player) event.getDamager();
 
-            // Khóa mõm L ma do CombatManager gây ra
             if (player.hasMetadata("Ghost_L_Blocker")) {
                 return;
             }
 
-            // [ĐÃ SỬA LỖI TYPO]: Kiểm tra metadata trên 'player' thay vì 'event.getEntity()'
             if (player.hasMetadata("Skill_Damage_Lock")) {
                 return;
             }
 
-            // Nếu đang múa Combo mà lỡ tay chém trúng quái
             if (player.hasMetadata("Is_Combo_Casting")) {
                 processComboInput(player, "L");
             }
@@ -76,43 +77,56 @@ public class ComboListener implements Listener {
     }
 
     // ==========================================
-    // BẮT SỰ KIỆN CLICK PHẢI TRÚNG QUÁI VẬT / ENTITY
+    // 3. BẮT SỰ KIỆN CLICK PHẢI TRÚNG QUÁI VẬT / ENTITY
     // ==========================================
     @EventHandler
-    public void onEntityRightClick(org.bukkit.event.player.PlayerInteractEntityEvent event) {
-        if (event.getHand() == org.bukkit.inventory.EquipmentSlot.OFF_HAND) return;
-        Player player = event.getPlayer();
-
-        // Bất kể là click vào ai, cứ click phải trúng Entity là ném chữ "R" vào bộ lọc
-        processComboInput(player, "R");
+    public void onEntityRightClick(PlayerInteractEntityEvent event) {
+        if (event.getHand() == EquipmentSlot.OFF_HAND) return;
+        processComboInput(event.getPlayer(), "R");
     }
 
     // ==========================================
-    // 3. LÕI XỬ LÝ CHUỖI COMBO (DÙNG CHUNG)
+    // 4. DỌN DẸP BỘ NHỚ KHI NGƯỜI CHƠI THOÁT GAME
+    // ==========================================
+    public void cleanupPlayer(UUID uuid) {
+        currentCombos.remove(uuid);
+        lastClickTime.remove(uuid);
+        BukkitRunnable task = resetTasks.remove(uuid);
+        if (task != null) {
+            task.cancel();
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        cleanupPlayer(player.getUniqueId());
+        if (player.hasMetadata("Is_Combo_Casting")) player.removeMetadata("Is_Combo_Casting", plugin);
+        if (player.hasMetadata("Skill_Just_Cast")) player.removeMetadata("Skill_Just_Cast", plugin);
+    }
+
+    // ==========================================
+    // 5. LÕI XỬ LÝ CHUỖI COMBO (DÙNG CHUNG)
     // ==========================================
     private void processComboInput(Player player, String click) {
         UUID uuid = player.getUniqueId();
         long now = System.currentTimeMillis();
 
-        // ==========================================
-        // [BỘ LỌC CHỐNG NHIỄU]: Bỏ qua nếu 2 tín hiệu cách nhau < 50ms
-        // ==========================================
+        // Bộ lọc chống nhiễu: Bỏ qua nếu 2 tín hiệu cách nhau < 50ms
         if (now - lastClickTime.getOrDefault(uuid, 0L) < 50) {
             return;
         }
         lastClickTime.put(uuid, now);
-        // ==========================================
 
         RPGPlayer rpgPlayer = playerManager.getRPGPlayer(uuid);
-        if (rpgPlayer == null) return;
+        if (rpgPlayer == null || rpgPlayer.getCurrentClass() == null) return;
 
         ItemStack mainItem = player.getInventory().getItemInMainHand();
         String classId = rpgPlayer.getCurrentClass().getId();
 
         if (!PlayerListener.isValidWeaponForClass(mainItem, classId)) return;
 
-        EquipmentListener eqListener = new EquipmentListener(playerManager);
-        if (!eqListener.canPlayerUse(player, mainItem)) {
+        if (!equipmentListener.canPlayerUse(player, mainItem)) {
             return;
         }
 
@@ -131,21 +145,25 @@ public class ComboListener implements Listener {
         player.sendActionBar("§e⚡ Đang niệm chú: §b§l" + combo + "...");
 
         // [KHÓA ĐÁNH THƯỜNG]: Gắn cờ ngay khi bắt đầu bấm
-        player.setMetadata("Is_Combo_Casting", new org.bukkit.metadata.FixedMetadataValue(plugin, true));
+        player.setMetadata("Is_Combo_Casting", new FixedMetadataValue(plugin, true));
 
-        if (resetTasks.containsKey(uuid)) resetTasks.get(uuid).cancel();
+        BukkitRunnable oldTask = resetTasks.remove(uuid);
+        if (oldTask != null) oldTask.cancel();
 
         BukkitRunnable resetTask = new BukkitRunnable() {
             @Override
             public void run() {
                 currentCombos.remove(uuid);
-                resetTasks.remove(uuid);
-                player.sendActionBar(" ");
-                // [MỞ KHÓA]: Khi hết 1 giây (Timeout)
+                if (resetTasks.get(uuid) == this) {
+                    resetTasks.remove(uuid);
+                }
+                if (player.isOnline()) {
+                    player.sendActionBar(" ");
+                }
                 if (player.hasMetadata("Is_Combo_Casting")) player.removeMetadata("Is_Combo_Casting", plugin);
             }
         };
-        resetTask.runTaskLater(plugin, 20L); // Có 1 giây để bấm phím tiếp theo
+        resetTask.runTaskLater(plugin, 20L);
         resetTasks.put(uuid, resetTask);
 
         // KÍCH HOẠT CHIÊU
@@ -159,7 +177,7 @@ public class ComboListener implements Listener {
                     if (skill.execute(player, rpgPlayer, level)) {
                         player.sendActionBar("§a§l✔ Kích hoạt thành công!");
 
-                        player.setMetadata("Skill_Just_Cast", new org.bukkit.metadata.FixedMetadataValue(plugin, true));
+                        player.setMetadata("Skill_Just_Cast", new FixedMetadataValue(plugin, true));
                         new BukkitRunnable() {
                             @Override
                             public void run() {
@@ -173,8 +191,8 @@ public class ComboListener implements Listener {
             }
 
             currentCombos.remove(uuid);
+            resetTasks.remove(uuid);
             resetTask.cancel();
-            // [MỞ KHÓA]: Khi đã nhập xong 4 phím
             if (player.hasMetadata("Is_Combo_Casting")) player.removeMetadata("Is_Combo_Casting", plugin);
         }
     }

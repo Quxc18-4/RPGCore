@@ -3,12 +3,12 @@ package vn.minecraft.rPGCore.listeners;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
+import org.bukkit.Registry;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.block.Action;
-import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -22,24 +22,40 @@ import vn.minecraft.rPGCore.managers.BrewingManager;
 import vn.minecraft.rPGCore.managers.ToxicityManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 public class PotionListener implements Listener {
+
+    private static final Map<String, String> LEGACY_EFFECT_KEYS = Map.of(
+            "slow", "slowness",
+            "fast_digging", "haste",
+            "slow_digging", "mining_fatigue",
+            "increase_damage", "strength",
+            "heal", "instant_health",
+            "harm", "instant_damage",
+            "jump", "jump_boost",
+            "confusion", "nausea",
+            "damage_resistance", "resistance"
+    );
 
     private final BrewingManager brewingManager;
     private final ToxicityManager toxManager;
     private final AlchemistBuffManager buffManager;
     private final NamespacedKey UUID_KEY;
+    private final NamespacedKey RUINED_KEY;
 
     public PotionListener(JavaPlugin plugin, BrewingManager brewingManager) {
         this.brewingManager = brewingManager;
         this.toxManager = ((RPGCore) plugin).getToxicityManager();
         this.buffManager = ((RPGCore) plugin).getAlchemistBuffManager();
         this.UUID_KEY = new NamespacedKey(plugin, "potion_uuid");
+        this.RUINED_KEY = new NamespacedKey(plugin, "potion_ruined");
     }
 
     @EventHandler
-    public void onPotionDrink(org.bukkit.event.player.PlayerItemConsumeEvent event) {
+    public void onPotionDrink(PlayerItemConsumeEvent event) {
         ItemStack item = event.getItem();
         if (item == null || item.getType() != Material.POTION || !item.hasItemMeta()) return;
 
@@ -52,12 +68,11 @@ public class PotionListener implements Listener {
         // ==========================================
         // [FIX]: ĐỌC THUỐC HỎNG TỪ NBT (KHÔNG CẦN CHẠM TỚI DATABASE)
         // ==========================================
-        org.bukkit.NamespacedKey ruinedKey = new org.bukkit.NamespacedKey(vn.minecraft.rPGCore.RPGCore.getInstance(), "potion_ruined");
-        if (meta.getPersistentDataContainer().getOrDefault(ruinedKey, PersistentDataType.INTEGER, 0) == 1) {
-            event.setReplacement(new ItemStack(Material.GLASS_BOTTLE)); // Trả lại vỏ chai rỗng
+        if (meta.getPersistentDataContainer().getOrDefault(RUINED_KEY, PersistentDataType.INTEGER, 0) == 1) {
+            event.setReplacement(new ItemStack(Material.GLASS_BOTTLE));
             player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 200, 1));
             player.sendMessage("§cỌe... Mùi vị kinh tởm quá!");
-            return; // Dừng code ngay lập tức, không cho chọc xuống Database nữa!
+            return;
         }
 
         String potionUuid = meta.getPersistentDataContainer().get(UUID_KEY, PersistentDataType.STRING);
@@ -65,32 +80,39 @@ public class PotionListener implements Listener {
         PotionData data = brewingManager.loadPotionFromDB(potionUuid);
         if (data == null) {
             player.sendMessage("§cBình thuốc này đã hết hạn hoặc bị lỗi!");
-            event.setCancelled(true); // Hủy không cho uống nữa
-            item.setAmount(item.getAmount() - 1); // Xóa bình thuốc lỗi khỏi tay
+            event.setCancelled(true);
+            item.setAmount(item.getAmount() - 1);
             return;
         }
 
-        // ==========================================
-        // [FIX CHÍNH THỨC]: ÉP VANILLA TRẢ BÌNH SỨ
-        // ==========================================
-        // Không cần thủ công trừ đồ (item.setAmount) nữa, vì ConsumeEvent sẽ tự lo!
+        // Xác định vỏ chai hoàn trả (chưa gắn vào event cho đến khi qua kiểm tra rpgPlayer)
+        ItemStack replacement = new ItemStack(Material.GLASS_BOTTLE);
         if (data.specialEffects.contains("THERMAL_FLASK")) {
-            ItemStack thermalFlask = vn.minecraft.rPGCore.RPGCore.getInstance().getItemManager().buildItem("alch_thermal_flask_water_empty", 1);
+            ItemStack thermalFlask = RPGCore.getInstance().getItemManager().buildItem("alch_thermal_flask_water_empty", 1);
             if (thermalFlask != null) {
-                // setReplacement sinh ra để dành cho sự kiện ConsumeEvent này!
-                event.setReplacement(thermalFlask);
+                replacement = thermalFlask;
             }
-        } else {
-            // Trả Glass Bottle mặc định cho các bình thủy tinh
-            event.setReplacement(new ItemStack(Material.GLASS_BOTTLE));
         }
 
         if (data.isRuined) {
+            event.setReplacement(replacement);
             player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 200, 1));
             player.sendMessage("§cỌe... Đau bụng quá!");
             brewingManager.deletePotionFromDB(potionUuid);
             return;
         }
+
+        // ==========================================
+        // [FIX]: CHECK NULL RPGPLAYER TRƯỚC KHI CỘNG ĐỘC, HUYẾT TẾ HOẶC XÓA THUỐC
+        // ==========================================
+        RPGPlayer rpgPlayer = RPGCore.getInstance().getPlayerManager().getRPGPlayer(playerUuid);
+        if (rpgPlayer == null) {
+            event.setCancelled(true);
+            player.sendMessage("§cKhông thể sử dụng lúc này: dữ liệu nhân vật chưa sẵn sàng!");
+            return;
+        }
+
+        event.setReplacement(replacement);
 
         double effectMultiplier = 1.0;
 
@@ -107,15 +129,13 @@ public class PotionListener implements Listener {
             player.sendMessage("§5Hấp thụ Ma lực nhân tạo gây ức chế mạch phép thuật! Sát thương phép bị giảm.");
         }
 
-        // Không cần phát âm thanh Drink/Burp thủ công nữa vì Vanilla đã tự phát khi uống xong
-
         // ==========================================
         // 1. ÁP DỤNG HÌNH PHẠT HUYẾT TẾ NẾU CÓ TAG
         // ==========================================
         if (data.flavorTags.contains("§4[Huyết Tế]")) {
             double ripHp = player.getHealth() * 0.9;
             vn.minecraft.rPGCore.managers.StatusEffectManager.applyTrueDamage(player, ripHp);
-            vn.minecraft.rPGCore.managers.StatusEffectManager.applyAntiHeal(player, 300); // 15s (300 ticks)
+            vn.minecraft.rPGCore.managers.StatusEffectManager.applyAntiHeal(player, 300);
         }
 
         // ==========================================
@@ -128,12 +148,11 @@ public class PotionListener implements Listener {
         // 3. TRUYỀN DƯỢC LỰC CHO ĐỒNG MINH (LAN TỎA)
         // ==========================================
         if (data.flavorTags.contains("§a[Lan Tỏa Đồng Minh]")) {
-            double radius = 5.0; // 5 block
+            double radius = 5.0;
             for (org.bukkit.entity.Entity entity : player.getNearbyEntities(radius, radius, radius)) {
                 if (entity instanceof Player) {
                     Player ally = (Player) entity;
 
-                    // Nếu KHÔNG THỂ target -> Đó là Đồng Minh
                     if (!vn.minecraft.rPGCore.managers.CombatManager.canTarget(player, ally)) {
                         applyDose(ally, data, effectMultiplier);
                         ally.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, ally.getLocation().add(0, 1, 0), 15, 0.5, 0.5, 0.5, 0);
@@ -158,7 +177,7 @@ public class PotionListener implements Listener {
         if (data.customStats.containsKey("Hồi máu tức thì (%)")) {
             double healPercent = (data.customStats.get("Hồi máu tức thì (%)") * effectMultiplier) / 100.0;
             rpgTarget.heal(rpgTarget.getTotalMaxHealth() * healPercent);
-            target.getWorld().spawnParticle(org.bukkit.Particle.HEART, target.getLocation().add(0, 2, 0), 5);
+            target.getWorld().spawnParticle(Particle.HEART, target.getLocation().add(0, 2, 0), 5);
         }
 
         // Xử lý Mana tức thì
@@ -176,27 +195,41 @@ public class PotionListener implements Listener {
             buffManager.applyBuff(targetUuid, statKey, finalVal, data.durationMinutes);
         }
 
-        // Áp dụng Potion Vanilla (Sửa lỗi parse cấp độ)
+        // Áp dụng Potion Vanilla (Registry.EFFECT thay cho API getByName lỗi thời)
         int durationTicks = data.durationMinutes * 60 * 20;
         for (String eff : data.potionEffects) {
+            if (eff == null || eff.isEmpty()) continue;
             String[] parts = eff.split(":");
-            PotionEffectType type = PotionEffectType.getByName(parts[0]);
-            int amplifier = (parts.length > 1) ? Integer.parseInt(parts[1]) - 1 : 0;
+            PotionEffectType type = resolvePotionEffectType(parts[0]);
+            if (type == null) continue;
 
-            if (type != null) {
-                target.addPotionEffect(new PotionEffect(type, durationTicks, Math.max(0, amplifier), false, false, true));
+            int amplifier = 0;
+            if (parts.length > 1) {
+                try {
+                    amplifier = Math.max(0, Integer.parseInt(parts[1].trim()) - 1);
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
             }
+            target.addPotionEffect(new PotionEffect(type, durationTicks, amplifier, false, false, true));
         }
 
-        // Xử lý Special Effects (Đồng bộ tag BẤT_TỬ và IMMORTAL)[cite: 7]
+        // Xử lý Special Effects (Đồng bộ tag BẤT_TỬ và IMMORTAL)
         for (String spec : data.specialEffects) {
             if (spec.equals("BẤT_TỬ") || spec.equals("IMMORTAL")) {
                 target.setMetadata("Alchemist_Immortal", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis() + 10000L));
-            }
-            else if (spec.equals("THANH_TẨY") || spec.equals("CLEANSE")) {
-                // Sử dụng hàm giải trừ từ Manager[cite: 6, 7]
+            } else if (spec.equals("THANH_TẨY") || spec.equals("CLEANSE")) {
                 vn.minecraft.rPGCore.managers.StatusEffectManager.cleanseNegativeEffects(target);
             }
         }
+    }
+
+    private static PotionEffectType resolvePotionEffectType(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        normalized = LEGACY_EFFECT_KEYS.getOrDefault(normalized, normalized);
+        NamespacedKey key = NamespacedKey.fromString(normalized);
+        if (key == null) return null;
+        return Registry.EFFECT.get(key);
     }
 }

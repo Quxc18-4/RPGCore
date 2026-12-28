@@ -78,14 +78,11 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
 
             for (int n = 0; n < amount; n++) {
                 ItemStack item;
-                // [CẬP NHẬT]: Truyền toàn bộ tham số ép buộc vào hàm sinh Trang Sức
                 if (type.equals("ring") || type.equals("necklace") || type.equals("bracelet")) {
                     item = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats);
                 } else {
-                    // Gọi hàm cũ để tạo Vũ khí / Giáp
                     item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece);
                 }
-                // Nhét vào túi của người gọi lệnh
                 player.getInventory().addItem(item);
             }
             player.sendMessage("§aĐã roll thành công " + amount + " trang bị!");
@@ -103,7 +100,6 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         boolean isWeapon = type.equals("weapon");
 
         String rpgClass = inputClass != null ? inputClass : VALID_CLASSES.get(rand.nextInt(VALID_CLASSES.size()));
-        // --- FIX: Random Tier theo Trọng số ---
         int tierIndex = inputTier;
         if (tierIndex == -1) {
             int totalWeight = 0;
@@ -117,9 +113,8 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
                     break;
                 }
             }
-            if (tierIndex == -1) tierIndex = 0; // Dự phòng
+            if (tierIndex == -1) tierIndex = 0;
         }
-        // Tính toán số lượng dòng phụ dựa trên Tier
         int subStats = inputSubStats != -1 ? inputSubStats : getSubStatsCount(tierIndex, rand);
         int armorPiece = inputArmorPiece != -1 ? inputArmorPiece : rand.nextInt(4) + 1;
 
@@ -236,7 +231,6 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             for (int i = 0; i < actualSubStats; i++) {
                 int totalWeight = 0;
 
-                // Tính lại tổng trọng số của Bể với Synergy
                 for (int index : availableIndices) {
                     String statName = (String) RANDOM_STATS_DB[index][0];
                     int baseWeight = (int) RANDOM_STATS_DB[index][2];
@@ -278,14 +272,16 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             lore.add("");
         }
 
-        // [FIX]: Ép Tốc độ vung tay (Attack Speed) của Vanilla lên 100 để không bị delay hoạt ảnh
-        org.bukkit.attribute.AttributeModifier speedMod = new org.bukkit.attribute.AttributeModifier(
-                org.bukkit.NamespacedKey.minecraft("bard_fast_equip"),
-                100.0,
-                org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
-                org.bukkit.inventory.EquipmentSlotGroup.MAINHAND
-        );
-        meta.addAttributeModifier(Attribute.ATTACK_SPEED, speedMod);
+        // [FIX]: Chỉ gắn bard_fast_equip (ATTACK_SPEED +100) cho vũ khí, không gắn lên giáp
+        if (isWeapon) {
+            org.bukkit.attribute.AttributeModifier speedMod = new org.bukkit.attribute.AttributeModifier(
+                    org.bukkit.NamespacedKey.minecraft("bard_fast_equip"),
+                    100.0,
+                    org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                    org.bukkit.inventory.EquipmentSlotGroup.MAINHAND
+            );
+            meta.addAttributeModifier(Attribute.ATTACK_SPEED, speedMod);
+        }
 
         meta.setUnbreakable(true);
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE, org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
