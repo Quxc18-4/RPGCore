@@ -2,13 +2,19 @@ package vn.minecraft.rPGCore.commands;
 
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.EquipmentSlotGroup;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.WeaponType;
+import vn.minecraft.rPGCore.managers.TrinketGenerator;
 
 import java.util.*;
 
@@ -34,6 +40,12 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
     };
 
     private static final List<String> VALID_CLASSES = Arrays.asList("warrior", "archer", "mage", "assassin", "summoner", "reaper", "tanker", "bard");
+    private static final List<String> ALLOWED_CLASS_ARGS = Arrays.asList("warrior", "archer", "mage", "assassin", "summoner", "reaper", "tanker", "bard", "all");
+    private static final WeaponType[] UNIVERSAL_WEAPON_POOL = {
+            WeaponType.SHORT_SWORD, WeaponType.KNIFE, WeaponType.BATTLE_AXE, WeaponType.APPRENTICE_WAND,
+            WeaponType.ROPE_WHIP, WeaponType.SHORTBOW, WeaponType.LIGHT_CROSSBOW, WeaponType.SICKLE,
+            WeaponType.ROUND_SHIELD, WeaponType.SPEAR, WeaponType.MACE, WeaponType.TRIDENT, WeaponType.FISHING_ROD
+    };
     private static final List<String> VALID_TIERS = Arrays.asList("common", "uncommon", "rare", "epic", "mythical", "heroic", "legendary", "divine");
     private static final List<String> ALL_LINEAGES = Arrays.asList("vampiric", "experienced", "hunter", "magical", "giant", "armored", "scavenger", "swift", "shattering");
     private static final List<String> WEAPON_LINEAGES = Arrays.asList("vampiric", "experienced", "hunter", "magical", "scavenger", "swift", "shattering");
@@ -54,7 +66,7 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         if (!player.hasPermission("rpgcore.admin")) return true;
 
         if (args.length < 3 || !args[0].equalsIgnoreCase("roll")) {
-            player.sendMessage("§eCú pháp: /eq roll <weapon|armor|ring|necklace|bracelet> <level> [class] [tier] [lineage] [sub:X] [set:1|2|3|4] [quality:0-7] [num:X]");
+            player.sendMessage("§eCú pháp: /eq roll <weapon|armor|ring|necklace|bracelet> <level> [class|all] [wt:<weapon_type>] [tier] [lineage] [sub:X] [set:1|2|3|4] [quality:0-7] [num:X]");
             return true;
         }
 
@@ -62,23 +74,35 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             String type = args[1].toLowerCase();
             int level = Integer.parseInt(args[2]);
 
-            String inputClass = null; int inputTier = -1; String inputLineage = null;
-            int inputSubStats = -1; int inputArmorPiece = -1; int inputQuality = -1; int amount = 1;
+            String inputClass = null;
+            String inputWeaponType = null;
+            int inputTier = -1;
+            String inputLineage = null;
+            int inputSubStats = -1;
+            int inputArmorPiece = -1;
+            int inputQuality = -1;
+            int amount = 1;
 
             for (int i = 3; i < args.length; i++) {
                 String arg = args[i].toLowerCase();
                 if (arg.startsWith("sub:")) inputSubStats = Integer.parseInt(arg.substring(4));
                 else if (arg.startsWith("set:")) inputArmorPiece = Integer.parseInt(arg.substring(4));
                 else if (arg.startsWith("num:")) amount = Integer.parseInt(arg.substring(4));
-                else if (arg.startsWith("quality:")) {
+                else if (arg.startsWith("wt:")) {
+                    String wtId = arg.substring(3);
+                    if (WeaponType.byId(wtId) == null) {
+                        player.sendMessage("§cWeaponType không hợp lệ: " + wtId + " (dùng Tab sau wt: để xem danh sách).");
+                        return true;
+                    }
+                    inputWeaponType = wtId;
+                } else if (arg.startsWith("quality:")) {
                     int q = Integer.parseInt(arg.substring(8));
                     if (q < 0 || q >= QUALITY_DB.length) {
                         player.sendMessage("§cQuality không hợp lệ! Nhập từ 0 đến " + (QUALITY_DB.length - 1) + " (0 = Rusty, 1 = Old, ..., 7 = Divine).");
                         return true;
                     }
                     inputQuality = q;
-                }
-                else if (VALID_CLASSES.contains(arg)) inputClass = arg;
+                } else if (ALLOWED_CLASS_ARGS.contains(arg)) inputClass = arg;
                 else if (VALID_TIERS.contains(arg)) inputTier = VALID_TIERS.indexOf(arg);
                 else if (ALL_LINEAGES.contains(arg)) inputLineage = arg;
             }
@@ -88,9 +112,9 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             for (int n = 0; n < amount; n++) {
                 ItemStack item;
                 if (isTrinket) {
-                    item = vn.minecraft.rPGCore.managers.TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats, inputQuality);
+                    item = TrinketGenerator.createTrinket(type, level, inputLineage, inputTier, inputSubStats, inputQuality);
                 } else {
-                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality);
+                    item = createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality, inputWeaponType);
                 }
                 player.getInventory().addItem(item);
             }
@@ -102,17 +126,31 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
     }
 
     // =========================================================================
-    // API CÔNG KHAI (GIỮ OVERLOAD 7 THAM SỐ ĐỂ TƯƠNG THÍCH NGƯỢC)
+    // API CÔNG KHAI (GIỮ OVERLOAD 7 & 8 THAM SỐ ĐỂ TƯƠNG THÍCH NGƯỢC)
     // =========================================================================
     public static ItemStack createGachaItem(String type, int level, String inputClass, int inputTier, String inputLineage, int inputSubStats, int inputArmorPiece) {
-        return createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, -1);
+        return createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, -1, null);
     }
 
     public static ItemStack createGachaItem(String type, int level, String inputClass, int inputTier, String inputLineage, int inputSubStats, int inputArmorPiece, int inputQuality) {
+        return createGachaItem(type, level, inputClass, inputTier, inputLineage, inputSubStats, inputArmorPiece, inputQuality, null);
+    }
+
+    public static ItemStack createGachaItem(String type, int level, String inputClass, int inputTier, String inputLineage, int inputSubStats, int inputArmorPiece, int inputQuality, String inputWeaponType) {
         Random rand = new Random();
         boolean isWeapon = type.equals("weapon");
 
-        String rpgClass = inputClass != null ? inputClass : VALID_CLASSES.get(rand.nextInt(VALID_CLASSES.size()));
+        // Nếu chỉ định wt:<weapon_type>, đồng bộ luôn classReq theo WeaponType đó
+        WeaponType forcedWt = isWeapon ? WeaponType.byId(inputWeaponType) : null;
+        String rpgClass;
+        if (forcedWt != null) {
+            rpgClass = forcedWt.classReq;
+        } else if (inputClass != null) {
+            rpgClass = inputClass.toLowerCase();
+        } else {
+            rpgClass = VALID_CLASSES.get(rand.nextInt(VALID_CLASSES.size()));
+        }
+
         int tierIndex = inputTier;
         if (tierIndex == -1) {
             int totalWeight = 0;
@@ -127,15 +165,36 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
                 }
             }
             if (tierIndex == -1) tierIndex = 0;
+        } else {
+            tierIndex = Math.min(TIERS.length - 1, Math.max(0, tierIndex));
         }
+
         int subStats = inputSubStats != -1 ? inputSubStats : getSubStatsCount(tierIndex, rand);
         int armorPiece = inputArmorPiece != -1 ? inputArmorPiece : rand.nextInt(4) + 1;
 
+        // Xác định material & WeaponType trước để cho phép khiên roll dòng dõi giant/armored
+        Material mat;
+        String baseItemName;
+        WeaponType weaponType = null;
+        if (isWeapon) {
+            Object[] weaponData = generateWeaponData(rpgClass, tierIndex, rand, forcedWt);
+            mat = (Material) weaponData[0];
+            weaponType = (WeaponType) weaponData[1];
+            baseItemName = weaponType.displayName;
+        } else {
+            Object[] armorData = generateArmorMaterial(armorPiece, tierIndex);
+            mat = (Material) armorData[0];
+            baseItemName = (String) armorData[1];
+        }
+
+        boolean isShield = isWeapon && "shield".equals(weaponType.family);
+        boolean allowTankLineage = !isWeapon || isShield;
+
         String lineage = inputLineage;
         if (lineage == null) {
-            List<String> pool = isWeapon ? WEAPON_LINEAGES : ALL_LINEAGES;
+            List<String> pool = allowTankLineage ? ALL_LINEAGES : WEAPON_LINEAGES;
             lineage = pool.get(rand.nextInt(pool.size()));
-        } else if (isWeapon && (lineage.equals("giant") || lineage.equals("armored"))) {
+        } else if (!allowTankLineage && (lineage.equals("giant") || lineage.equals("armored"))) {
             lineage = WEAPON_LINEAGES.get(rand.nextInt(WEAPON_LINEAGES.size()));
         }
 
@@ -164,22 +223,14 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         double maxVar = (double) chosenQuality[2];
         double qualityMod = minVar + (rand.nextDouble() * (maxVar - minVar));
 
-        Material mat; String baseItemName;
-        if (isWeapon) {
-            Object[] weaponData = generateWeaponMaterial(rpgClass, tierIndex, rand);
-            mat = (Material) weaponData[0]; baseItemName = (String) weaponData[1];
-        } else {
-            Object[] armorData = generateArmorMaterial(armorPiece, tierIndex);
-            mat = (Material) armorData[0]; baseItemName = (String) armorData[1];
-        }
-
         ItemStack item = new ItemStack(mat);
         ItemMeta meta = item.getItemMeta();
         meta.setDisplayName(tierColor + "§l" + qualityName + " " + capitalize(lineage) + " " + baseItemName);
 
+        String classDisplay = (isWeapon && !weaponType.isUniversal()) ? capitalize(weaponType.classReq) : "Tất cả";
         List<String> lore = new ArrayList<>();
         lore.add("");
-        lore.add("§8▶ Thuộc class: §f" + (isWeapon ? capitalize(rpgClass) : "Tất cả"));
+        lore.add("§8▶ Thuộc class: §f" + classDisplay);
         lore.add("§8▶ Yêu cầu cấp độ: " + level);
         lore.add("");
 
@@ -187,13 +238,22 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         int maxDurability;
 
         if (isWeapon) {
-            double baseAtk = level * 4.5 * tierMulti * qualityMod;
-            double minAtk = baseAtk * 0.75;
-            double maxAtk = baseAtk * 1.25;
-            boolean isMagicWeapon = rpgClass.equalsIgnoreCase("mage") || rpgClass.equalsIgnoreCase("summoner") || rpgClass.equalsIgnoreCase("bard");
-            String dmgType = isMagicWeapon ? "Sát thương phép thuật" : "Sát thương vật lý";
-            lore.add("§7 - " + dmgType + ": §f" + String.format("%.1f", minAtk) + " §8~ §f" + String.format("%.1f", maxAtk));
-            maxDurability = (int) (1500 * (tierMulti * 0.3 + qualityMod * 0.7));
+            if (isShield) {
+                double baseDef = level * 1.5 * tierMulti * qualityMod * weaponType.baseDmgMulti;
+                double finalArmor = (baseDef / 2.0) * (0.85 + (rand.nextDouble() * 0.30));
+                double finalMR = (baseDef / 2.0) * (0.85 + (rand.nextDouble() * 0.30));
+                lore.add("§7 - Giáp: §f+" + Math.max(1L, Math.round(finalArmor)));
+                lore.add("§7 - Kháng phép: §b+" + Math.max(1L, Math.round(finalMR)));
+                maxDurability = (int) (2500 * (tierMulti * 0.3 + qualityMod * 0.7));
+            } else {
+                double baseAtk = level * 4.5 * tierMulti * qualityMod * weaponType.baseDmgMulti;
+                double minAtk = baseAtk * 0.75;
+                double maxAtk = baseAtk * 1.25;
+                boolean isMagicWeapon = "magic".equals(weaponType.dmgType);
+                String dmgType = isMagicWeapon ? "Sát thương phép thuật" : "Sát thương vật lý";
+                lore.add("§7 - " + dmgType + ": §f" + String.format("%.1f", minAtk) + " §8~ §f" + String.format("%.1f", maxAtk));
+                maxDurability = (int) (1500 * (tierMulti * 0.3 + qualityMod * 0.7));
+            }
         } else {
             double baseHp = level * 15 * tierMulti * qualityMod;
             double baseDef = level * 1.5 * tierMulti * qualityMod;
@@ -290,19 +350,27 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
             lore.add("");
         }
 
-        // Chỉ gắn bard_fast_equip (ATTACK_SPEED +100) cho vũ khí, không gắn lên giáp
-        if (isWeapon) {
-            org.bukkit.attribute.AttributeModifier speedMod = new org.bukkit.attribute.AttributeModifier(
-                    org.bukkit.NamespacedKey.minecraft("bard_fast_equip"),
-                    100.0,
-                    org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
-                    org.bukkit.inventory.EquipmentSlotGroup.MAINHAND
+        // Gắn modifier tốc đánh trung lập 0.0 để ghi đè tốc đánh mặc định của vật liệu Vanilla
+        // (Rìu -3.0, Chùy -3.4, Kiếm -2.4...), nhường quyền điều khiển cho RPGPlayer.updateAttackSpeed()
+        if (isWeapon && EquipmentTagUtil.KEY_NEUTRAL_ASPD != null) {
+            AttributeModifier neutralSpeedMod = new AttributeModifier(
+                    EquipmentTagUtil.KEY_NEUTRAL_ASPD,
+                    0.0,
+                    AttributeModifier.Operation.ADD_NUMBER,
+                    EquipmentSlotGroup.MAINHAND
             );
-            meta.addAttributeModifier(Attribute.ATTACK_SPEED, speedMod);
+            meta.addAttributeModifier(Attribute.ATTACK_SPEED, neutralSpeedMod);
+        }
+
+        // Gắn thẻ PDC chuẩn hóa cho hệ thống dùng chéo & Thành Thạo
+        if (isWeapon) {
+            EquipmentTagUtil.applyWeaponTags(meta, weaponType, level);
+        } else {
+            EquipmentTagUtil.applyNonWeaponTags(meta, "armor", "all", level);
         }
 
         meta.setUnbreakable(true);
-        meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE, org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
+        meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE, ItemFlag.HIDE_ATTRIBUTES);
         meta.setLore(lore);
         item.setItemMeta(meta);
 
@@ -384,34 +452,49 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    private static Object[] generateWeaponMaterial(String rpgClass, int tier, Random rand) {
-        String[] swordPrefixes = {"WOODEN_", "STONE_", "COPPER_", "IRON_", "GOLDEN_", "DIAMOND_", "NETHERITE_", "NETHERITE_"};
-        String prefix = swordPrefixes[tier];
-        Material mat; String name;
-        switch (rpgClass) {
-            case "archer":
-                boolean isBow = rand.nextBoolean();
-                mat = isBow ? Material.BOW : Material.CROSSBOW;
-                name = isBow ? "Bow" : "Crossbow"; break;
-            case "mage":
-                mat = rand.nextBoolean() ? Material.STICK : Material.BLAZE_ROD;
-                name = "Staff"; break;
-            case "summoner":
-                mat = Material.LEAD; name = "Whip"; break;
-            case "assassin":
-                mat = Material.SHEARS; name = "Dagger"; break;
-            case "reaper":
-                mat = Material.valueOf(prefix + "HOE"); name = "Scythe"; break;
-            case "bard":
-                mat = Material.valueOf(prefix + "AXE"); name = "Flute"; break;
-            case "warrior":
-                mat = Material.valueOf(prefix + "SWORD"); name = "Sword"; break;
-            case "tanker":
-                mat = Material.SHIELD; name = "Shield"; break;
-            default:
-                mat = Material.valueOf(prefix + "SWORD"); name = "Sword"; break;
+    private static Object[] generateWeaponData(String rpgClass, int tier, Random rand, WeaponType forcedWt) {
+        String[] prefixes = {"WOODEN_", "STONE_", "COPPER_", "IRON_", "GOLDEN_", "DIAMOND_", "NETHERITE_", "NETHERITE_"};
+        String prefix = prefixes[Math.min(prefixes.length - 1, Math.max(0, tier))];
+
+        WeaponType wt;
+        if (forcedWt != null) {
+            wt = forcedWt;
+        } else {
+            switch (rpgClass) {
+                case "archer":   wt = rand.nextBoolean() ? WeaponType.LONGBOW : WeaponType.WAR_CROSSBOW; break;
+                case "mage":     wt = WeaponType.ARCANE_STAFF; break;
+                case "summoner": wt = WeaponType.SPIRIT_WHIP; break;
+                case "assassin": wt = WeaponType.STILETTO; break;
+                case "reaper":   wt = WeaponType.SOUL_SCYTHE; break;
+                case "bard":     wt = WeaponType.FLUTE; break;
+                case "warrior":  wt = rand.nextBoolean() ? WeaponType.BROADSWORD : WeaponType.GREATSWORD; break;
+                case "tanker":   wt = rand.nextBoolean() ? WeaponType.TOWER_SHIELD : WeaponType.GREATSHIELD; break;
+                case "all":      wt = UNIVERSAL_WEAPON_POOL[rand.nextInt(UNIVERSAL_WEAPON_POOL.length)]; break;
+                default:         wt = WeaponType.SHORT_SWORD; break;
+            }
         }
-        return new Object[]{mat, name};
+
+        Material mat = switch (wt) {
+            case LONGBOW, SHORTBOW -> Material.BOW;
+            case WAR_CROSSBOW, LIGHT_CROSSBOW -> Material.CROSSBOW;
+            case ARCANE_STAFF, APPRENTICE_WAND -> rand.nextBoolean() ? Material.STICK : Material.BLAZE_ROD;
+            case SPIRIT_WHIP, ROPE_WHIP -> Material.LEAD;
+            case STILETTO, KNIFE -> Material.SHEARS;
+            case SOUL_SCYTHE, SICKLE -> Material.valueOf(prefix + "HOE");
+            case FLUTE, BATTLE_AXE -> Material.valueOf(prefix + "AXE");
+            case BROADSWORD, GREATSWORD, SHORT_SWORD -> Material.valueOf(prefix + "SWORD");
+            case TOWER_SHIELD, GREATSHIELD, ROUND_SHIELD -> Material.SHIELD;
+            case MACE -> Material.MACE;
+            case TRIDENT -> Material.TRIDENT;
+            case FISHING_ROD -> Material.FISHING_ROD;
+            case SPEAR -> {
+                // Kiểm tra tên enum chính xác trong Paper 1.21.11 JAR (vd COPPER_SPEAR, IRON_SPEAR...)
+                Material spearMat = Material.matchMaterial(prefix + "SPEAR");
+                if (spearMat == null) spearMat = Material.matchMaterial("IRON_SPEAR");
+                yield spearMat != null ? spearMat : Material.TRIDENT;
+            }
+        };
+        return new Object[]{mat, wt};
     }
 
     private static Object[] generateArmorMaterial(int piece, int tier) {
@@ -427,26 +510,48 @@ public class EquipmentCommand implements CommandExecutor, TabCompleter {
         return new Object[]{mat, name};
     }
 
-    private static String capitalize(String str) { return str == null || str.isEmpty() ? str : str.substring(0, 1).toUpperCase() + str.substring(1).toLowerCase(); }
+    private static String capitalize(String str) {
+        return str == null || str.isEmpty() ? str : str.substring(0, 1).toUpperCase() + str.substring(1).toLowerCase();
+    }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> completions = new ArrayList<>();
-        if (args.length == 2) completions.addAll(Arrays.asList("weapon", "armor", "ring", "necklace", "bracelet"));
-        else if (args.length == 3) completions.addAll(Arrays.asList("1", "10", "50", "100"));
-        else if (args.length >= 4) {
-            String current = args[args.length - 1].toLowerCase();
+        String current = args.length > 0 ? args[args.length - 1].toLowerCase() : "";
+
+        if (args.length == 2) {
+            for (String opt : Arrays.asList("weapon", "armor", "ring", "necklace", "bracelet")) {
+                if (opt.startsWith(current)) completions.add(opt);
+            }
+        } else if (args.length == 3) {
+            for (String opt : Arrays.asList("1", "10", "50", "100")) {
+                if (opt.startsWith(current)) completions.add(opt);
+            }
+        } else if (args.length >= 4) {
             if (current.startsWith("quality:")) {
                 for (int i = 0; i < QUALITY_DB.length; i++) {
-                    completions.add("quality:" + i);
+                    String opt = "quality:" + i;
+                    if (opt.startsWith(current)) completions.add(opt);
                 }
                 return completions;
             }
-            completions.addAll(VALID_CLASSES);
-            completions.addAll(VALID_TIERS);
-            completions.addAll(ALL_LINEAGES);
-            for (int i = 0; i < QUALITY_DB.length; i++) {
-                completions.add("quality:" + i);
+            if (current.startsWith("wt:")) {
+                for (WeaponType wt : WeaponType.values()) {
+                    String opt = "wt:" + wt.id;
+                    if (opt.startsWith(current)) completions.add(opt);
+                }
+                return completions;
+            }
+
+            List<String> allOptions = new ArrayList<>();
+            allOptions.addAll(ALLOWED_CLASS_ARGS);
+            allOptions.addAll(VALID_TIERS);
+            allOptions.addAll(ALL_LINEAGES);
+            for (int i = 0; i < QUALITY_DB.length; i++) allOptions.add("quality:" + i);
+            for (WeaponType wt : WeaponType.values()) allOptions.add("wt:" + wt.id);
+
+            for (String opt : allOptions) {
+                if (current.isEmpty() || opt.startsWith(current)) completions.add(opt);
             }
         }
         return completions;
