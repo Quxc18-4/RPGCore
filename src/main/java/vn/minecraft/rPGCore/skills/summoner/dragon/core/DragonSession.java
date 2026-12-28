@@ -3,13 +3,15 @@ package vn.minecraft.rPGCore.skills.summoner.dragon.core;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
+// [TẠM TẮT RỒNG CON]
+// import org.bukkit.attribute.Attribute;
+// import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Phantom;
+// [TẠM TẮT RỒNG CON]
+// import org.bukkit.entity.Phantom;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -78,7 +80,8 @@ public class DragonSession implements DragonContext {
     private int maxTicks;
     private int miniCount;
     private double indoorSwarmMult;
-    private double indoorSpentManaAccumulator = 0.0;
+    // [TẠM TẮT RỒNG CON]
+    // private int indoorOvercapStacks = 0;
     private final double lockManaAmount, totalAvailableAtCast, excessManaAtCast;
 
     private final int baCdTicks;
@@ -91,7 +94,8 @@ public class DragonSession implements DragonContext {
     private final DragonCombatService combat;
     private final DragonMountController mount;
     private final DragonFinisherController finisher = new DragonFinisherController();
-    private final DragonIndoorSwarmController indoor = new DragonIndoorSwarmController();
+    // [TẠM TẮT RỒNG CON]
+    // private final DragonIndoorSwarmController indoor = new DragonIndoorSwarmController();
     private final DragonBrain brain;
 
     private DragonElement currentElement, shiftOldElem, shiftNextElem;
@@ -100,13 +104,14 @@ public class DragonSession implements DragonContext {
     private SummonerClass pendingSummonerClass;
     private PuppetEnderDragon mainDragon;
     private final List<PuppetEnderDragon> miniDragons = new ArrayList<>();
-    private final List<Phantom> miniPhantoms = new ArrayList<>();
+    // [TẠM TẮT RỒNG CON]
+    // private final List<Phantom> miniPhantoms = new ArrayList<>();
     private final List<BukkitTask> subTasks = new ArrayList<>();
     private final List<Entity> tempEntities = new ArrayList<>();
     private BukkitTask controllerTask;
 
     private DragonState state = DragonState.SUMMON_ARRIVAL;
-    private int elapsedTicks = 0, elementTimer = 0, baTimer = 0, baShotCounter = 0;
+    private int elapsedTicks = 0, elementTimer = 0, baTimer = 0;
     private int subBaUsedInRotation = 0, specialUsedInRotation = 0;
     private long lastSubSkillAt, lastSubBaAt;
 
@@ -158,9 +163,27 @@ public class DragonSession implements DragonContext {
         this.owner = owner;
         this.rpgOwner = rpgOwner;
         this.level = level;
-        this.indoorMode = !openSky;
-        this.maxTicks = durationSec * 20 + (openSky ? DragonConfig.ARRIVAL_TICKS_OUTDOOR : 0);
+        // [TẠM TẮT RỒNG CON]
+        this.indoorMode = false;
+        this.maxTicks = durationSec * 20 + DragonConfig.ARRIVAL_TICKS_OUTDOOR;
         this.miniCount = miniCount;
+        /*
+        this.indoorMode = !openSky;
+        if (!openSky) {
+            int baseMini = DragonConfig.getBaseMiniCount(level);
+            int expectedSteps = (int) Math.floor(Math.max(0.0, excessMana) / DragonConfig.INDOOR_BONUS_MANA_STEP);
+            int expectedDurationSec = DragonConfig.getBaseDurationSeconds(level)
+                    + expectedSteps * DragonConfig.INDOOR_BONUS_DURATION_SECONDS;
+            this.maxTicks = Math.max(durationSec, expectedDurationSec) * 20;
+
+            int effectiveRawMini = Math.max(miniCount, baseMini + expectedSteps);
+            this.indoorOvercapStacks = Math.max(0, effectiveRawMini - DragonConfig.MAX_MINI_DRAGONS);
+            this.miniCount = Math.min(effectiveRawMini, DragonConfig.MAX_MINI_DRAGONS);
+        } else {
+            this.maxTicks = durationSec * 20 + DragonConfig.ARRIVAL_TICKS_OUTDOOR;
+            this.miniCount = miniCount;
+        }
+        */
         this.lockManaAmount = lockManaAmount;
         this.totalAvailableAtCast = totalAvailable;
         this.excessManaAtCast = excessMana;
@@ -175,7 +198,9 @@ public class DragonSession implements DragonContext {
         this.combat = new DragonCombatService(plugin, profile, vfx, rng);
         this.mount = new DragonMountController(plugin, owner);
 
-        recomputeIndoorSwarmMult(miniCount);
+        // [TẠM TẮT RỒNG CON]
+        this.indoorSwarmMult = 1.0;
+        // recomputeIndoorSwarmMult(this.miniCount);
         this.baCdTicks = profile.getBaCooldownTicks(level);
         this.baImpactMult = profile.getBaImpactMult(level);
         this.baPoolMult = profile.getBaPoolTickMult(level);
@@ -229,10 +254,16 @@ public class DragonSession implements DragonContext {
         return next != null ? next : currentElement.next();
     }
 
+    // [TẠM TẮT RỒNG CON]
+    /*
     private void recomputeIndoorSwarmMult(int count) {
-        int extraMini = Math.max(0, count - DragonConfig.getBaseMiniCount(level));
-        this.indoorSwarmMult = 1.0 + Math.min(0.60, extraMini * 0.12);
+        int cappedCount = Math.min(count, DragonConfig.MAX_MINI_DRAGONS);
+        int extraMini = Math.max(0, cappedCount - DragonConfig.getBaseMiniCount(level));
+        double baseBonus = Math.min(0.60, extraMini * 0.12);
+        double overcapBonus = indoorOvercapStacks * DragonConfig.INDOOR_OVERCAP_DMG_BONUS;
+        this.indoorSwarmMult = 1.0 + baseBonus + overcapBonus;
     }
+    */
 
     public boolean start(SummonerClass sClass) {
         World w = owner.getWorld();
@@ -310,8 +341,11 @@ public class DragonSession implements DragonContext {
             int combatSec = Math.max(0, (maxTicks - DragonConfig.ARRIVAL_TICKS_OUTDOOR) / 20);
             String arrivalSec = String.format(Locale.ROOT, "%.1f", DragonConfig.ARRIVAL_TICKS_OUTDOOR / 20.0);
             owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §eThượng Cổ Long Vương §fđang xé khe nứt giáng lâm! §8| §fHệ: " + currentElement.getBadge()
-                    + " §7(" + combatSec + "s chiến đấu + " + arrivalSec + "s mở cổng • Khóa §b" + (int) lockManaAmount + " Mana§7)");
-        } else {
+                    + " §7(" + combatSec + "s chiến đấu • Hấp thụ §b" + (int) lockManaAmount + " Mana§7)");
+        }
+        // [TẠM TẮT RỒNG CON]
+        /*
+        else {
             Location rift = base.clone().add(0, 2.6, 0);
             for (int i = 0; i < miniCount; i++) {
                 Phantom m = spawnMiniPhantom(rift.clone());
@@ -323,9 +357,15 @@ public class DragonSession implements DragonContext {
             lockEntityId = miniPhantoms.get(0).getUniqueId();
             w.playSound(base, Sound.ENTITY_ENDER_DRAGON_GROWL, 1.3f, 1.45f);
             vfx.spawnSphereBurst(w, rift, 2.5, 20, DragonConfig.primaryColor(currentElement), 1.6f, currentElement);
-            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §e" + miniPhantoms.size() + " Ấu Long Lục Nguyên §fđã xuất trận! §8| §fHệ: §eCố định ngẫu nhiên từng con"
-                    + " §7(" + (maxTicks / 20) + "s • Khóa §b" + (int) lockManaAmount + " Mana§7)");
+            String overcapTag = indoorOvercapStacks > 0
+                    ? " §8| §c+" + (int) Math.round(indoorOvercapStacks * DragonConfig.INDOOR_OVERCAP_DMG_BONUS * 100.0) + "% ST"
+                    : "";
+            owner.sendMessage("§6§l[TUYỆT KỸ TỐI THƯỢNG] §e" + miniPhantoms.size() + " Tiểu Long Vương §fđã xuất trận!"
+                    + overcapTag + " §7(" + (maxTicks / 20) + "s • Khóa §b" + (int) lockManaAmount + " Mana§7)");
+            state = DragonState.COMBAT_AIR;
+            baTimer = baCdTicks / 2;
         }
+        */
 
         if (lockEntityId != null) {
             lockIdMap.put(lockEntityId, this);
@@ -338,40 +378,16 @@ public class DragonSession implements DragonContext {
         return true;
     }
 
-    public boolean tryConsumeExtraIndoorMana(double manaSpent) {
-        if (!indoorMode || ended || manaSpent <= 0.0) return false;
-        if (miniPhantoms.size() >= DragonConfig.MAX_MINI_DRAGONS) {
-            indoorSpentManaAccumulator = 0.0;
-            return false;
-        }
-        indoorSpentManaAccumulator += manaSpent;
-        boolean spawnedAny = false;
-        Location spawnLoc = owner.getLocation().clone().add(0, 2.4, 0);
-
-        while (indoorSpentManaAccumulator >= DragonConfig.INDOOR_BONUS_MANA_STEP) {
-            if (miniPhantoms.size() >= DragonConfig.MAX_MINI_DRAGONS) {
-                indoorSpentManaAccumulator = 0.0;
-                break;
-            }
-            Phantom extra = spawnMiniPhantom(spawnLoc.clone());
-            if (extra == null) break;
-
-            indoorSpentManaAccumulator -= DragonConfig.INDOOR_BONUS_MANA_STEP;
-            miniPhantoms.add(extra);
-            miniCount = miniPhantoms.size();
-            recomputeIndoorSwarmMult(miniCount);
-            maxTicks += DragonConfig.INDOOR_BONUS_DURATION_SECONDS * 20;
-            spawnedAny = true;
-
-            owner.sendMessage("§6§l[Ấu Long Lục Nguyên] §e+1 Rồng Con §7(" + miniCount + "/" + DragonConfig.MAX_MINI_DRAGONS
-                    + ") & §a+" + DragonConfig.INDOOR_BONUS_DURATION_SECONDS + "s §7cho toàn bầy!");
-        }
-        return spawnedAny;
-    }
-
     private void tick() {
         if (ended || !owner.isOnline() || owner.isDead()) { cleanup(true, true); return; }
 
+        boolean isPreOpenRift = state == DragonState.SUMMON_ARRIVAL
+                && arrivalTicks < DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS;
+        boolean badWorld = isPreOpenRift
+                ? (arrivalRiftCenter == null || !arrivalRiftCenter.getWorld().equals(owner.getWorld()))
+                : (mainDragon == null || !mainDragon.getBukkitDragon().isValid() || !mainDragon.getBukkitDragon().getWorld().equals(owner.getWorld()));
+        // [TẠM TẮT RỒNG CON]
+        /*
         boolean isPreOpenRift = !indoorMode
                 && state == DragonState.SUMMON_ARRIVAL
                 && arrivalTicks < DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS;
@@ -380,6 +396,7 @@ public class DragonSession implements DragonContext {
                 : (isPreOpenRift
                 ? (arrivalRiftCenter == null || !arrivalRiftCenter.getWorld().equals(owner.getWorld()))
                 : (mainDragon == null || !mainDragon.getBukkitDragon().isValid() || !mainDragon.getBukkitDragon().getWorld().equals(owner.getWorld())));
+        */
         if (badWorld) { cleanup(true, true); return; }
 
         if (elapsedTicks % 20 == 0) {
@@ -406,12 +423,13 @@ public class DragonSession implements DragonContext {
             elementTimer++;
         }
 
-        if (indoorMode) {
-            indoor.tick(this, activeSkill);
-        } else {
-            brain.tickElapsed();
-            tickMainDragon();
-        }
+        // [TẠM TẮT RỒNG CON]
+        // if (indoorMode) {
+        //     indoor.tick(this);
+        // } else {
+        brain.tickElapsed();
+        tickMainDragon();
+        // }
     }
 
     private boolean isActiveCombatState(DragonState s) {
@@ -1286,6 +1304,18 @@ public class DragonSession implements DragonContext {
         return true;
     }
 
+    // [TẠM TẮT RỒNG CON]
+    /*
+    void prepareIndoorSingleSkill(LivingEntity target) {
+        World w = world();
+        skillTargetCenter = target.getLocation().clone();
+        skillTargetCenter.setY(flight.findGroundY(w, skillTargetCenter.getX(), skillTargetCenter.getY() + 2.0, skillTargetCenter.getZ()));
+        Vector dir = skillTargetCenter.toVector().subtract(owner.getLocation().toVector()).setY(0);
+        skillDir = dir.lengthSquared() < 1e-4 ? new Vector(0, 0, 1) : dir.normalize();
+        skillHitCounter = new HashMap<>();
+    }
+    */
+
     private void startElementShift() {
         World w = world();
         state = DragonState.ELEMENT_SHIFT;
@@ -1346,10 +1376,6 @@ public class DragonSession implements DragonContext {
                 + " | y=" + String.format("%.1f", shiftStartY) + "->" + String.format("%.1f", apexY)
                 + " orbY=" + String.format("%.1f", orbY));
         updateDragonName();
-    }
-
-    void rotateElementBurst(Location center, double radius) {
-        rotateElementBurst(center, radius, drawNextElement());
     }
 
     private void rotateElementBurst(Location center, double radius, DragonElement targetElem) {
@@ -1424,27 +1450,34 @@ public class DragonSession implements DragonContext {
         skillStartPos = currPos != null ? currPos.clone() : owner.getLocation().clone().add(0, DragonConfig.CRUISE_HEIGHT, 0);
         double maxY = w.getMaxHeight() - 6.0;
 
+        // [TẠM TẮT RỒNG CON]
+        /*
         if (indoorMode) {
             double h = Math.min(flight.findCeilingY(w, skillTargetCenter.getX(), skillTargetCenter.getY(), skillTargetCenter.getZ(), 6.5) - 0.8, skillTargetCenter.getY() + 3.8);
             skillStagingPos = new Location(w, skillTargetCenter.getX(), h, skillTargetCenter.getZ());
             skillDashEndPos = skillTargetCenter.clone().add(skillDir.clone().multiply(8.0));
             skillDashEndPos.setY(h);
         } else {
-            skillStagingPos = activeSkill.computeStagingPos(this, skillTargetCenter, skillDir, side, maxY);
-            skillDashEndPos = skillTargetCenter.clone().add(skillDir.clone().multiply(13.0));
-            skillDashEndPos.setY(Math.min(maxY, skillTargetCenter.getY() + 10.5));
-        }
+        */
+        skillStagingPos = activeSkill.computeStagingPos(this, skillTargetCenter, skillDir, side, maxY);
+        skillDashEndPos = skillTargetCenter.clone().add(skillDir.clone().multiply(13.0));
+        skillDashEndPos.setY(Math.min(maxY, skillTargetCenter.getY() + 10.5));
+        // }
         skillApproachTicks = 0; skillWindupTicks = 0; skillExecTicks = 0; skillHitCounter = new HashMap<>();
         state = DragonState.SKILL_APPROACH;
         updateDragonName();
-        String label = indoorMode ? "Bầy Ấu Long đồng kích!" : activeSkill.displayName() + "!";
+        // [TẠM TẮT RỒNG CON]
+        // String label = indoorMode ? "Bầy Ấu Long đồng kích!" : activeSkill.displayName() + "!";
+        // owner.spigot().sendMessage(ChatMessageType.ACTION_BAR,
+        //         TextComponent.fromLegacyText((indoorMode ? "§e[Ấu Long] " : currentElement.getBadge() + " ") + "§f§l" + label));
+        String label = activeSkill.displayName() + "!";
         owner.spigot().sendMessage(ChatMessageType.ACTION_BAR,
-                TextComponent.fromLegacyText((indoorMode ? "§e[Ấu Long] " : currentElement.getBadge() + " ") + "§f§l" + label));
+                TextComponent.fromLegacyText(currentElement.getBadge() + " §f§l" + label));
     }
 
-    public void enterAscendBurstWarning() {
-        enterAscendBurstWarning(false);
-    }
+//    public void enterAscendBurstWarning() {
+//        enterAscendBurstWarning(false);
+//    }
 
     public void enterAscendBurstWarning(boolean manualRecast) {
         if (state == DragonState.ASCEND_BURST_WARNING || ended) return;
@@ -1482,8 +1515,10 @@ public class DragonSession implements DragonContext {
             state = DragonState.LANDED_HOLD;
             brain.notifyPlayerOverride(Type.LANDED_HOLD, "recall");
             cancelCurrentAttacks();
-            owner.sendMessage(indoorMode ? "§6§l[Tiểu Long Vương] §fĐã ngừng công kích và tụ về bên chủ. §7(Shift + Chuột phải để tái chiến)"
-                    : "§6§l[Long Vương] §fĐã hạ cánh gần bạn! §7(Chuột phải để cưỡi | Shift + Chuột phải để bay lên)");
+            // [TẠM TẮT RỒNG CON]
+            // owner.sendMessage(indoorMode ? "§6§l[Tiểu Long Vương] §fĐã ngừng công kích và tụ về bên chủ. §7(Shift + Chuột phải để tái chiến)"
+            //         : "§6§l[Long Vương] §fĐã hạ cánh gần bạn! §7(Chuột phải để cưỡi | Shift + Chuột phải để bay lên)");
+            owner.sendMessage("§6§l[Long Vương] §fĐã hạ cánh gần bạn! §7(Chuột phải để cưỡi | Shift + Chuột phải để bay lên)");
             owner.playSound(owner.getLocation(), Sound.ENTITY_ENDER_DRAGON_FLAP, 1.0f, 1.2f);
         } else {
             brain.resumeCombatFromOverride();
@@ -1542,13 +1577,16 @@ public class DragonSession implements DragonContext {
         elementBag.clear();
         brain.clear();
 
-        indoor.cleanup(owner);
+        // [TẠM TẮT RỒNG CON]
+        // indoor.cleanup();
         mount.removeSeat();
         if (mainDragon != null && mainDragon.getBukkitDragon().isValid()) mainDragon.getBukkitDragon().remove();
         miniDragons.forEach(m -> { if (m.getBukkitDragon().isValid()) m.getBukkitDragon().remove(); });
         miniDragons.clear();
-        miniPhantoms.forEach(p -> { if (p.isValid()) p.remove(); });
-        miniPhantoms.clear();
+        // [TẠM TẮT RỒNG CON]
+        // miniPhantoms.forEach(p -> { if (p.isValid()) p.remove(); });
+        // miniPhantoms.clear();
+        // indoorOvercapStacks = 0;
 
         ElementalDragonProfile.clearOwnerShield(owner);
         ElementalDragonProfile.cleanupPlayerCache(owner.getUniqueId());
@@ -1611,7 +1649,14 @@ public class DragonSession implements DragonContext {
     }
 
     private void updateDragonName() {
-        if (indoorMode || mainDragon == null || !mainDragon.getBukkitDragon().isValid()) return;
+        // [TẠM TẮT RỒNG CON]
+        /*
+        if (indoorMode) {
+            indoor.updateNames(this);
+            return;
+        }
+        */
+        if (mainDragon == null || !mainDragon.getBukkitDragon().isValid()) return;
         int sec = Math.max(0, (maxTicks - elapsedTicks) / 20);
         String tag = switch (state) {
             case SUMMON_ARRIVAL -> "§e[Giáng lâm]";
@@ -1639,7 +1684,9 @@ public class DragonSession implements DragonContext {
     @Override public boolean isEnded() { return ended; }
     @Override public double bombMult() { return bombMult; }
     @Override public double indoorSwarmMult() { return indoorSwarmMult; }
-    @Override public int miniCount() { return indoorMode ? miniPhantoms.size() : miniCount; }
+    // [TẠM TẮT RỒNG CON]
+    @Override public int miniCount() { return miniCount; }
+    // @Override public int miniCount() { return indoorMode ? miniPhantoms.size() : miniCount; }
     @Override public Location currentPos() { return currPos; }
     @Override public Vector currentFwd() { return currFwd; }
     @Override public Location tailTipPos() { return vfx.getLastTailTip(currPos != null ? currPos : owner.getLocation()); }
@@ -1650,7 +1697,8 @@ public class DragonSession implements DragonContext {
     @Override public Vector skillDir() { return skillDir; }
     @Override public Map<UUID, Integer> skillHitCounter() { return skillHitCounter; }
     @Override public List<PuppetEnderDragon> miniDragons() { return miniDragons; }
-    List<Phantom> miniPhantoms() { return miniPhantoms; }
+    // [TẠM TẮT RỒNG CON]
+    // List<Phantom> miniPhantoms() { return miniPhantoms; }
     @Override public DragonFlightController flight() { return flight; }
     @Override public DragonVfxRenderer vfx() { return vfx; }
     @Override public DragonCombatService combat() { return combat; }
@@ -1682,7 +1730,8 @@ public class DragonSession implements DragonContext {
         vfx.updateTrailsAndAura(world(), center, fwd, currentElement, elapsedTicks, flight.getLastYawDelta(), intense);
     }
     @Override public void finishSkill() {
-        if (indoorMode) { state = DragonState.COMBAT_AIR; updateDragonName(); return; }
+        // [TẠM TẮT RỒNG CON]
+        // if (indoorMode) { state = DragonState.COMBAT_AIR; updateDragonName(); return; }
         brain.notifyActionFinished(Type.ELEMENT_SKILL);
         if (currPos == null) {
             currPos = owner.getLocation().clone().add(0, DragonConfig.CRUISE_HEIGHT, 0);
@@ -1746,17 +1795,11 @@ public class DragonSession implements DragonContext {
     }
 
     DragonState getState() { return state; }
-    int getMaxTicks() { return maxTicks; }
     int getElapsedTicks() { return elapsedTicks; }
+    int getRemainingSeconds() { return Math.max(0, (maxTicks - elapsedTicks) / 20); }
     int getLevel() { return level; }
     double getBaImpactMult() { return baImpactMult; }
     double getBaPoolMult() { return baPoolMult; }
-    double getOrbitAngle() { return orbitAngle; }
-    void addOrbitAngle(double delta) { orbitAngle += delta; }
-    DragonElement getShiftOldElem() { return shiftOldElem; }
-    int incShiftTicks() { return ++shiftTicks; }
-    int incSkillWindupTicks() { return ++skillWindupTicks; }
-    int incSkillExecTicks() { return ++skillExecTicks; }
     void enterSkillExecute() { state = DragonState.SKILL_EXECUTE; skillExecTicks = 0; }
     void enterCombatAirAfterArrival() {
         state = DragonState.COMBAT_AIR;
@@ -1805,12 +1848,14 @@ public class DragonSession implements DragonContext {
     }
     void setCombatAirImmediate() { state = DragonState.COMBAT_AIR; updateDragonName(); }
     boolean isBaReady() { return baTimer >= baCdTicks; }
-    boolean consumeBaShot(int resetTo) { baShotCounter++; baTimer = resetTo; return false; }
+    void consumeBaShot(int resetTo) { baTimer = resetTo; }
     boolean toggleMountCruise() { return mount.toggleCruise(); }
     boolean isMainDragon(Entity root) { return mainDragon != null && mainDragon.getBukkitDragon().equals(root); }
     boolean isSeat(Entity e) { return mount.getSeat() != null && mount.getSeat().equals(e); }
     public boolean isMountedState() { return state == DragonState.MOUNTED; }
 
+    // [TẠM TẮT RỒNG CON]
+    /*
     private Phantom spawnMiniPhantom(Location loc) {
         World w = loc.getWorld();
         if (w == null) return null;
@@ -1824,8 +1869,11 @@ public class DragonSession implements DragonContext {
             p.setCollidable(false);
             p.setPersistent(false);
             p.setRemoveWhenFarAway(false);
-            p.setGlowing(true);
             p.setFireTicks(0);
+            p.setShouldBurnInDay(false);
+            p.setVisualFire(false);
+            p.setGlowing(false);
+            p.setCustomNameVisible(true);
             p.setMetadata(DragonConfig.META_DRAGON_ULT,
                     new FixedMetadataValue(plugin, owner.getUniqueId().toString()));
         });
@@ -1835,6 +1883,7 @@ public class DragonSession implements DragonContext {
         }
         return phantom;
     }
+    */
     private void playSkyCue(Location sourceLoc, Sound sound, float baseVol, float pitch, double maxRange, String logTag) {
         World w = sourceLoc.getWorld();
         if (w == null) return;

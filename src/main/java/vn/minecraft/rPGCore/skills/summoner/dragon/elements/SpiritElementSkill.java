@@ -104,7 +104,7 @@ public class SpiritElementSkill implements IDragonElementSkill {
     }
 
     @Override public ElemKind kind() { return ElemKind.SPIRIT; }
-    @Override public String displayName() { return "Câu Dẫn Linh Hồn"; }
+    @Override public String displayName() { return "Điều Khiển Linh Hồn"; }
     @Override public double telegraphRadius() { return FIELD_RADIUS_OUTDOOR; }
 
     @Override

@@ -5,6 +5,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
+import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -19,11 +20,17 @@ import vn.minecraft.rPGCore.skills.summoner.pets.ElementalDragonProfile.DragonEl
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Random;
 
 public class DragonVfxRenderer {
+
+    //private static final DragonRegionThrottle MINI_IMPACT_VFX_THROTTLE = new DragonRegionThrottle(220L);
+    //private static final DragonRegionThrottle MINI_IMPACT_SFX_THROTTLE = new DragonRegionThrottle(280L);
+    //private static final DragonRegionThrottle MINI_POOL_SFX_THROTTLE = new DragonRegionThrottle(1_500L);
+    private static final double RIFT_VIEW_DIST_SQ = 72.0 * 72.0;
 
     private final JavaPlugin plugin;
     private final ElementalDragonProfile profile;
@@ -49,6 +56,52 @@ public class DragonVfxRenderer {
         rightWingTrail.clear();
         tailTrail.clear();
         lastTailTip = null;
+    }
+
+    private List<Player> collectNearbyPlayers(World w, Location center, double maxDistSq) {
+        if (w == null || center == null) return Collections.emptyList();
+        List<Player> players = w.getPlayers();
+        if (players.isEmpty()) return Collections.emptyList();
+        List<Player> viewers = new ArrayList<>(players.size());
+        Location tmp = new Location(w, 0, 0, 0);
+        for (Player p : players) {
+            p.getLocation(tmp);
+            if (w.equals(tmp.getWorld()) && tmp.distanceSquared(center) <= maxDistSq) {
+                viewers.add(p);
+            }
+        }
+        return viewers;
+    }
+
+    private void spawnDustTo(List<Player> viewers, Location loc, Color color, float size,
+                             int count, double ox, double oy, double oz, boolean force) {
+        if (viewers.isEmpty()) return;
+        Particle.DustOptions opt = new Particle.DustOptions(color, size);
+        for (Player p : viewers) {
+            if (p.isOnline()) {
+                p.spawnParticle(Particle.DUST, loc, count, ox, oy, oz, 0.0, opt, force);
+            }
+        }
+    }
+
+    private <T> void spawnParticleTo(List<Player> viewers, Particle particle, Location loc, int count,
+                                     double ox, double oy, double oz, double speed, T data, boolean force) {
+        if (viewers.isEmpty()) return;
+        for (Player p : viewers) {
+            if (p.isOnline()) {
+                p.spawnParticle(particle, loc, count, ox, oy, oz, speed, data, force);
+            }
+        }
+    }
+
+    private void spawnElementParticleForcedTo(List<Player> viewers, Location loc, DragonElement elem, int count,
+                                              double ox, double oy, double oz, double speed) {
+        if (viewers.isEmpty()) return;
+        if (elem.particle == Particle.DUST && elem.dustOptions != null) {
+            spawnParticleTo(viewers, Particle.DUST, loc, count, ox, oy, oz, 0.0, elem.dustOptions, true);
+        } else {
+            spawnParticleTo(viewers, elem.particle, loc, count, ox, oy, oz, speed, null, true);
+        }
     }
 
     public void updateTrailsAndAura(World world, Location center, Vector forward, DragonElement elem,
@@ -81,18 +134,23 @@ public class DragonVfxRenderer {
         push(rightWingTrail, rightTip);
         push(tailTrail, tailTip);
 
-        renderRibbon(world, leftWingTrail, mainCol, secCol, intense ? 2.2f : 1.75f, elem, elapsedTicks, force);
-        renderRibbon(world, rightWingTrail, mainCol, secCol, intense ? 2.2f : 1.75f, elem, elapsedTicks, force);
-        renderRibbon(world, tailTrail, secCol, mainCol, intense ? 2.4f : 1.9f, elem, elapsedTicks, force);
+        List<Player> viewers = force ? collectNearbyPlayers(world, center, RIFT_VIEW_DIST_SQ) : null;
+        if (force && viewers.isEmpty()) return;
+
+        renderRibbon(world, viewers, leftWingTrail, mainCol, secCol, intense ? 2.2f : 1.75f, elem, elapsedTicks, force);
+        renderRibbon(world, viewers, rightWingTrail, mainCol, secCol, intense ? 2.2f : 1.75f, elem, elapsedTicks, force);
+        renderRibbon(world, viewers, tailTrail, secCol, mainCol, intense ? 2.4f : 1.9f, elem, elapsedTicks, force);
 
         int motes = intense ? 5 : 2;
         for (int i = 0; i < motes; i++) {
             Location p = center.clone().add((rng.nextDouble() - 0.5) * 7.0, (rng.nextDouble() - 0.5) * 3.4, (rng.nextDouble() - 0.5) * 7.0);
             if (i % 2 == 0) {
-                if (force) spawnElementParticleForced(world, p, elem, 1, 0.15, 0.10, 0.15, 0.03);
+                if (force) spawnElementParticleForcedTo(viewers, p, elem, 1, 0.15, 0.10, 0.15, 0.03);
                 else spawnAmbientMote(world, p, elem, 1, 0.15, 0.03);
+            } else if (force) {
+                spawnDustTo(viewers, p, (i % 3 == 0) ? secCol : mainCol, intense ? 1.55f : 1.15f, 1, 0.12, 0.1, 0.12, true);
             } else {
-                spawnDust(world, p, (i % 3 == 0) ? secCol : mainCol, intense ? 1.55f : 1.15f, 1, 0.12, 0.1, 0.12, force);
+                spawnDust(world, p, (i % 3 == 0) ? secCol : mainCol, intense ? 1.55f : 1.15f, 1, 0.12, 0.1, 0.12);
             }
         }
     }
@@ -102,16 +160,19 @@ public class DragonVfxRenderer {
         while (q.size() > DragonConfig.TRAIL_HISTORY) q.removeLast();
     }
 
-    private void renderRibbon(World w, Deque<Location> q, Color head, Color tail, float maxSize,
+    private void renderRibbon(World w, List<Player> viewers, Deque<Location> q, Color head, Color tail, float maxSize,
                               DragonElement elem, int tick, boolean force) {
         int idx = 0, total = q.size();
         for (Location p : q) {
             double ratio = 1.0 - (idx / (double) Math.max(1, total));
             if (idx % 2 == 0 || ratio > 0.72) {
-                spawnDust(w, p, idx <= 1 ? tail : head, (float) Math.max(0.65, maxSize * ratio), 1, 0.04, 0.04, 0.04, force);
+                float sz = (float) Math.max(0.65, maxSize * ratio);
+                Color c = idx <= 1 ? tail : head;
+                if (force) spawnDustTo(viewers, p, c, sz, 1, 0.04, 0.04, 0.04, true);
+                else spawnDust(w, p, c, sz, 1, 0.04, 0.04, 0.04);
             }
             if (idx == 0 && tick % 2 == 0) {
-                if (force) spawnElementParticleForced(w, p, elem, 1, 0.08, 0.08, 0.08, 0.01);
+                if (force) spawnElementParticleForcedTo(viewers, p, elem, 1, 0.08, 0.08, 0.08, 0.01);
                 else profile.spawnElementParticle(w, p, elem, 1, 0.08, 0.08, 0.08, 0.01);
             }
             idx++;
@@ -124,16 +185,18 @@ public class DragonVfxRenderer {
 
     public void spawnDust(World w, Location loc, Color color, float size, int count,
                           double ox, double oy, double oz, boolean force) {
-        w.spawnParticle(Particle.DUST, loc, count, ox, oy, oz, 0.0, new Particle.DustOptions(color, size), force);
+        if (!force) {
+            spawnDust(w, loc, color, size, count, ox, oy, oz);
+            return;
+        }
+        List<Player> viewers = collectNearbyPlayers(w, loc, RIFT_VIEW_DIST_SQ);
+        spawnDustTo(viewers, loc, color, size, count, ox, oy, oz, true);
     }
 
     public void spawnElementParticleForced(World w, Location loc, DragonElement elem, int count,
                                            double ox, double oy, double oz, double speed) {
-        if (elem.particle == Particle.DUST && elem.dustOptions != null) {
-            w.spawnParticle(Particle.DUST, loc, count, ox, oy, oz, 0.0, elem.dustOptions, true);
-        } else {
-            w.spawnParticle(elem.particle, loc, count, ox, oy, oz, speed, null, true);
-        }
+        List<Player> viewers = collectNearbyPlayers(w, loc, RIFT_VIEW_DIST_SQ);
+        spawnElementParticleForcedTo(viewers, loc, elem, count, ox, oy, oz, speed);
     }
 
     public void spawnAmbientMote(World w, Location loc, DragonElement elem, int count, double spread, double speed) {
@@ -161,6 +224,26 @@ public class DragonVfxRenderer {
     public void spawnHeavyImpact(World world, Location center, DragonElement elem, double scale, boolean mini, boolean playDefaultSfx) {
         Color mainCol = DragonConfig.primaryColor(elem);
         Color secCol = DragonConfig.secondaryColor(elem);
+
+        if (mini) {
+//            // Chung ô 32x32 block: nhiều Summoner bu chung 1 Boss tự chia 1 trần hạt duy nhất
+//            if (!MINI_IMPACT_VFX_THROTTLE.tryAcquire(center)) {
+//                return;
+//            }
+//
+//            double s = Math.min(0.75, scale);
+//            spawnDust(world, center.clone().add(0, 0.45, 0), secCol, 0.95f, 1, 0.25 * s, 0.18, 0.25 * s);
+//            spawnDust(world, center.clone().add(0, 0.65, 0), mainCol, 1.15f, 2, 0.35 * s, 0.22, 0.35 * s);
+//            world.spawnParticle(Particle.CRIT, center.clone().add(0, 0.5, 0), 2, 0.25 * s, 0.25 * s, 0.25 * s, 0.18);
+//            world.spawnParticle(Particle.END_ROD, center.clone().add(0, 0.45, 0), 1, 0.18 * s, 0.25 * s, 0.18 * s, 0.08);
+//            profile.spawnElementParticle(world, center.clone().add(0, 0.4, 0), elem, 2, 0.35 * s, 0.25 * s, 0.35 * s, 0.05);
+//
+//            if (playDefaultSfx) {
+//                playElementImpactSound(world, center, elem, true, false);
+//            }
+            return;
+        }
+
         Material fallback = switch (DragonConfig.resolveKind(elem)) {
             case FIRE -> Material.MAGMA_BLOCK;
             case ICE -> Material.PACKED_ICE;
@@ -170,55 +253,59 @@ public class DragonVfxRenderer {
             case WIND -> Material.STONE;
         };
         BlockData data = getGroundBlockData(world, center, fallback);
-        world.spawnParticle(Particle.BLOCK, center.clone().add(0, 0.2, 0), (int) ((mini ? 10 : 20) * scale), 0.55 * scale, 0.25, 0.55 * scale, 0.22, data);
+        world.spawnParticle(Particle.BLOCK, center.clone().add(0, 0.2, 0), (int) (20 * scale), 0.55 * scale, 0.25, 0.55 * scale, 0.22, data);
         world.spawnParticle(Particle.CRIT, center.clone().add(0, 0.5, 0), (int) (14 * scale), 0.45 * scale, 0.45 * scale, 0.45 * scale, 0.35);
         world.spawnParticle(Particle.END_ROD, center.clone().add(0, 0.4, 0), (int) (8 * scale), 0.35 * scale, 0.6 * scale, 0.35 * scale, 0.16);
         spawnDust(world, center.clone().add(0, 0.45, 0), secCol, (float) (2.1 * Math.min(1.4, scale)), 5, 0.5 * scale, 0.3, 0.5 * scale);
         spawnDust(world, center.clone().add(0, 0.75, 0), mainCol, (float) (2.5 * Math.min(1.4, scale)), 4, 0.8 * scale, 0.45, 0.8 * scale);
-        profile.spawnElementParticle(world, center.clone().add(0, 0.4, 0), elem, mini ? 8 : 16, 0.8 * scale, 0.5 * scale, 0.8 * scale, 0.12);
+        profile.spawnElementParticle(world, center.clone().add(0, 0.4, 0), elem, 16, 0.8 * scale, 0.5 * scale, 0.8 * scale, 0.12);
 
         if (playDefaultSfx) {
-            world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, mini ? 0.55f : 0.95f, 0.78f);
-            world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_CRIT, mini ? 0.6f : 1.0f, 1.3f);
-            world.playSound(center, elem.sound, mini ? 0.45f : 0.85f, 1.15f);
+            world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.95f, 0.78f);
+            world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.3f);
+            world.playSound(center, elem.sound, 0.85f, 1.15f);
         }
     }
 
     /** Âm thanh va chạm riêng theo từng hệ (không chèn EXPLODE / ATTACK_CRIT). */
     public void playElementImpactSound(World w, Location loc, DragonElement elem, boolean mini, boolean isBeam) {
-        float v = (mini ? 0.45f : 0.78f) * (isBeam ? 1.1f : 1.0f);
+        //if (mini && !MINI_IMPACT_SFX_THROTTLE.tryAcquire(loc)) return;
+
+        float v = (mini ? 0.24f : 0.78f) * (isBeam ? 1.1f : 1.0f);
         float jitter = rng.nextFloat() * 0.14f;
         switch (DragonConfig.resolveKind(elem)) {
             case FIRE -> {
                 w.playSound(loc, Sound.ITEM_FIRECHARGE_USE, v * 0.9f, 0.88f + jitter);
-                w.playSound(loc, Sound.ENTITY_BLAZE_SHOOT, v * 0.55f, 1.15f + jitter);
+                if (!mini) w.playSound(loc, Sound.ENTITY_BLAZE_SHOOT, v * 0.55f, 1.15f + jitter);
             }
             case ICE -> {
                 w.playSound(loc, Sound.BLOCK_AMETHYST_CLUSTER_BREAK, v * 0.85f, 1.25f + jitter);
-                w.playSound(loc, Sound.BLOCK_POWDER_SNOW_BREAK, v * 0.8f, 0.95f + jitter);
+                if (!mini) w.playSound(loc, Sound.BLOCK_POWDER_SNOW_BREAK, v * 0.8f, 0.95f + jitter);
             }
             case WIND -> {
                 w.playSound(loc, Sound.ENTITY_BREEZE_WIND_BURST, v * 0.85f, 1.08f + jitter);
-                w.playSound(loc, Sound.ENTITY_BREEZE_SHOOT, v * 0.5f, 1.2f + jitter);
+                if (!mini) w.playSound(loc, Sound.ENTITY_BREEZE_SHOOT, v * 0.5f, 1.2f + jitter);
             }
             case EARTH -> {
                 w.playSound(loc, Sound.BLOCK_DEEPSLATE_BREAK, v * 0.95f, 0.72f + jitter);
-                w.playSound(loc, Sound.BLOCK_BASALT_BREAK, v * 0.7f, 0.85f + jitter);
+                if (!mini) w.playSound(loc, Sound.BLOCK_BASALT_BREAK, v * 0.7f, 0.85f + jitter);
             }
             case SPIRIT -> {
                 w.playSound(loc, Sound.PARTICLE_SOUL_ESCAPE, v, 0.82f + jitter);
-                w.playSound(loc, Sound.BLOCK_SOUL_SAND_BREAK, v * 0.65f, 0.9f + jitter);
+                if (!mini) w.playSound(loc, Sound.BLOCK_SOUL_SAND_BREAK, v * 0.65f, 0.9f + jitter);
             }
             case LIGHT -> {
                 w.playSound(loc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, v * 0.9f, 1.35f + jitter);
-                w.playSound(loc, Sound.BLOCK_ENCHANTMENT_TABLE_USE, v * 0.6f, 1.25f + jitter);
+                if (!mini) w.playSound(loc, Sound.BLOCK_ENCHANTMENT_TABLE_USE, v * 0.6f, 1.25f + jitter);
             }
         }
     }
 
     /** Tiếng nền rất nhẹ khi bãi lầy DoT nhấp sát thương (gọi thưa 1 lần/giây). */
     public void playElementPoolTickSound(World w, Location loc, DragonElement elem, boolean mini) {
-        float v = mini ? 0.16f : 0.28f;
+        //if (mini && !MINI_POOL_SFX_THROTTLE.tryAcquire(loc)) return;
+
+        float v = mini ? 0.09f : 0.28f;
         float jitter = rng.nextFloat() * 0.12f;
         Sound s = switch (DragonConfig.resolveKind(elem)) {
             case FIRE -> Sound.BLOCK_CAMPFIRE_CRACKLE;
@@ -251,7 +338,7 @@ public class DragonVfxRenderer {
             if (i % 2 == 0) spawnDust(w, p, color, size, 1, 0.05, 0.05, 0.05);
             else w.spawnParticle(Particle.END_ROD, p, 1, 0, 0, 0, 0.08);
         }
-        profile.spawnElementParticle(w, center, elem, 24, radius * 0.45, radius * 0.45, radius * 0.45, 0.12);
+        profile.spawnElementParticle(w, center, elem, (points <= 10 ? 6 : 24), radius * 0.45, radius * 0.45, radius * 0.45, 0.12);
     }
 
     public void spawnTelegraphSpiral(World w, Location center, double radius, DragonElement elem, int tick) {
@@ -342,7 +429,7 @@ public class DragonVfxRenderer {
         );
 
         final int segs = 15;
-        final double mid = (segs - 1) * 0.5; // 7.0
+        final double mid = (segs - 1) * 0.5;
         final float[] leftShape = new float[segs];
         final float[] rightShape = new float[segs];
         for (int i = 0; i < segs; i++) {
@@ -373,7 +460,6 @@ public class DragonVfxRenderer {
             tendrilPhase[k] = rng.nextDouble() * Math.PI * 2.0;
         }
 
-        // 8 mảnh vỡ ẩn tại tâm (scale 0), chỉ bung ra khi vết rách lan tới đúng hàng của nó
         Material accentMat = switch (DragonConfig.resolveKind(elem)) {
             case FIRE -> Material.MAGMA_BLOCK;
             case ICE -> Material.BLUE_ICE;
@@ -445,7 +531,9 @@ public class DragonVfxRenderer {
                     return;
                 }
 
-                final int openEnd = DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS; // 16
+                List<Player> viewers = collectNearbyPlayers(w, fCenter, RIFT_VIEW_DIST_SQ);
+
+                final int openEnd = DragonConfig.ARRIVAL_RIFT_PREOPEN_TICKS;
                 final int closeStart = lifeTicks - 14;
                 final boolean closing = age > closeStart;
 
@@ -454,15 +542,13 @@ public class DragonVfxRenderer {
                 double tendrilSpread;
 
                 if (age <= 4) {
-                    // Tụ năng lượng tại tâm
                     double p = age / 4.0;
                     reachFrac = 0.08 + 0.14 * p;
                     widthScale = 0.08 + 0.08 * p;
                     tendrilSpread = 0.0;
-                    w.spawnParticle(Particle.REVERSE_PORTAL, fCenter, 6, 0.35, 0.35, 0.35, 0.18, null, true);
-                    w.spawnParticle(Particle.END_ROD, fCenter, 3, 0.18, 0.22, 0.18, 0.06, null, true);
+                    spawnParticleTo(viewers, Particle.REVERSE_PORTAL, fCenter, 6, 0.35, 0.35, 0.35, 0.18, null, true);
+                    spawnParticleTo(viewers, Particle.END_ROD, fCenter, 3, 0.18, 0.22, 0.18, 0.06, null, true);
                 } else if (age <= 12) {
-                    // Xé dọc từ tâm lan mạnh lên đỉnh và xuống đáy
                     double p = (age - 4) / 8.0;
                     double easeOut = 1.0 - Math.pow(1.0 - p, 2.0);
                     double smooth = p * p * (3.0 - 2.0 * p);
@@ -470,7 +556,6 @@ public class DragonVfxRenderer {
                     widthScale = 0.16 + 0.54 * smooth;
                     tendrilSpread = (age > 10) ? (age - 10) / 10.0 : 0.0;
                 } else if (age <= openEnd) {
-                    // Bung hết bề ngang răng cưa + phóng sóng ngang
                     double p = (age - 12) / (double) Math.max(1, openEnd - 12);
                     double smooth = p * p * (3.0 - 2.0 * p);
                     reachFrac = 1.0;
@@ -481,111 +566,111 @@ public class DragonVfxRenderer {
                     widthScale = 1.0 + 0.06 * Math.sin(age * 0.55);
                     tendrilSpread = Math.min(1.0, (age - 10) / 10.0);
                 } else {
-                    // Thu gọn ngược về tâm
                     double cp = Math.min(1.0, (age - closeStart) / 14.0);
                     reachFrac = Math.max(0.06, 1.0 - 0.94 * (cp * cp));
                     widthScale = Math.max(0.04, 1.0 - 0.96 * cp);
                     tendrilSpread = Math.max(0.0, 1.0 - cp * 1.3);
                 }
 
-                // 1. Viền răng cưa vẽ lan từ tâm ra 2 đầu (kẹp nhọn hai mũi xé)
-                for (int i = 0; i < segs - 1; i++) {
-                    double d0 = Math.abs(i - mid) / mid;
-                    double d1 = Math.abs((i + 1) - mid) / mid;
-                    if (Math.min(d0, d1) > reachFrac) continue;
+                if (!viewers.isEmpty()) {
+                    // 1. Viền răng cưa
+                    for (int i = 0; i < segs - 1; i++) {
+                        double d0 = Math.abs(i - mid) / mid;
+                        double d1 = Math.abs((i + 1) - mid) / mid;
+                        if (Math.min(d0, d1) > reachFrac) continue;
 
-                    double clamped0 = Math.min(d0, reachFrac);
-                    double clamped1 = Math.min(d1, reachFrac);
-                    double sign0 = (i < mid) ? -1.0 : (i > mid ? 1.0 : 0.0);
-                    double sign1 = ((i + 1) < mid) ? -1.0 : ((i + 1) > mid ? 1.0 : 0.0);
-                    double y0 = sign0 * clamped0 * halfH;
-                    double y1 = sign1 * clamped1 * halfH;
-                    double tip0 = (d0 > reachFrac) ? 0.0 : 1.0;
-                    double tip1 = (d1 > reachFrac) ? 0.0 : 1.0;
+                        double clamped0 = Math.min(d0, reachFrac);
+                        double clamped1 = Math.min(d1, reachFrac);
+                        double sign0 = (i < mid) ? -1.0 : (i > mid ? 1.0 : 0.0);
+                        double sign1 = ((i + 1) < mid) ? -1.0 : ((i + 1) > mid ? 1.0 : 0.0);
+                        double y0 = sign0 * clamped0 * halfH;
+                        double y1 = sign1 * clamped1 * halfH;
+                        double tip0 = (d0 > reachFrac) ? 0.0 : 1.0;
+                        double tip1 = (d1 > reachFrac) ? 0.0 : 1.0;
 
-                    for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
-                        float[] arr = (sideIdx == 0) ? leftShape : rightShape;
-                        double x0 = arr[i] * halfW * widthScale * tip0;
-                        double x1 = arr[i + 1] * halfW * widthScale * tip1;
-                        for (int s = 0; s < 2; s++) {
-                            double f = s * 0.5;
-                            double x = x0 + (x1 - x0) * f + (rng.nextDouble() - 0.5) * 0.14;
-                            double y = y0 + (y1 - y0) * f;
-                            Location pt = fCenter.clone()
-                                    .add(fRight.clone().multiply(x))
-                                    .add(fNormal.clone().multiply((rng.nextDouble() - 0.5) * 0.18))
-                                    .add(0, y, 0);
-                            spawnDust(w, pt, (i + s) % 3 == 0 ? mainCol : secCol,
-                                    (float) (1.75 + 0.55 * widthScale), 1, 0.05, 0.05, 0.05, true);
-                        }
-                    }
-                    if (i % 3 == 0 && d0 <= reachFrac) {
-                        Location eL = fCenter.clone().add(fRight.clone().multiply(leftShape[i] * halfW * widthScale)).add(0, y0, 0);
-                        Location eR = fCenter.clone().add(fRight.clone().multiply(rightShape[i] * halfW * widthScale)).add(0, y0, 0);
-                        w.spawnParticle(Particle.END_ROD, eL, 1, 0.06, 0.06, 0.06, 0.01, null, true);
-                        w.spawnParticle(Particle.END_ROD, eR, 1, 0.06, 0.06, 0.06, 0.01, null, true);
-                    }
-                }
-
-                // Tia sáng ở hai mũi vết xé khi đang lan dọc
-                if (age <= 12 && !closing) {
-                    Location tipUp = fCenter.clone().add(0, reachFrac * halfH, 0);
-                    Location tipDn = fCenter.clone().add(0, -reachFrac * halfH, 0);
-                    w.spawnParticle(Particle.END_ROD, tipUp, 2, 0.12, 0.12, 0.12, 0.05, null, true);
-                    w.spawnParticle(Particle.END_ROD, tipDn, 2, 0.12, 0.12, 0.12, 0.05, null, true);
-                }
-
-                // 2. Lõi tối chiều sâu chỉ điền trong phạm vi vết xé đã mở
-                int spanRows = Math.max(0, (int) Math.floor(reachFrac * mid));
-                int minRow = Math.max(1, (int) mid - spanRows);
-                int maxRow = Math.min(segs - 2, (int) mid + spanRows);
-                int coreDots = (widthScale < 0.35) ? 5 : 14;
-                for (int c = 0; c < coreDots; c++) {
-                    int row = minRow + rng.nextInt(Math.max(1, maxRow - minRow + 1));
-                    double y = ((row / (double) (segs - 1)) * 2.0 - 1.0) * halfH;
-                    double minX = leftShape[row] * halfW * widthScale * 0.85;
-                    double maxX = rightShape[row] * halfW * widthScale * 0.85;
-                    double x = minX + rng.nextDouble() * Math.max(0.05, maxX - minX);
-                    Location pt = fCenter.clone().add(fRight.clone().multiply(x)).add(0, y, 0);
-                    spawnDust(w, pt, coreCol, (float) (2.1 + 0.7 * widthScale), 1, 0.14, 0.22, 0.14, true);
-                    if (c % 5 == 0) {
-                        w.spawnParticle(Particle.PORTAL, pt, 1, 0.2, 0.2, 0.2, 0.25, null, true);
-                    }
-                }
-
-                // 3. Các dải sóng năng lượng ngang phóng dần từ mép răng cưa ra ngoài
-                if (tendrilSpread > 0.05) {
-                    for (int rIdx = 0; rIdx < tendrilRows.length; rIdx++) {
-                        int row = tendrilRows[rIdx];
-                        if ((Math.abs(row - mid) / mid) > reachFrac) continue;
-                        double baseY = ((row / (double) (segs - 1)) * 2.0 - 1.0) * halfH;
                         for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
-                            double sideSign = (sideIdx == 0) ? -1.0 : 1.0;
-                            double edgeX = (sideIdx == 0 ? leftShape[row] : rightShape[row]) * halfW * widthScale;
-                            int tKey = rIdx * 2 + sideIdx;
-                            double len = tendrilLen[tKey] * tendrilSpread;
-                            double phase = tendrilPhase[tKey];
-                            for (int st = 1; st <= 4; st++) {
-                                double frac = st / 4.0;
-                                double dist = frac * len;
-                                double waveY = Math.sin(frac * Math.PI * 2.8 - age * 0.46 + phase) * (0.42 + 0.55 * frac);
-                                Location tp = fCenter.clone()
-                                        .add(fRight.clone().multiply(edgeX + sideSign * dist))
-                                        .add(0, baseY + waveY, 0);
-                                spawnDust(w, tp, st <= 2 ? secCol : mainCol,
-                                        (float) (1.45 - frac * 0.45), 1, 0.06, 0.06, 0.06, true);
+                            float[] arr = (sideIdx == 0) ? leftShape : rightShape;
+                            double x0 = arr[i] * halfW * widthScale * tip0;
+                            double x1 = arr[i + 1] * halfW * widthScale * tip1;
+                            for (int s = 0; s < 2; s++) {
+                                double f = s * 0.5;
+                                double x = x0 + (x1 - x0) * f + (rng.nextDouble() - 0.5) * 0.14;
+                                double y = y0 + (y1 - y0) * f;
+                                Location pt = fCenter.clone()
+                                        .add(fRight.clone().multiply(x))
+                                        .add(fNormal.clone().multiply((rng.nextDouble() - 0.5) * 0.18))
+                                        .add(0, y, 0);
+                                spawnDustTo(viewers, pt, (i + s) % 3 == 0 ? mainCol : secCol,
+                                        (float) (1.75 + 0.55 * widthScale), 1, 0.05, 0.05, 0.05, true);
                             }
-                            if (tendrilSpread > 0.4 && (age + rIdx * 2 + sideIdx) % 6 == 0) {
-                                Location smokeLoc = fCenter.clone()
-                                        .add(fRight.clone().multiply(edgeX + sideSign * (1.4 * tendrilSpread)))
-                                        .add(0, baseY, 0);
-                                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, smokeLoc, 1, 0.35, 0.35, 0.35, 0.015, null, true);
+                        }
+                        if (i % 3 == 0 && d0 <= reachFrac) {
+                            Location eL = fCenter.clone().add(fRight.clone().multiply(leftShape[i] * halfW * widthScale)).add(0, y0, 0);
+                            Location eR = fCenter.clone().add(fRight.clone().multiply(rightShape[i] * halfW * widthScale)).add(0, y0, 0);
+                            spawnParticleTo(viewers, Particle.END_ROD, eL, 1, 0.06, 0.06, 0.06, 0.01, null, true);
+                            spawnParticleTo(viewers, Particle.END_ROD, eR, 1, 0.06, 0.06, 0.06, 0.01, null, true);
+                        }
+                    }
+
+                    if (age <= 12 && !closing) {
+                        Location tipUp = fCenter.clone().add(0, reachFrac * halfH, 0);
+                        Location tipDn = fCenter.clone().add(0, -reachFrac * halfH, 0);
+                        spawnParticleTo(viewers, Particle.END_ROD, tipUp, 2, 0.12, 0.12, 0.12, 0.05, null, true);
+                        spawnParticleTo(viewers, Particle.END_ROD, tipDn, 2, 0.12, 0.12, 0.12, 0.05, null, true);
+                    }
+
+                    // 2. Lõi tối chiều sâu
+                    int spanRows = Math.max(0, (int) Math.floor(reachFrac * mid));
+                    int minRow = Math.max(1, (int) mid - spanRows);
+                    int maxRow = Math.min(segs - 2, (int) mid + spanRows);
+                    int coreDots = (widthScale < 0.35) ? 5 : 14;
+                    for (int c = 0; c < coreDots; c++) {
+                        int row = minRow + rng.nextInt(Math.max(1, maxRow - minRow + 1));
+                        double y = ((row / (double) (segs - 1)) * 2.0 - 1.0) * halfH;
+                        double minX = leftShape[row] * halfW * widthScale * 0.85;
+                        double maxX = rightShape[row] * halfW * widthScale * 0.85;
+                        double x = minX + rng.nextDouble() * Math.max(0.05, maxX - minX);
+                        Location pt = fCenter.clone().add(fRight.clone().multiply(x)).add(0, y, 0);
+                        spawnDustTo(viewers, pt, coreCol, (float) (2.1 + 0.7 * widthScale), 1, 0.14, 0.22, 0.14, true);
+                        if (c % 5 == 0) {
+                            spawnParticleTo(viewers, Particle.PORTAL, pt, 1, 0.2, 0.2, 0.2, 0.25, null, true);
+                        }
+                    }
+
+                    // 3. Sóng năng lượng ngang
+                    if (tendrilSpread > 0.05) {
+                        for (int rIdx = 0; rIdx < tendrilRows.length; rIdx++) {
+                            int row = tendrilRows[rIdx];
+                            if ((Math.abs(row - mid) / mid) > reachFrac) continue;
+                            double baseY = ((row / (double) (segs - 1)) * 2.0 - 1.0) * halfH;
+                            for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
+                                double sideSign = (sideIdx == 0) ? -1.0 : 1.0;
+                                double edgeX = (sideIdx == 0 ? leftShape[row] : rightShape[row]) * halfW * widthScale;
+                                int tKey = rIdx * 2 + sideIdx;
+                                double len = tendrilLen[tKey] * tendrilSpread;
+                                double phase = tendrilPhase[tKey];
+                                for (int st = 1; st <= 4; st++) {
+                                    double frac = st / 4.0;
+                                    double dist = frac * len;
+                                    double waveY = Math.sin(frac * Math.PI * 2.8 - age * 0.46 + phase) * (0.42 + 0.55 * frac);
+                                    Location tp = fCenter.clone()
+                                            .add(fRight.clone().multiply(edgeX + sideSign * dist))
+                                            .add(0, baseY + waveY, 0);
+                                    spawnDustTo(viewers, tp, st <= 2 ? secCol : mainCol,
+                                            (float) (1.45 - frac * 0.45), 1, 0.06, 0.06, 0.06, true);
+                                }
+                                if (tendrilSpread > 0.4 && (age + rIdx * 2 + sideIdx) % 6 == 0) {
+                                    Location smokeLoc = fCenter.clone()
+                                            .add(fRight.clone().multiply(edgeX + sideSign * (1.4 * tendrilSpread)))
+                                            .add(0, baseY, 0);
+                                    spawnParticleTo(viewers, Particle.CAMPFIRE_COSY_SMOKE, smokeLoc, 1, 0.35, 0.35, 0.35, 0.015, null, true);
+                                }
                             }
                         }
                     }
                 }
 
-                // 4. Mảnh vỡ bung ra khi vết rách quét tới độ cao của nó & thu về tâm khi đóng
+                // 4. Mảnh vỡ BlockDisplay (luôn cập nhật vị trí dù tạm thời không có người gần)
                 for (int i = 0; i < shardCount; i++) {
                     BlockDisplay bd = shards.get(i);
                     if (bd == null || !bd.isValid()) continue;
@@ -628,7 +713,7 @@ public class DragonVfxRenderer {
 
                 age += 2;
                 if (age > lifeTicks) {
-                    w.spawnParticle(Particle.REVERSE_PORTAL, fCenter, 22, 1.0, 1.8, 1.0, 0.16, null, true);
+                    spawnParticleTo(viewers, Particle.REVERSE_PORTAL, fCenter, 22, 1.0, 1.8, 1.0, 0.16, null, true);
                     removeShards();
                     cancel();
                 }
@@ -638,12 +723,15 @@ public class DragonVfxRenderer {
 
     /** Chớp sáng lúc đầu rồng phá vỡ mặt khe nứt. */
     public void spawnRiftBreachFlash(World w, Location riftCenter, DragonElement elem) {
+        List<Player> viewers = collectNearbyPlayers(w, riftCenter, RIFT_VIEW_DIST_SQ);
+        if (viewers.isEmpty()) return;
+
         Color mainCol = DragonConfig.primaryColor(elem);
         Color secCol = DragonConfig.secondaryColor(elem);
-        w.spawnParticle(Particle.END_ROD, riftCenter, 22, 1.8, 3.2, 1.8, 0.18, null, true);
-        spawnDust(w, riftCenter, secCol, 2.6f, 16, 2.2, 3.2, 2.2, true);
-        spawnDust(w, riftCenter, mainCol, 2.4f, 16, 2.6, 3.6, 2.6, true);
-        spawnElementParticleForced(w, riftCenter, elem, 24, 2.0, 2.8, 2.0, 0.16);
+        spawnParticleTo(viewers, Particle.END_ROD, riftCenter, 22, 1.8, 3.2, 1.8, 0.18, null, true);
+        spawnDustTo(viewers, riftCenter, secCol, 2.6f, 16, 2.2, 3.2, 2.2, true);
+        spawnDustTo(viewers, riftCenter, mainCol, 2.4f, 16, 2.6, 3.6, 2.6, true);
+        spawnElementParticleForcedTo(viewers, riftCenter, elem, 24, 2.0, 2.8, 2.0, 0.16);
     }
 
     /** Cột sáng mảnh dẫn mắt tại tâm bãi quái/chủ để không cần ngửa cổ vẫn biết chỗ rồng sắp lao qua. */
@@ -660,14 +748,17 @@ public class DragonVfxRenderer {
                     cancel();
                     return;
                 }
-                double baseY = base.getY();
-                for (int i = 0; i <= 10; i++) {
-                    double y = baseY + (topY - baseY) * (i / 10.0);
-                    Location p = new Location(w, base.getX(), y, base.getZ());
-                    spawnDust(w, p, (i % 2 == 0) ? secCol : mainCol, 1.15f, 1, 0.12, 0.15, 0.12, true);
-                    if (i % 5 == 0) w.spawnParticle(Particle.END_ROD, p, 1, 0.08, 0.08, 0.08, 0.01, null, true);
+                List<Player> viewers = collectNearbyPlayers(w, base, RIFT_VIEW_DIST_SQ);
+                if (!viewers.isEmpty()) {
+                    double baseY = base.getY();
+                    for (int i = 0; i <= 10; i++) {
+                        double y = baseY + (topY - baseY) * (i / 10.0);
+                        Location p = new Location(w, base.getX(), y, base.getZ());
+                        spawnDustTo(viewers, p, (i % 2 == 0) ? secCol : mainCol, 1.15f, 1, 0.12, 0.15, 0.12, true);
+                        if (i % 5 == 0) spawnParticleTo(viewers, Particle.END_ROD, p, 1, 0.08, 0.08, 0.08, 0.01, null, true);
+                    }
+                    spawnDustTo(viewers, base.clone().add(0, 0.2, 0), mainCol, 1.3f, 3, 1.6, 0.05, 1.6, true);
                 }
-                spawnDust(w, base.clone().add(0, 0.2, 0), mainCol, 1.3f, 3, 1.6, 0.05, 1.6, true);
                 t += 2;
             }
         }.runTaskTimer(plugin, 0L, 2L));
@@ -697,21 +788,24 @@ public class DragonVfxRenderer {
                     cancel();
                     return;
                 }
-                double p = t / 12.0;
-                double radius = 2.2 + p * 9.5;
-                int pts = 20;
-                for (int i = 0; i < pts; i++) {
-                    double a = (2.0 * Math.PI * i) / pts;
-                    Location pt = new Location(w,
-                            groundCenter.getX() + Math.cos(a) * radius,
-                            groundCenter.getY() + 0.35 + (1.0 - p) * 0.4,
-                            groundCenter.getZ() + Math.sin(a) * radius);
-                    spawnDust(w, pt, (i % 2 == 0) ? mainCol : secCol, (float) Math.max(0.85, 2.1 - p * 1.1), 1, 0.12, 0.12, 0.12, true);
-                    if (t <= 6 && i % 2 == 0) {
-                        w.spawnParticle(Particle.BLOCK, pt, 2, 0.25, 0.2, 0.25, 0.16, blockData, true);
-                    }
-                    if (i % 4 == 0) {
-                        spawnElementParticleForced(w, pt, elem, 1, 0.18, 0.18, 0.18, 0.08);
+                List<Player> viewers = collectNearbyPlayers(w, groundCenter, RIFT_VIEW_DIST_SQ);
+                if (!viewers.isEmpty()) {
+                    double p = t / 12.0;
+                    double radius = 2.2 + p * 9.5;
+                    int pts = 20;
+                    for (int i = 0; i < pts; i++) {
+                        double a = (2.0 * Math.PI * i) / pts;
+                        Location pt = new Location(w,
+                                groundCenter.getX() + Math.cos(a) * radius,
+                                groundCenter.getY() + 0.35 + (1.0 - p) * 0.4,
+                                groundCenter.getZ() + Math.sin(a) * radius);
+                        spawnDustTo(viewers, pt, (i % 2 == 0) ? mainCol : secCol, (float) Math.max(0.85, 2.1 - p * 1.1), 1, 0.12, 0.12, 0.12, true);
+                        if (t <= 6 && i % 2 == 0) {
+                            spawnParticleTo(viewers, Particle.BLOCK, pt, 2, 0.25, 0.2, 0.25, 0.16, blockData, true);
+                        }
+                        if (i % 4 == 0) {
+                            spawnElementParticleForcedTo(viewers, pt, elem, 1, 0.18, 0.18, 0.18, 0.08);
+                        }
                     }
                 }
                 t += 2;
