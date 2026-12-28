@@ -45,10 +45,12 @@ public final class DragonConfig {
     public static final double OUTDOOR_BONUS_MANA_STEP = 200.0;
     public static final int OUTDOOR_BONUS_SECONDS_PER_STEP = 5;
 
-    // Indoor: cứ mỗi 300 Mana -> +1 rồng con & +5s cho toàn bộ rồng (dừng ở trần 10 con)
+    // Indoor: tối đa 6 rồng con (đủ 6 hệ không trùng).
+    // Cứ mỗi 300 Mana -> +1 rồng con & +5s; sau mốc 6/6 -> +10% ST & +5s cho toàn bầy.
     public static final double INDOOR_BONUS_MANA_STEP = 300.0;
     public static final int INDOOR_BONUS_DURATION_SECONDS = 5;
-    public static final int MAX_MINI_DRAGONS = 10;
+    public static final int MAX_MINI_DRAGONS = 6;
+    public static final double INDOOR_OVERCAP_DMG_BONUS = 0.10;
 
     public static final int SKY_CHECK_HEIGHT = 16;
     public static final double CRUISE_HEIGHT = 16.5;
@@ -63,7 +65,7 @@ public final class DragonConfig {
     // Phantom size=0 rộng cánh ~1.8 block -> 0.55 ≈ 1 block
     public static final double MINI_DRAGON_SCALE = 0.55;
 
-    // Rotation ngoài trời: 30s chiến đấu -> 8.6s đổi hệ (3.5s xoắn đỏ -> 3.0s hút xa -> 0.5s nâng orb -> 1.6s mưa beam)
+    // Rotation ngoài trời: 30s chiến đấu -> 9.3s đổi hệ (3.5s xoắn đỏ -> 3.0s hút xa -> 0.5s nâng orb -> 2.3s mưa beam)
     public static final long SUB_BA_CD_MS = 8_000L;
     public static final int MAX_SUB_BA_PER_ROTATION = 2;
 
