@@ -445,7 +445,7 @@ public class ElementalBurstSkill implements ISkill {
             if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                 LivingEntity target = (LivingEntity) ent;
                 if (target instanceof Player) {
-                    StatusEffectManager.applyAbsoluteRoot((Player) target, stunTicks); // Vẫn dùng Root tuyệt đối (Jumping disable) cho Player
+                    StatusEffectManager.applyResistableRoot(target, stunTicks); // Vẫn khóa nhảy (JUMP_BOOST 250) cho Player
                 } else {
                     // Trói 100% tốc chạy quái
                     StatusEffectManager.applySlow(target, stunTicks, 1.0, 10);
