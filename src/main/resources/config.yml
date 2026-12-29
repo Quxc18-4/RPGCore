@@ -1,0 +1,33 @@
+config-version: 2
+
+shield-penalty:
+  mode: BONUS
+  curve: SMOOTH
+  zero-threshold: 300.0
+  min-speed-floor: -100.0
+
+attack-speed:
+  unarmed-base: 1.80
+  min-speed: 0.45
+  max-speed: 4.00
+  enforce-mode: HYBRID
+  full-charge-threshold: 0.95
+  min-charge-to-hit: 0.50
+  # Lũy thừa phạt spam: 1.5 -> 50% sạc gây ~35.4% ST, 75% -> ~65.0%, >= 95% -> 100% + Crit
+  partial-charge-exponent: 1.5
+  mining-fatigue-penalty-per-level: 10.0
+  reset-target-no-damage-ticks: true
+  weapon-overrides: {}
+
+defense:
+  # K = k-base + victimLevel * k-per-level (chỉ áp cho Player; quái giữ K = 100)
+  k-base: 100.0
+  k-per-level: 40.0
+
+combat:
+  hurt-anim-cooldown-ms: 500
+  player-kb-cooldown-ms: 600
+
+pvp:
+  # Hệ số sát thương trong Đấu trường /duel (0.35 = giữ 35% sát thương, giảm 65%)
+  duel-damage-multiplier: 0.35

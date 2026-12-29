@@ -1,15 +1,20 @@
 package vn.minecraft.rPGCore.playercommunication.listeners;
 
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.metadata.MetadataValue;
 import vn.minecraft.rPGCore.RPGCore;
+import vn.minecraft.rPGCore.playercommunication.managers.DuelManager;
 
+import java.util.List;
 import java.util.UUID;
 
 public class DuelListener implements Listener {
@@ -19,28 +24,50 @@ public class DuelListener implements Listener {
         this.plugin = plugin;
     }
 
+    private Player resolveAttackerPlayer(Entity damager) {
+        if (damager instanceof Player p) {
+            return p;
+        }
+        if (damager instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+            return p;
+        }
+        if (damager != null && damager.hasMetadata("Summoner_Pet")) {
+            List<MetadataValue> meta = damager.getMetadata("Summoner_Pet");
+            if (meta != null && !meta.isEmpty()) {
+                try {
+                    return Bukkit.getPlayer(UUID.fromString(meta.get(0).asString()));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
     // ==========================================
     // CAN THIỆP GIẢM SÁT THƯƠNG ĐẤU TRƯỜNG (AN TOÀN)
-    // Dùng HIGH thay vì HIGHEST để các lớp khiên ảo (Absorption)
-    // hoặc các Event quan trọng khác vẫn có thể chạy sau nó nếu cần.
+    // Dùng HIGH để các lớp khiên ảo (Absorption) chạy sau nó.
     // ==========================================
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDuelDamage(EntityDamageByEntityEvent event) {
-        if (event.getEntity() instanceof Player && event.getDamager() instanceof Player) {
-            Player victim = (Player) event.getEntity();
-            Player attacker = (Player) event.getDamager();
+        if (!(event.getEntity() instanceof Player victim)) return;
 
-            // Nếu cả 2 đều đang ở trong trận Duel
-            if (victim.hasMetadata("IN_DUEL") && attacker.hasMetadata("IN_DUEL")) {
+        Player attacker = resolveAttackerPlayer(event.getDamager());
+        if (attacker == null || attacker.equals(victim)) return;
 
-                // Mẹo an toàn: Lấy sát thương hiện tại (đã qua các lớp tính toán trước)
-                // và nhân nó với 0.2 (Tức là trừ đi 80%).
-                // Việc này không hề can thiệp vào các logic của CombatManager
-                // mà chỉ giảm lượng sát thương thô trước khi nó thực sự trừ máu.
-                double currentDamage = event.getDamage();
-                event.setDamage(currentDamage * 0.2);
-            }
+        DuelManager dm = plugin.getDuelManager();
+        if (dm == null || !dm.isInDuel(victim) || !dm.isInDuel(attacker)) return;
+
+        UUID expectedOpponent = dm.getOpponent(victim.getUniqueId());
+        if (expectedOpponent == null || !expectedOpponent.equals(attacker.getUniqueId())) return;
+
+        double duelMult = (plugin.getConfig() != null)
+                ? plugin.getConfig().getDouble("pvp.duel-damage-multiplier", 0.35)
+                : 0.35;
+        if (!Double.isFinite(duelMult) || duelMult < 0.0) {
+            duelMult = 0.35;
         }
+
+        event.setDamage(event.getDamage() * duelMult);
     }
 
     // ==========================================
@@ -49,24 +76,28 @@ public class DuelListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onDuelDeath(PlayerDeathEvent event) {
         Player loser = event.getEntity();
+        DuelManager dm = plugin.getDuelManager();
+        if (dm == null || !dm.isInDuel(loser)) return;
 
-        if (plugin.getDuelManager().isInDuel(loser)) {
-            // Hủy rớt đồ và Không trừ EXP
-            event.setKeepInventory(true);
-            event.setKeepLevel(true);
-            event.getDrops().clear();
-            event.setDroppedExp(0);
-            event.setDeathMessage(null); // Không báo cái chết lên toàn server
+        event.setKeepInventory(true);
+        event.setKeepLevel(true);
+        event.getDrops().clear();
+        event.setDroppedExp(0);
+        event.setDeathMessage(null);
 
-            UUID winnerId = plugin.getDuelManager().getOpponent(loser.getUniqueId());
-            Player winner = Bukkit.getPlayer(winnerId);
+        UUID winnerId = dm.getOpponent(loser.getUniqueId());
 
-            // Ép Hồi Sinh tại chỗ ngay lập tức (Chờ 2 ticks cho an toàn)
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        // Chờ 2 tick để respawn sạch, kiểm tra lại isInDuel tránh race với timeout/quit
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!dm.isInDuel(loser)) return;
+
+            if (loser.isOnline() && loser.isDead()) {
                 loser.spigot().respawn();
-                plugin.getDuelManager().endDuel(loser, winner, false);
-            }, 2L);
-        }
+            }
+            Player winner = (winnerId != null) ? Bukkit.getPlayer(winnerId) : null;
+            boolean winnerOffline = (winner == null || !winner.isOnline());
+            dm.endDuel(loser, winner, winnerOffline);
+        }, 2L);
     }
 
     // ==========================================
@@ -75,15 +106,11 @@ public class DuelListener implements Listener {
     @EventHandler
     public void onDuelQuit(PlayerQuitEvent event) {
         Player quitter = event.getPlayer();
-        if (plugin.getDuelManager().isInDuel(quitter)) {
-            UUID winnerId = plugin.getDuelManager().getOpponent(quitter.getUniqueId());
-            Player winner = Bukkit.getPlayer(winnerId);
+        DuelManager dm = plugin.getDuelManager();
+        if (dm == null || !dm.isInDuel(quitter)) return;
 
-            if (winner != null && winner.isOnline()) {
-                plugin.getDuelManager().endDuel(quitter, winner, true);
-            } else {
-                plugin.getDuelManager().restorePlayerAfterDuel(quitter);
-            }
-        }
+        UUID winnerId = dm.getOpponent(quitter.getUniqueId());
+        Player winner = (winnerId != null) ? Bukkit.getPlayer(winnerId) : null;
+        dm.endDuel(quitter, winner, true);
     }
 }

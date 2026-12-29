@@ -42,7 +42,10 @@ public class SiphonMelody implements IMelody {
                     int i = 0;
                     @Override
                     public void run() {
-                        if (i++ > 10 || enemy.isDead()) { this.cancel(); return; }
+                        if (i++ > 10 || !enemy.isValid() || enemy.isDead() || enemy.getWorld() == null) {
+                            this.cancel();
+                            return;
+                        }
                         enemy.getWorld().spawnParticle(Particle.SOUL, enemy.getLocation().add(0, 1 + (i*0.2), 0), 1, 0.2, 0.2, 0.2, 0.05);
                         enemy.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, enemy.getLocation().add(0, 1, 0), 2, 0.3, 0.3, 0.3, 0.1);
                     }

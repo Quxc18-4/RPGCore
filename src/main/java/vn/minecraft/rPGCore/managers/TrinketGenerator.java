@@ -1,8 +1,15 @@
 package vn.minecraft.rPGCore.managers;
 
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import vn.minecraft.rPGCore.RPGCore;
+import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
+
 import java.util.*;
 
 public class TrinketGenerator {
@@ -109,7 +116,7 @@ public class TrinketGenerator {
 
         // 4. Khởi tạo Material
         Material mat = Material.GOLDEN_AXE;
-        int customModelData = 1001;
+        int customModelData;
         String baseName;
 
         if (type.equalsIgnoreCase("ring")) {
@@ -197,12 +204,13 @@ public class TrinketGenerator {
         lore.add(""); applySetBonusText(lore, lineage); lore.add("");
 
         meta.setUnbreakable(true);
-        meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE, org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
+        meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE, ItemFlag.HIDE_ATTRIBUTES);
 
-        // 7. Chống Stack vĩnh viễn bằng UUID
-        org.bukkit.persistence.PersistentDataContainer data = meta.getPersistentDataContainer();
-        data.set(new org.bukkit.NamespacedKey(vn.minecraft.rPGCore.RPGCore.getInstance(), "trinket_type"), org.bukkit.persistence.PersistentDataType.STRING, type.toLowerCase());
-        data.set(new org.bukkit.NamespacedKey(vn.minecraft.rPGCore.RPGCore.getInstance(), "trinket_uuid"), org.bukkit.persistence.PersistentDataType.STRING, UUID.randomUUID().toString());
+        // 7. Gắn thẻ PDC chuẩn hóa (trinket, không bị nhận nhầm là weapon GOLDEN_AXE) + Chống Stack bằng UUID
+        EquipmentTagUtil.applyNonWeaponTags(meta, "trinket", "all", level);
+        PersistentDataContainer data = meta.getPersistentDataContainer();
+        data.set(new NamespacedKey(RPGCore.getInstance(), "trinket_type"), PersistentDataType.STRING, type.toLowerCase());
+        data.set(new NamespacedKey(RPGCore.getInstance(), "trinket_uuid"), PersistentDataType.STRING, UUID.randomUUID().toString());
 
         meta.setLore(lore);
         item.setItemMeta(meta);
@@ -210,7 +218,9 @@ public class TrinketGenerator {
         return item;
     }
 
-    private static String capitalize(String str) { return str == null || str.isEmpty() ? str : str.substring(0, 1).toUpperCase() + str.substring(1).toLowerCase(); }
+    private static String capitalize(String str) {
+        return str == null || str.isEmpty() ? str : str.substring(0, 1).toUpperCase() + str.substring(1).toLowerCase();
+    }
 
     private static List<String> applyLineageText(List<String> lore, String lineage, double statMulti) {
         List<String> excluded = new ArrayList<>();

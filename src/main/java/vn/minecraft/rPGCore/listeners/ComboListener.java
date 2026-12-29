@@ -86,8 +86,19 @@ public class ComboListener implements Listener {
     }
 
     // ==========================================
-    // 4. DỌN DẸP BỘ NHỚ KHI NGƯỜI CHƠI THOÁT GAME
+    // 4. DỌN DẸP BỘ NHỚ
     // ==========================================
+    private void clearComboState(Player player, UUID uuid) {
+        currentCombos.remove(uuid);
+        BukkitRunnable task = resetTasks.remove(uuid);
+        if (task != null) {
+            task.cancel();
+        }
+        if (player != null && player.hasMetadata("Is_Combo_Casting")) {
+            player.removeMetadata("Is_Combo_Casting", plugin);
+        }
+    }
+
     public void cleanupPlayer(UUID uuid) {
         currentCombos.remove(uuid);
         lastClickTime.remove(uuid);
@@ -123,10 +134,25 @@ public class ComboListener implements Listener {
 
         ItemStack mainItem = player.getInventory().getItemInMainHand();
         String classId = rpgPlayer.getCurrentClass().getId();
+        boolean isCommoner = "commoner".equalsIgnoreCase(classId);
 
-        if (!PlayerListener.isValidWeaponForClass(mainItem, classId)) return;
+        // Commoner: cho mở combo với mọi vũ khí hợp lệ (phục vụ Active Mastery Phase 1).
+        // 8 class chuyên biệt: bắt buộc cầm đúng vũ khí chuyên biệt mới mở combo kỹ năng class.
+        boolean allowedCombo = isCommoner
+                ? PlayerListener.isValidWeaponForClass(mainItem, classId)
+                : PlayerListener.isSpecializedClassWeapon(mainItem, classId);
+
+        if (!allowedCombo) {
+            if (currentCombos.containsKey(uuid) || player.hasMetadata("Is_Combo_Casting")) {
+                clearComboState(player, uuid);
+            }
+            return;
+        }
 
         if (!equipmentListener.canPlayerUse(player, mainItem)) {
+            if (currentCombos.containsKey(uuid) || player.hasMetadata("Is_Combo_Casting")) {
+                clearComboState(player, uuid);
+            }
             return;
         }
 
@@ -172,28 +198,33 @@ public class ComboListener implements Listener {
             if (mappedSkillId != null) {
                 ISkill skill = skillManager.getSkill(mappedSkillId);
                 if (skill != null) {
-                    int level = rpgPlayer.getSkillData().getSkillLevel(mappedSkillId);
+                    if (skill.getRequiredClass() != null && "mastery".equalsIgnoreCase(skill.getRequiredClass())) {
+                        // Độc quyền 100% Commoner theo v3.0 — Phase 1 sẽ nối PlayerMasteryData.effectiveLevel tại đây
+                        if (!isCommoner) {
+                            player.sendActionBar("§c§lKỹ năng Thành Thạo chỉ dành cho Dân Thường!");
+                        } else {
+                            player.sendActionBar("§e[!] Hệ thống Độ Thành Thạo chưa kích hoạt.");
+                        }
+                    } else {
+                        int level = rpgPlayer.getSkillData().getSkillLevel(mappedSkillId);
+                        if (skill.execute(player, rpgPlayer, level)) {
+                            player.sendActionBar("§a§lKích hoạt thành công!");
 
-                    if (skill.execute(player, rpgPlayer, level)) {
-                        player.sendActionBar("§a§l✔ Kích hoạt thành công!");
-
-                        player.setMetadata("Skill_Just_Cast", new FixedMetadataValue(plugin, true));
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                if (player.hasMetadata("Skill_Just_Cast")) player.removeMetadata("Skill_Just_Cast", plugin);
-                            }
-                        }.runTaskLater(plugin, 10L);
+                            player.setMetadata("Skill_Just_Cast", new FixedMetadataValue(plugin, true));
+                            new BukkitRunnable() {
+                                @Override
+                                public void run() {
+                                    if (player.hasMetadata("Skill_Just_Cast")) player.removeMetadata("Skill_Just_Cast", plugin);
+                                }
+                            }.runTaskLater(plugin, 10L);
+                        }
                     }
                 }
             } else {
                 player.sendActionBar("§c§l✖ Sai tổ hợp phím!");
             }
 
-            currentCombos.remove(uuid);
-            resetTasks.remove(uuid);
-            resetTask.cancel();
-            if (player.hasMetadata("Is_Combo_Casting")) player.removeMetadata("Is_Combo_Casting", plugin);
+            clearComboState(player, uuid);
         }
     }
 }

@@ -10,9 +10,13 @@ import vn.minecraft.rPGCore.classes.impl.bard.BardClass;
 import vn.minecraft.rPGCore.classes.impl.mage.MageClass;
 
 import java.io.File;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class ClassManager {
 
@@ -24,7 +28,11 @@ public class ClassManager {
     }
 
     public void loadClasses() {
+        if (!classMap.isEmpty()) {
+            disableAllClasses();
+        }
         classMap.clear();
+
         File file = new File(plugin.getDataFolder(), "classes.yml");
 
         if (!file.exists()) {
@@ -37,12 +45,31 @@ public class ClassManager {
         if (section == null) return;
 
         for (String key : section.getKeys(false)) {
+            String normalizedKey = key.toLowerCase(Locale.ROOT);
             String displayName = section.getString(key + ".display-name", key);
-            Material icon = Material.valueOf(section.getString(key + ".icon", "STONE"));
+
+            String iconName = section.getString(key + ".icon", "STONE");
+            Material icon;
+            try {
+                icon = Material.valueOf(iconName.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException | NullPointerException e) {
+                plugin.getLogger().warning("Icon khong hop le '" + iconName + "' cho class '" + key + "', dung mac dinh STONE.");
+                icon = Material.STONE;
+            }
+
             List<String> desc = section.getStringList(key + ".description");
             double maxHp = section.getDouble(key + ".max-health", 100.0);
             double maxRes = section.getDouble(key + ".max-resource", 100.0);
-            ResourceType resType = ResourceType.valueOf(section.getString(key + ".resource-type", "STAMINA"));
+
+            String resTypeName = section.getString(key + ".resource-type", "STAMINA");
+            ResourceType resType;
+            try {
+                resType = ResourceType.valueOf(resTypeName.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException | NullPointerException e) {
+                plugin.getLogger().warning("ResourceType khong hop le '" + resTypeName + "' cho class '" + key + "', dung mac dinh STAMINA.");
+                resType = ResourceType.STAMINA;
+            }
+
             double regen = section.getDouble(key + ".regen-rate", 1.0);
             boolean enchanted = section.getBoolean(key + ".enchanted", false);
 
@@ -51,7 +78,7 @@ public class ClassManager {
             // ==========================================
             // FACTORY LOGIC: KHỞI TẠO ĐÚNG HỆ PHÁI
             // ==========================================
-            switch (key.toLowerCase()) {
+            switch (normalizedKey) {
                 case "archer":
                     rpgClass = new ArcherClass(key, displayName, icon, desc, maxHp, maxRes, resType, regen, enchanted);
                     break;
@@ -79,9 +106,23 @@ public class ClassManager {
                     break;
             }
 
-            classMap.put(key, rpgClass);
+            classMap.put(normalizedKey, rpgClass);
         }
         plugin.getLogger().info("Đã tải thành công " + classMap.size() + " class bằng Factory!");
+    }
+
+    /** Gọi onDisable() cho toàn bộ các Class đã đăng ký (phủ cả class không có người chơi online). */
+    public void disableAllClasses() {
+        Set<RPGClass> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (RPGClass rpgClass : classMap.values()) {
+            if (rpgClass == null || !visited.add(rpgClass)) continue;
+            try {
+                rpgClass.onDisable();
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Loi khi goi onDisable() cho class '" + rpgClass.getId() + "': " + t.getMessage());
+                t.printStackTrace();
+            }
+        }
     }
 
     public Map<String, RPGClass> getClasses() {
@@ -89,6 +130,7 @@ public class ClassManager {
     }
 
     public RPGClass getClassById(String id) {
-        return classMap.get(id.toLowerCase());
+        if (id == null) return null;
+        return classMap.get(id.toLowerCase(Locale.ROOT));
     }
 }

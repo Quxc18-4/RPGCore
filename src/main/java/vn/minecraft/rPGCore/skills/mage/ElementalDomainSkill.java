@@ -247,7 +247,7 @@ public class ElementalDomainSkill implements ISkill {
     }
 
     private void startChanneling(Player player, RPGPlayer rpgPlayer, int level) {
-        StatusEffectManager.applyAbsoluteRoot(player, 35 * 20);
+        StatusEffectManager.applyForcedRoot(player, 35 * 20);
         player.setMetadata("Mage_Domain_Channeling", new FixedMetadataValue(plugin, true));
         player.setMetadata("Mage_Domain_Phase", new FixedMetadataValue(plugin, 0));
 

@@ -29,6 +29,7 @@ dependencies {
     paperweightDevelopmentBundle("io.papermc.paper:dev-bundle:1.21.11-R0.1-SNAPSHOT")
 
     compileOnly 'io.lumine:Mythic-Dist:5.11.2'
+    compileOnly 'net.dmulloy2:ProtocolLib:5.4.0'
     // Khai báo bộ API gốc của WorldEdit để IDE hết báo lỗi đỏ
     compileOnly 'com.sk89q.worldedit:worldedit-core:7.3.0'
     compileOnly 'com.sk89q.worldedit:worldedit-bukkit:7.3.0'

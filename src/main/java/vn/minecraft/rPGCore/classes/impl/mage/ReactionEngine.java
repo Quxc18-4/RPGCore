@@ -22,26 +22,28 @@ public class ReactionEngine {
     // ==========================================
     // KHỞI TẠO HOOK PHÁ GIÁP "HỖN ĐỘN" VÀO COMBAT MANAGER
     // ==========================================
-    static {
-        CombatManager.registerCombatModifier(new CombatManager.ICombatModifier() {
-            @Override
-            public double getTargetArmorReductionPercentage(LivingEntity target) {
-                if (target.hasMetadata("Chaos_Armor_Shred")) {
-                    java.util.List<org.bukkit.metadata.MetadataValue> meta = target.getMetadata("Chaos_Armor_Shred");
-                    if (!meta.isEmpty() && System.currentTimeMillis() < meta.get(0).asLong()) return 0.20;
-                }
-                return 0.0;
-            }
+    private static final CombatManager.ICombatModifier CHAOS_SHRED_MODIFIER = new CombatManager.ICombatModifier() {
+        @Override
+        public double getTargetArmorReductionPercentage(LivingEntity target) {
+            if (target == null || !target.hasMetadata("Chaos_Armor_Shred")) return 0.0;
+            java.util.List<org.bukkit.metadata.MetadataValue> meta = target.getMetadata("Chaos_Armor_Shred");
+            if (!meta.isEmpty() && System.currentTimeMillis() < meta.get(0).asLong()) return 0.20;
+            return 0.0;
+        }
 
-            @Override
-            public double getTargetMagicResistReductionPercentage(LivingEntity target) {
-                if (target.hasMetadata("Chaos_Magic_Shred")) { // Đã đổi Key
-                    java.util.List<org.bukkit.metadata.MetadataValue> meta = target.getMetadata("Chaos_Magic_Shred");
-                    if (!meta.isEmpty() && System.currentTimeMillis() < meta.get(0).asLong()) return 0.20;
-                }
-                return 0.0;
-            }
-        });
+        @Override
+        public double getTargetMagicResistReductionPercentage(LivingEntity target) {
+            if (target == null || !target.hasMetadata("Chaos_Magic_Shred")) return 0.0;
+            java.util.List<org.bukkit.metadata.MetadataValue> meta = target.getMetadata("Chaos_Magic_Shred");
+            if (!meta.isEmpty() && System.currentTimeMillis() < meta.get(0).asLong()) return 0.20;
+            return 0.0;
+        }
+    };
+
+    static {
+        if (!CombatManager.combatModifiers.contains(CHAOS_SHRED_MODIFIER)) {
+            CombatManager.registerCombatModifier(CHAOS_SHRED_MODIFIER);
+        }
     }
 
     public static class ReactionResult {
@@ -159,7 +161,7 @@ public class ReactionEngine {
             int ticks = 0;
             @Override
             public void run() {
-                if (ticks > 60 || !caster.isOnline()) { // Theo dõi tối đa 3 giây
+                if (ticks > 60 || !caster.isOnline() || (!target.isValid() && !target.isDead())) {
                     this.cancel();
                     return;
                 }
@@ -182,7 +184,8 @@ public class ReactionEngine {
             @Override
             public void run() {
                 // Nếu đạn bay quá 5 giây (100 ticks) hoặc Player offline/chết -> tự hủy
-                if (!targetPlayer.isOnline() || targetPlayer.isDead() || lifespan > 100) {
+                if (!targetPlayer.isOnline() || targetPlayer.isDead() || lifespan > 100
+                        || currentLoc.getWorld() == null || !targetPlayer.getWorld().equals(currentLoc.getWorld())) {
                     this.cancel();
                     return;
                 }
@@ -204,9 +207,10 @@ public class ReactionEngine {
                     }
 
                     // 2. CÔNG THỨC HỒI MÁU MỚI (Cân bằng Early - Late)
-                    double maxHp = targetPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
-                    double healAmount = (maxHp * 0.005) + 200.0; // 0.5% HP Tối đa + 200 máu cứng
-
+                    var maxHpAttr = targetPlayer.getAttribute(Attribute.MAX_HEALTH);
+                    if (maxHpAttr == null) return;
+                    double maxHp = maxHpAttr.getValue();
+                    double healAmount = (maxHp * 0.005) + 200.0;
                     targetPlayer.setHealth(Math.min(maxHp, targetPlayer.getHealth() + healAmount));
                     targetPlayer.getWorld().playSound(targetPlayer.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
                     targetPlayer.getWorld().spawnParticle(Particle.HEART, targetPlayer.getLocation().add(0, 1, 0), 3, 0.5, 0.5, 0.5, 0);
@@ -237,13 +241,19 @@ public class ReactionEngine {
             @Override
             public void run() {
                 // Đốt 4 lần (trong 4s)
-                if (ticks >= 4 || target.isDead() || !target.isValid()) {
-                    this.cancel(); return;
+                if (ticks >= 4 || !caster.isOnline() || target.isDead() || !target.isValid() || target.getWorld() == null) {
+                    this.cancel();
+                    return;
+                }
+                var maxHpAttr = target.getAttribute(Attribute.MAX_HEALTH);
+                if (maxHpAttr == null) {
+                    this.cancel();
+                    return;
                 }
                 target.getWorld().spawnParticle(Particle.LARGE_SMOKE, target.getLocation().add(0, 1, 0), 5, 0.3, 0.5, 0.3, 0);
                 target.getWorld().spawnParticle(Particle.SQUID_INK, target.getLocation().add(0, 1, 0), 5, 0.3, 0.5, 0.3, 0);
 
-                double maxHealth = target.getAttribute(Attribute.MAX_HEALTH).getValue();
+                double maxHealth = maxHpAttr.getValue();
                 double currentHealth = target.getHealth();
                 double missingHealth = maxHealth - currentHealth;
 

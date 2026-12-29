@@ -12,7 +12,6 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
@@ -141,12 +140,15 @@ public final class FrostbiteManager {
     public static boolean isFrozen(LivingEntity target) {
         if (target == null || !target.isValid() || target.isDead()) return false;
         long now = System.currentTimeMillis();
+        long expire = 0L;
         if (target.hasMetadata(META_FROZEN_EXPIRE) && !target.getMetadata(META_FROZEN_EXPIRE).isEmpty()) {
-            long expire = target.getMetadata(META_FROZEN_EXPIRE).get(0).asLong();
-            if (now < expire) return true;
+            expire = target.getMetadata(META_FROZEN_EXPIRE).get(0).asLong();
+        } else {
+            Long mapExpire = frozenExpireMap.get(target.getUniqueId());
+            if (mapExpire != null) expire = mapExpire;
         }
-        Long mapExpire = frozenExpireMap.get(target.getUniqueId());
-        return mapExpire != null && now < mapExpire;
+        if (now >= expire) return false;
+        return target.hasMetadata("Immune_To_CC") || StatusEffectManager.isRooted(target);
     }
 
     public static boolean isImmune(LivingEntity target) {
@@ -180,14 +182,15 @@ public final class FrostbiteManager {
         UUID id = target.getUniqueId();
         long now = System.currentTimeMillis();
 
-        // Bịt cửa sổ ~0.25s khi Đông Cứng vừa hết hạn tự nhiên trước lúc tickAll() kịp chạy
+        // Bịt cửa sổ ~0.25s khi Đông Cứng vừa hết hạn tự nhiên (hoặc Root hết sớm do kháng hiệu ứng)
         Long activeExpire = frozenExpireMap.get(id);
         if (activeExpire == null && target.hasMetadata(META_FROZEN_EXPIRE)
                 && !target.getMetadata(META_FROZEN_EXPIRE).isEmpty()) {
             activeExpire = target.getMetadata(META_FROZEN_EXPIRE).get(0).asLong();
         }
         if (activeExpire != null) {
-            if (now < activeExpire) return false;
+            boolean rootEnded = !target.hasMetadata("Immune_To_CC") && !StatusEffectManager.isRooted(target);
+            if (now < activeExpire && !rootEnded) return false;
             frozenExpireMap.remove(id);
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
             target.setFreezeTicks(0);
@@ -213,35 +216,24 @@ public final class FrostbiteManager {
     private static void triggerFreeze(LivingEntity target, long now) {
         UUID id = target.getUniqueId();
         boolean immuneToCc = target.hasMetadata("Immune_To_CC");
-        double resistance = immuneToCc
-                ? 0.0
-                : StatusEffectManager.getEffectResistance(target, PotionEffectType.SLOWNESS);
 
         frostPoints.remove(id);
         lastFrostTime.remove(id);
 
-        // Kháng hoàn toàn Slow (VD: Set Swift 4) -> không đóng băng để tránh lệch trạng thái isFrozen
-        if (!immuneToCc && resistance >= 100.0) {
-            target.setFreezeTicks(0);
-            return;
-        }
-
-        int finalTicks = immuneToCc
-                ? FROZEN_DURATION_TICKS
-                : (int) (FROZEN_DURATION_TICKS * (1.0 - (Math.max(0.0, resistance) / 100.0)));
-        if (finalTicks <= 0) {
-            target.setFreezeTicks(0);
-            return;
-        }
-
-        long expire = now + (finalTicks * 50L);
-        frozenExpireMap.put(id, expire);
-        target.setMetadata(META_FROZEN_EXPIRE, new FixedMetadataValue(pluginRef, expire));
-
+        // Dùng Root có kháng hiệu ứng thay cho Slow 200% (tách khỏi Set swift 4 và khóa nhảy chuẩn)
         // Boss có Immune_To_CC vẫn nhận dấu ấn Tê Cóng (ăn +40% ST phá băng) nhưng không bị khóa di chuyển
         if (!immuneToCc) {
-            StatusEffectManager.applySlow(target, FROZEN_DURATION_TICKS, 2.0, 10);
+            StatusEffectManager.applyResistableRoot(target, FROZEN_DURATION_TICKS);
+            if (!StatusEffectManager.isRooted(target)) {
+                target.setFreezeTicks(0);
+                return;
+            }
         }
+
+        // Đặt trần 3s; với mục tiêu bị kháng Root, isFrozen()/tickAll()/addFrostbite() tự kết thúc ngay khi Root hết
+        long expire = now + FROZEN_DURATION_MS;
+        frozenExpireMap.put(id, expire);
+        target.setMetadata(META_FROZEN_EXPIRE, new FixedMetadataValue(pluginRef, expire));
 
         int maxFreeze = Math.max(20, target.getMaxFreezeTicks());
         target.setFreezeTicks(maxFreeze - 1);
@@ -270,8 +262,9 @@ public final class FrostbiteManager {
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
         }
 
-        // Gỡ Slow 200% / Slow 10 trước khi hất văng (giữ nguyên nếu đang RPGCore_Rooted)
-        StatusEffectManager.clearSlow(target);
+        if (!target.hasMetadata("Immune_To_CC")) {
+            StatusEffectManager.removeAbsoluteRoot(target);
+        }
         target.setFreezeTicks(0);
         grantImmunity(target, now);
 
@@ -286,7 +279,7 @@ public final class FrostbiteManager {
     }
 
     /**
-     * Thanh tẩy trạng thái Đông Cứng (gỡ kèm Slow băng nếu không bị RPGCore_Rooted).
+     * Thanh tẩy trạng thái Đông Cứng (gỡ kèm Root băng).
      */
     public static void clearFrozenState(LivingEntity target) {
         if (target == null) return;
@@ -297,7 +290,9 @@ public final class FrostbiteManager {
         if (pluginRef != null) {
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
         }
-        StatusEffectManager.clearSlow(target);
+        if (!target.hasMetadata("Immune_To_CC")) {
+            StatusEffectManager.removeAbsoluteRoot(target);
+        }
         target.setFreezeTicks(0);
     }
 
@@ -404,7 +399,7 @@ public final class FrostbiteManager {
             }
         }
 
-        // 2. Xử lý hết hạn Đông Cứng tự nhiên -> cấp miễn nhiễm 12s
+        // 2. Xử lý hết hạn Đông Cứng tự nhiên (hoặc Root kết thúc sớm do kháng hiệu ứng) -> cấp miễn nhiễm 12s
         var frozenIt = frozenExpireMap.entrySet().iterator();
         while (frozenIt.hasNext()) {
             Map.Entry<UUID, Long> entry = frozenIt.next();
@@ -417,7 +412,8 @@ public final class FrostbiteManager {
                 lastFrostTime.remove(id);
                 continue;
             }
-            if (now >= expire) {
+            boolean rootEnded = !target.hasMetadata("Immune_To_CC") && !StatusEffectManager.isRooted(target);
+            if (now >= expire || rootEnded) {
                 frozenIt.remove();
                 if (pluginRef != null) {
                     target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);

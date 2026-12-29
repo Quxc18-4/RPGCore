@@ -19,6 +19,7 @@ import vn.minecraft.rPGCore.classes.impl.bard.tones.ToneType;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -108,7 +109,7 @@ public class SoulLink implements ISkill {
             lore.addAll(Arrays.asList(
                     "",
                     "§6§l[Thức Tỉnh Tiềm Năng - Đồng Âm]",
-                    "§f- Mỗi 10s chọn 1 đồng minh để kết nối (Tối đa 3).",
+                    "§f- Mỗi 15s chọn 1 đồng minh để kết nối (Tối đa 3).",
                     "§f- Nhận §c+10% Sát thương§f và §b+30% Tốc chạy§f."
             ));
         }
@@ -176,7 +177,7 @@ public class SoulLink implements ISkill {
         }
 
         if (level >= 5) {
-            startAllyLinkAura(player, rpgPlayer);
+            startAllyLinkAura(player, rpgPlayer, level);
         }
 
         applyGlobalCooldown(player, rpgPlayer, level);
@@ -214,6 +215,7 @@ public class SoulLink implements ISkill {
             public void run() {
                 // Giới hạn đứt xích giảm còn 15 Block (15^2 = 225.0)
                 if (!player.isOnline() || player.isDead() || target.isDead() || !target.isValid()
+                        || !player.getWorld().equals(target.getWorld())
                         || player.getLocation().distanceSquared(target.getLocation()) > 225.0) {
                     breakLink(true);
                     this.cancel();
@@ -235,8 +237,11 @@ public class SoulLink implements ISkill {
                     double trueDmg = currentHp * (trueDmgPct / 100.0);
 
                     player.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                    CombatManager.applySkillDamage(player, target, trueDmg);
-                    player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                    try {
+                        CombatManager.applySkillDamage(player, target, trueDmg);
+                    } finally {
+                        player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                    }
                 }
             }
 
@@ -266,7 +271,7 @@ public class SoulLink implements ISkill {
                     target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 20, 0.5, 0.5, 0.5, 0.2);
 
                     if (forceBreak && player.isOnline() && !player.isDead()) {
-                        vn.minecraft.rPGCore.managers.StatusEffectManager.applyAbsoluteRoot(target, 20);
+                        StatusEffectManager.applyForcedRoot(target, 20);
                     }
                 }
 
@@ -281,10 +286,13 @@ public class SoulLink implements ISkill {
         }.runTaskTimer(RPGCore.getInstance(), 0L, 1L);
     }
 
-    private void startAllyLinkAura(Player player, RPGPlayer rpgPlayer) {
+    private void startAllyLinkAura(Player player, RPGPlayer rpgPlayer, int level) {
         final String metaAura = "BARD_ALLY_LINK_ACTIVE";
         if (player.hasMetadata(metaAura)) return;
         player.setMetadata(metaAura, new FixedMetadataValue(RPGCore.getInstance(), true));
+
+        final StatusEffectManager.EffectSource allySpeedSource =
+                StatusEffectManager.EffectSource.buff(getId(), level, player);
 
         new BukkitRunnable() {
             int auraTicks = 0;
@@ -320,12 +328,14 @@ public class SoulLink implements ISkill {
                     Player ally = org.bukkit.Bukkit.getPlayer(uuid);
 
                     // Tầm đứt xích đồng minh giảm còn 15 Block (15^2 = 225.0)
-                    if (ally == null || !ally.isOnline() || ally.isDead() || ally.getLocation().distanceSquared(player.getLocation()) > 225.0) {
+                    if (ally == null || !ally.isOnline() || ally.isDead()
+                            || !ally.getWorld().equals(player.getWorld())
+                            || ally.getLocation().distanceSquared(player.getLocation()) > 225.0) {
                         toRemove.add(uuid);
                         if (ally != null && ally.isOnline()) {
                             ally.sendMessage("§8§l[Đồng Âm] §7Đứt liên kết linh hồn đồng minh.");
                             ally.removeMetadata("BARD_ALLY_DMG_BUFF", RPGCore.getInstance());
-                            RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId()).updateMoveSpeed();
+                            StatusEffectManager.clearSpeed(ally, allySpeedSource); // Đã tự gọi refreshMoveSpeed
 
                             ally.getWorld().playSound(ally.getLocation(), Sound.ITEM_WOLF_ARMOR_BREAK, 0.8f, 1.5f);
                             ally.getWorld().spawnParticle(Particle.ENCHANTED_HIT, ally.getLocation().add(0, 1, 0), 10, 0.2, 0.2, 0.2, 0.05);
@@ -336,8 +346,7 @@ public class SoulLink implements ISkill {
                     // Tăng sát thương bằng Meta, Tăng tốc bằng siêu hàm Stats (chuẩn 30%)
                     ally.setMetadata("BARD_ALLY_DMG_BUFF", new FixedMetadataValue(RPGCore.getInstance(), 0.10));
                     if (auraTicks % 30 == 0) {
-                        // Liên tục bồi tốc độ để chống hết hạn
-                        vn.minecraft.rPGCore.managers.StatusEffectManager.applySpeed(ally, 40, 0.30);
+                        StatusEffectManager.applySpeed(ally, allySpeedSource, 40, 0.30);
                     }
 
                     if (auraTicks % 5 == 0) {
@@ -352,7 +361,7 @@ public class SoulLink implements ISkill {
                     Player ally = org.bukkit.Bukkit.getPlayer(uuid);
                     if (ally != null && ally.isOnline()) {
                         ally.removeMetadata("BARD_ALLY_DMG_BUFF", RPGCore.getInstance());
-                        RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId()).updateMoveSpeed();
+                        StatusEffectManager.clearSpeed(ally, allySpeedSource);
                     }
                 }
                 linkedAllies.clear();
@@ -393,7 +402,7 @@ public class SoulLink implements ISkill {
 
             // 2. Bard được Giảm Sát thương từ Quái bị xích (Reduction)
             // Khi Victim là Bard, Attacker là Quái vật đã xích Bard: Dương % -> Giảm Damage
-            if (victim.hasMetadata("BARD_LINK_REDUCTION") && victim.hasMetadata("BARD_LINK_TARGET_UUID")) {
+            if (attacker != null && victim.hasMetadata("BARD_LINK_REDUCTION") && victim.hasMetadata("BARD_LINK_TARGET_UUID")) {
                 String targetId = victim.getMetadata("BARD_LINK_TARGET_UUID").get(0).asString();
                 if (attacker.getUniqueId().toString().equals(targetId)) {
                     modifier += victim.getMetadata("BARD_LINK_REDUCTION").get(0).asDouble();
