@@ -19,6 +19,7 @@ import vn.minecraft.rPGCore.classes.impl.bard.tones.ToneType;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -235,8 +236,11 @@ public class SoulLink implements ISkill {
                     double trueDmg = currentHp * (trueDmgPct / 100.0);
 
                     player.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(RPGCore.getInstance(), true));
-                    CombatManager.applySkillDamage(player, target, trueDmg);
-                    player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                    try {
+                        CombatManager.applySkillDamage(player, target, trueDmg);
+                    } finally {
+                        player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
+                    }
                 }
             }
 
@@ -266,7 +270,7 @@ public class SoulLink implements ISkill {
                     target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 20, 0.5, 0.5, 0.5, 0.2);
 
                     if (forceBreak && player.isOnline() && !player.isDead()) {
-                        vn.minecraft.rPGCore.managers.StatusEffectManager.applyAbsoluteRoot(target, 20);
+                        StatusEffectManager.applyForcedRoot(target, 20);
                     }
                 }
 
@@ -325,7 +329,11 @@ public class SoulLink implements ISkill {
                         if (ally != null && ally.isOnline()) {
                             ally.sendMessage("§8§l[Đồng Âm] §7Đứt liên kết linh hồn đồng minh.");
                             ally.removeMetadata("BARD_ALLY_DMG_BUFF", RPGCore.getInstance());
-                            RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId()).updateMoveSpeed();
+
+                            RPGPlayer allyRpg = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId());
+                            if (allyRpg != null) {
+                                allyRpg.updateMoveSpeed();
+                            }
 
                             ally.getWorld().playSound(ally.getLocation(), Sound.ITEM_WOLF_ARMOR_BREAK, 0.8f, 1.5f);
                             ally.getWorld().spawnParticle(Particle.ENCHANTED_HIT, ally.getLocation().add(0, 1, 0), 10, 0.2, 0.2, 0.2, 0.05);
@@ -352,7 +360,11 @@ public class SoulLink implements ISkill {
                     Player ally = org.bukkit.Bukkit.getPlayer(uuid);
                     if (ally != null && ally.isOnline()) {
                         ally.removeMetadata("BARD_ALLY_DMG_BUFF", RPGCore.getInstance());
-                        RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId()).updateMoveSpeed();
+
+                        RPGPlayer allyRpg = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId());
+                        if (allyRpg != null) {
+                            allyRpg.updateMoveSpeed();
+                        }
                     }
                 }
                 linkedAllies.clear();

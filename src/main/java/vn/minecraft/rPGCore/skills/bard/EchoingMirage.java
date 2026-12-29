@@ -267,7 +267,7 @@ public class EchoingMirage implements ISkill {
     // ==========================================
     private void applyHeadStompStunAndVFX(LivingEntity target) {
         // [TÍCH HỢP]: Khóa cứng mục tiêu trong 2 giây (40 Ticks)[cite: 17]
-        StatusEffectManager.applyAbsoluteRoot(target, 40);
+        StatusEffectManager.applyResistableRoot(target, 40);
 
         // Vẽ Helix Nốt Nhạc bao quanh nạn nhân
         new BukkitRunnable() {
@@ -276,6 +276,7 @@ public class EchoingMirage implements ISkill {
 
             @Override
             public void run() {
+                if (ticks > 0 && !StatusEffectManager.isRooted(target)) { this.cancel(); return; }
                 if (ticks >= 40 || target.isDead() || !target.isValid()) {
                     this.cancel();
                     return;

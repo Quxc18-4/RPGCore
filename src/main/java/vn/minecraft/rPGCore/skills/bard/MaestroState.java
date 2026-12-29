@@ -152,7 +152,7 @@ public class MaestroState implements ISkill {
         if (!handleCostAndCooldown(player, rpgPlayer, level)) return false;
 
         // Trói chân 5 giây (100 ticks) vận chiêu
-        StatusEffectManager.applyAbsoluteRoot(player, 100);
+        StatusEffectManager.applyForcedRoot(player, 100);
 
         // ==========================================
         // TÍCH HỢP TONE MODIFIER CHUẨN ĐÚNG LORE
