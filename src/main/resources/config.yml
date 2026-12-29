@@ -1,33 +1,33 @@
-# Cấu hình phạt tốc độ di chuyển khi cầm Round Shield ở tay phụ
+config-version: 2
+
 shield-penalty:
-  # BONUS: tính trên % bonus tốc độ (mặc định 0%) | TOTAL: tính trên tổng tốc độ (mặc định 100%)
   mode: BONUS
-  # SMOOTH: chia đều theo ngưỡng (-100 + speed * 100 / zero-threshold) | STEPPED: nhảy bậc 25%
   curve: SMOOTH
-  # Ngưỡng thoát phạt (0% bonus khi đạt mốc này)
   zero-threshold: 300.0
-  # Sàn phạt tốc độ động (-65.0 tránh đứng im, -100.0 khóa cứng)
   min-speed-floor: -100.0
 
-# Cấu hình rework Tốc độ đánh toàn server
 attack-speed:
-  # Tốc độ đánh tay không (đòn/giây)
   unarmed-base: 1.80
-  # Biên an toàn cho Attribute.ATTACK_SPEED sau khi cộng stat "Tốc độ đánh" (%)
   min-speed: 0.45
   max-speed: 4.00
-  # SCALE: click sớm trước khi hồi đủ lực vẫn đánh nhưng giảm sát thương theo tiến độ | BLOCK: chặn hẳn
-  enforce-mode: SCALE
-  # Ngưỡng tính đủ lực để tha trễ ping (~90% chu kỳ)
-  full-charge-threshold: 0.90
-  # Ngưỡng tối thiểu để không chặn trong chế độ BLOCK (hoặc tiêu thụ buff Cường hóa)
-  min-charge-to-hit: 0.45
-  # Giảm % tốc độ đánh mỗi bậc MINING_FATIGUE
+  enforce-mode: HYBRID
+  full-charge-threshold: 0.95
+  min-charge-to-hit: 0.50
+  # Lũy thừa phạt spam: 1.5 -> 50% sạc gây ~35.4% ST, 75% -> ~65.0%, >= 95% -> 100% + Crit
+  partial-charge-exponent: 1.5
   mining-fatigue-penalty-per-level: 10.0
-  # Gỡ i-frame mặc định của quái sau mỗi đòn cận chiến hợp lệ để class đánh nhanh (>2.0 đòn/s) không bị nuốt hit
   reset-target-no-damage-ticks: true
-  # (Tùy chọn) Ghi đè baseAttackSpeed theo weapon_type ID để chỉnh live không cần build lại jar
   weapon-overrides: {}
-  # Ví dụ:
-  #   stiletto: 2.50
-  #   mace: 0.70
+
+defense:
+  # K = k-base + victimLevel * k-per-level (chỉ áp cho Player; quái giữ K = 100)
+  k-base: 100.0
+  k-per-level: 40.0
+
+combat:
+  hurt-anim-cooldown-ms: 500
+  player-kb-cooldown-ms: 600
+
+pvp:
+  # Hệ số sát thương trong Đấu trường /duel (0.35 = giữ 35% sát thương, giảm 65%)
+  duel-damage-multiplier: 0.35
