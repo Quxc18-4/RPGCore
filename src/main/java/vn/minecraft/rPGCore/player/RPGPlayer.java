@@ -11,6 +11,7 @@ import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.metadata.MetadataValue;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
@@ -20,8 +21,11 @@ import vn.minecraft.rPGCore.classes.RPGClass;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.ResolvedWeapon;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.WeaponType;
+import vn.minecraft.rPGCore.managers.AlchemistBuffManager;
+import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.FoodBuffManager;
 import vn.minecraft.rPGCore.managers.StatusEffectManager;
+import vn.minecraft.rPGCore.managers.ToxicityManager;
 import vn.minecraft.rPGCore.player.data.PlayerAttributeData;
 import vn.minecraft.rPGCore.player.data.PlayerSkillData;
 
@@ -29,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -52,7 +57,7 @@ public class RPGPlayer {
     private double reservedResource = 0;
 
     // [MỚI]: Danh sách lưu trữ các Nguyên tố đã mở khóa (Dành riêng cho Mage)
-    private java.util.List<String> unlockedElements = new java.util.ArrayList<>();
+    private List<String> unlockedElements = new ArrayList<>();
 
     private final PlayerAttributeData attributeData;
     private final PlayerSkillData skillData;
@@ -95,7 +100,7 @@ public class RPGPlayer {
     public RPGPlayer(Player player, RPGClass defaultClass) {
         this.bukkitPlayer = player;
         this.currentClass = defaultClass;
-        this.currentResource = defaultClass.getMaxResource();
+        this.currentResource = (defaultClass != null) ? defaultClass.getMaxResource() : 100.0;
         this.attributeData = new PlayerAttributeData(this);
         this.skillData = new PlayerSkillData();
         if (this.bukkitPlayer.getLevel() == 0) {
@@ -140,6 +145,14 @@ public class RPGPlayer {
         return false;
     }
 
+    private static double safeFoodBonus(FoodBuffManager manager, UUID uuid, FoodBuffManager.StatType type) {
+        return (manager != null) ? manager.getBonus(uuid, type) : 0.0;
+    }
+
+    private static double safePotionBonus(AlchemistBuffManager manager, UUID uuid, String key) {
+        return (manager != null) ? manager.getBonus(uuid, key) : 0.0;
+    }
+
     // ==========================================
     // CÔNG THỨC PHẠT TỐC ĐỘ ROUND SHIELD OFFHAND (ĐỌC TỪ CONFIG.YML)
     // ==========================================
@@ -151,8 +164,8 @@ public class RPGPlayer {
         double minSpeedFloor = -100.0;
 
         if (plugin != null && plugin.getConfig() != null) {
-            mode = plugin.getConfig().getString("shield-penalty.mode", "BONUS").toUpperCase();
-            curve = plugin.getConfig().getString("shield-penalty.curve", "SMOOTH").toUpperCase();
+            mode = plugin.getConfig().getString("shield-penalty.mode", "BONUS").toUpperCase(Locale.ROOT);
+            curve = plugin.getConfig().getString("shield-penalty.curve", "SMOOTH").toUpperCase(Locale.ROOT);
             zeroThreshold = Math.max(1.0, plugin.getConfig().getDouble("shield-penalty.zero-threshold", 300.0));
             minSpeedFloor = plugin.getConfig().getDouble("shield-penalty.min-speed-floor", -100.0);
         }
@@ -181,10 +194,10 @@ public class RPGPlayer {
     public Map<String, Double> getTotalStatsMap() {
         Map<String, Double> map = new java.util.LinkedHashMap<>();
         UUID uuid = bukkitPlayer.getUniqueId();
-        FoodBuffManager foodManager = RPGCore.getInstance().getFoodBuffManager();
-
-        vn.minecraft.rPGCore.managers.AlchemistBuffManager potionManager = RPGCore.getInstance().getAlchemistBuffManager();
-        vn.minecraft.rPGCore.managers.ToxicityManager toxManager = RPGCore.getInstance().getToxicityManager();
+        RPGCore plugin = RPGCore.getInstance();
+        FoodBuffManager foodManager = (plugin != null) ? plugin.getFoodBuffManager() : null;
+        AlchemistBuffManager potionManager = (plugin != null) ? plugin.getAlchemistBuffManager() : null;
+        ToxicityManager toxManager = (plugin != null) ? plugin.getToxicityManager() : null;
 
         int str = attributeData.getAttribute("STR");
         int intel = attributeData.getAttribute("INT");
@@ -195,10 +208,10 @@ public class RPGPlayer {
         // 1. SÁT THƯƠNG
         double strMultiplier = 1.0 + (str * 0.005);
         double intMultiplier = 1.0 + (intel * 0.005);
-        double foodMultiplier = 1.0 + (foodManager.getBonus(uuid, FoodBuffManager.StatType.DMG) / 100.0);
+        double foodMultiplier = 1.0 + (safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.DMG) / 100.0);
 
-        double potionDmgMultiplier = 1.0 + (potionManager.getBonus(uuid, "Sát thương (%)") / 100.0);
-        double manaSicknessMult = Math.max(0.0, 1.0 - toxManager.getManaSicknessDebuff(uuid));
+        double potionDmgMultiplier = 1.0 + (safePotionBonus(potionManager, uuid, "Sát thương (%)") / 100.0);
+        double manaSicknessMult = (toxManager != null) ? Math.max(0.0, 1.0 - toxManager.getManaSicknessDebuff(uuid)) : 1.0;
 
         boolean isMagicalWeapon = currentStats.maxMagicalDamage > 0;
         boolean isPhysicalWeapon = currentStats.maxPhysicalDamage > 0;
@@ -221,45 +234,44 @@ public class RPGPlayer {
 
         // 2. PHÒNG THỦ & MÁU
         map.put("Máu tối đa", getTotalMaxHealth());
-        map.put("Giáp", currentStats.armor * (currentStats.armorMultiplier + (potionManager.getBonus(uuid, "Tỉ lệ Giáp") / 100.0)));
-        map.put("Kháng phép", currentStats.magicResistance * (currentStats.magicResistMultiplier + (potionManager.getBonus(uuid, "Tỉ lệ Kháng phép") / 100.0)));
+        map.put("Giáp", currentStats.armor * (currentStats.armorMultiplier + (safePotionBonus(potionManager, uuid, "Tỉ lệ Giáp") / 100.0)));
+        map.put("Kháng phép", currentStats.magicResistance * (currentStats.magicResistMultiplier + (safePotionBonus(potionManager, uuid, "Tỉ lệ Kháng phép") / 100.0)));
 
         // 3. BẠO KÍCH
-        double critRate = currentStats.critRate + (luk * 0.2) + foodManager.getBonus(uuid, FoodBuffManager.StatType.CRIT_RATE) + potionManager.getBonus(uuid, "Tỉ lệ chí mạng");
+        double critRate = currentStats.critRate + (luk * 0.2) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.CRIT_RATE) + safePotionBonus(potionManager, uuid, "Tỉ lệ chí mạng");
         double critDamage = currentStats.critDamage;
         map.put("Tỉ lệ chí mạng", critRate);
         map.put("Sát thương chí mạng", critDamage);
 
         // 4. XUYÊN GIÁP & XUYÊN PHÉP
-        double armorPen = currentStats.armorPen + foodManager.getBonus(uuid, FoodBuffManager.StatType.ARMOR_PEN) + potionManager.getBonus(uuid, "Tỉ lệ xuyên giáp");
+        double armorPen = currentStats.armorPen + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.ARMOR_PEN) + safePotionBonus(potionManager, uuid, "Tỉ lệ xuyên giáp");
         map.put("Tỉ lệ xuyên giáp", armorPen);
 
-        double magicArmorPen = currentStats.magicArmorPen + potionManager.getBonus(uuid, "Tỉ lệ xuyên kháng phép");
+        double magicArmorPen = currentStats.magicArmorPen + safePotionBonus(potionManager, uuid, "Tỉ lệ xuyên kháng phép");
         map.put("Tỉ lệ xuyên kháng phép", magicArmorPen);
 
         // 5. CHỈ SỐ SINH TỒN
-        double dodgeRate = currentStats.dodgeRate + (agi * 0.1) + potionManager.getBonus(uuid, "Tỉ lệ né tránh");
+        double dodgeRate = currentStats.dodgeRate + (agi * 0.1) + safePotionBonus(potionManager, uuid, "Tỉ lệ né tránh");
         map.put("Tỉ lệ né tránh", dodgeRate);
 
-        double lifeSteal = currentStats.lifeSteal + foodManager.getBonus(uuid, FoodBuffManager.StatType.LIFE_STEAL) + potionManager.getBonus(uuid, "Tỉ lệ hút máu");
+        double lifeSteal = currentStats.lifeSteal + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.LIFE_STEAL) + safePotionBonus(potionManager, uuid, "Tỉ lệ hút máu");
         map.put("Tỉ lệ hút máu", lifeSteal);
         map.put("Tỉ lệ hút máu phép", currentStats.magicLifeSteal);
 
-        double blockRate = currentStats.blockRate + (str * 0.1) + potionManager.getBonus(uuid, "Tỉ lệ đỡ đòn");
+        double blockRate = currentStats.blockRate + (str * 0.1) + safePotionBonus(potionManager, uuid, "Tỉ lệ đỡ đòn");
         map.put("Tỉ lệ đỡ đòn", blockRate);
 
-        double regenRate = currentStats.regenRate + (vit * 0.1) + foodManager.getBonus(uuid, FoodBuffManager.StatType.REGEN) + potionManager.getBonus(uuid, "Tỉ lệ hồi phục");
+        double regenRate = currentStats.regenRate + (vit * 0.1) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.REGEN) + safePotionBonus(potionManager, uuid, "Tỉ lệ hồi phục");
         map.put("Tỉ lệ hồi phục", regenRate);
-        map.put("Kháng hiệu ứng", currentStats.effectResistance + potionManager.getBonus(uuid, "Kháng hiệu ứng"));
+        map.put("Kháng hiệu ứng", currentStats.effectResistance + safePotionBonus(potionManager, uuid, "Kháng hiệu ứng"));
 
         // 6. TỐC ĐỘ VÀ PHỤ TRỢ
         double atkSpeed = currentStats.attackSpeed
-                + foodManager.getBonus(uuid, FoodBuffManager.StatType.ATK_SPEED)
-                + potionManager.getBonus(uuid, "Tốc độ đánh");
+                + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.ATK_SPEED)
+                + safePotionBonus(potionManager, uuid, "Tốc độ đánh");
 
         PotionEffect fatigue = bukkitPlayer.getPotionEffect(PotionEffectType.MINING_FATIGUE);
         if (fatigue != null) {
-            RPGCore plugin = RPGCore.getInstance();
             double penaltyPerLvl = (plugin != null && plugin.getConfig() != null)
                     ? plugin.getConfig().getDouble("attack-speed.mining-fatigue-penalty-per-level", 10.0)
                     : 10.0;
@@ -269,18 +281,24 @@ public class RPGPlayer {
         }
         map.put("Tốc độ đánh", atkSpeed);
 
-        double cdr = currentStats.cooldownReduction + (intel * 0.1) + foodManager.getBonus(uuid, FoodBuffManager.StatType.CDR) + potionManager.getBonus(uuid, "Giảm hồi chiêu");
+        double cdr = currentStats.cooldownReduction + (intel * 0.1) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.CDR) + safePotionBonus(potionManager, uuid, "Giảm hồi chiêu");
         map.put("Giảm hồi chiêu", cdr);
 
-        double moveSpeed = currentStats.moveSpeed + (agi * 0.5) + foodManager.getBonus(uuid, FoodBuffManager.StatType.MOVE_SPEED) + potionManager.getBonus(uuid, "Tốc độ di chuyển");
+        double moveSpeed = currentStats.moveSpeed + (agi * 0.5) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.MOVE_SPEED) + safePotionBonus(potionManager, uuid, "Tốc độ di chuyển");
         if (bukkitPlayer.hasMetadata("Skill_MoveSpeed_Bonus")) {
-            moveSpeed += bukkitPlayer.getMetadata("Skill_MoveSpeed_Bonus").get(0).asDouble();
+            List<MetadataValue> speedMeta = bukkitPlayer.getMetadata("Skill_MoveSpeed_Bonus");
+            if (speedMeta != null && !speedMeta.isEmpty()) {
+                double bonus = speedMeta.get(0).asDouble();
+                if (Double.isFinite(bonus)) {
+                    moveSpeed += bonus;
+                }
+            }
         }
         map.put("Tốc độ di chuyển", moveSpeed);
 
-        map.put("Nhận Kinh nghiệm", currentStats.expBonus + potionManager.getBonus(uuid, "Nhận Kinh nghiệm"));
-        map.put("Hồi Năng lượng", currentStats.manaRegen + potionManager.getBonus(uuid, "Hồi Năng lượng"));
-        map.put("Tỉ lệ rớt đồ", currentStats.dropRate + (luk * 0.1) + foodManager.getBonus(uuid, FoodBuffManager.StatType.DROP_RATE));
+        map.put("Nhận Kinh nghiệm", currentStats.expBonus + safePotionBonus(potionManager, uuid, "Nhận Kinh nghiệm"));
+        map.put("Hồi Năng lượng", currentStats.manaRegen + safePotionBonus(potionManager, uuid, "Hồi Năng lượng"));
+        map.put("Tỉ lệ rớt đồ", currentStats.dropRate + (luk * 0.1) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.DROP_RATE));
 
         // [TRINKET]
         map.put("Sát thương chuẩn", currentStats.trueDamageRate);
@@ -290,8 +308,10 @@ public class RPGPlayer {
         map.put("Giảm tiêu hao Năng lượng", currentStats.manaCostReduction);
         map.put("Hồi Năng lượng cố định", currentStats.staticManaRegen);
 
-        for (vn.minecraft.rPGCore.managers.CombatManager.IStatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.statModifiers) {
-            mod.applyBonusStats(this.bukkitPlayer, map);
+        for (CombatManager.IStatModifier mod : CombatManager.statModifiers) {
+            if (mod != null) {
+                mod.applyBonusStats(this.bukkitPlayer, map);
+            }
         }
 
         if (currentClass != null) {
@@ -379,8 +399,12 @@ public class RPGPlayer {
                 if (clean.isEmpty()) continue;
 
                 if (!isWeaponSlot && clean.startsWith("✦ Thuộc tính Dòng dõi (")) {
-                    String lineage = clean.substring(clean.indexOf("(") + 1, clean.indexOf(")")).toLowerCase();
-                    currentStats.setCounts.put(lineage, currentStats.setCounts.getOrDefault(lineage, 0) + 1);
+                    int openIdx = clean.indexOf('(');
+                    int closeIdx = clean.indexOf(')', openIdx + 1);
+                    if (openIdx >= 0 && closeIdx > openIdx) {
+                        String lineage = clean.substring(openIdx + 1, closeIdx).toLowerCase(Locale.ROOT);
+                        currentStats.setCounts.put(lineage, currentStats.setCounts.getOrDefault(lineage, 0) + 1);
+                    }
                     continue;
                 }
                 if (clean.startsWith("- ") && clean.contains(":")) {
@@ -555,11 +579,11 @@ public class RPGPlayer {
 
             boolean updated = false;
 
-            if (!meta.hasItemFlag(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES)) {
+            if (!meta.hasItemFlag(ItemFlag.HIDE_ATTRIBUTES)) {
                 meta.addItemFlags(
-                        org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES,
-                        org.bukkit.inventory.ItemFlag.HIDE_ENCHANTS,
-                        org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE
+                        ItemFlag.HIDE_ATTRIBUTES,
+                        ItemFlag.HIDE_ENCHANTS,
+                        ItemFlag.HIDE_UNBREAKABLE
                 );
                 updated = true;
             }
@@ -568,7 +592,11 @@ public class RPGPlayer {
             for (String l : lore) {
                 String clean = ChatColor.stripColor(l).trim();
                 if (clean.startsWith("✦ Thuộc tính Dòng dõi (")) {
-                    currentLineage = clean.substring(clean.indexOf("(") + 1, clean.indexOf(")")).toLowerCase();
+                    int openIdx = clean.indexOf('(');
+                    int closeIdx = clean.indexOf(')', openIdx + 1);
+                    if (openIdx >= 0 && closeIdx > openIdx) {
+                        currentLineage = clean.substring(openIdx + 1, closeIdx).toLowerCase(Locale.ROOT);
+                    }
                     break;
                 }
             }
@@ -600,7 +628,7 @@ public class RPGPlayer {
 
     public void updateMaxStats() {
         double safeMaxHealth = getTotalMaxHealth();
-        org.bukkit.attribute.AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(Attribute.MAX_HEALTH);
 
         if (maxHpAttr != null) {
             if (maxHpAttr.getBaseValue() != safeMaxHealth) {
@@ -635,8 +663,10 @@ public class RPGPlayer {
             baseSpeed = EquipmentTagUtil.getBaseAttackSpeed(w, unarmedBase);
         }
 
-        double multiplier = Math.max(0.20, 1.0 + (bonusAtkSpeedPct / 100.0));
-        return Math.max(minSpeed, Math.min(maxSpeed, baseSpeed * multiplier));
+        double safeBonus = Double.isFinite(bonusAtkSpeedPct) ? bonusAtkSpeedPct : 0.0;
+        double multiplier = Math.max(0.20, 1.0 + (safeBonus / 100.0));
+        double result = baseSpeed * multiplier;
+        return Double.isFinite(result) ? Math.max(minSpeed, Math.min(maxSpeed, result)) : unarmedBase;
     }
 
     public void updateMoveSpeed() {
@@ -647,7 +677,8 @@ public class RPGPlayer {
         AttributeInstance moveSpeedAttr = this.bukkitPlayer.getAttribute(Attribute.MOVEMENT_SPEED);
         if (moveSpeedAttr != null) {
             double totalSpeedBonus = totalStats.getOrDefault("Tốc độ di chuyển", 0.0);
-            moveSpeedAttr.setBaseValue(Math.max(0.0, 0.1 * (1.0 + (totalSpeedBonus / 100.0))));
+            double safeBonus = Double.isFinite(totalSpeedBonus) ? totalSpeedBonus : 0.0;
+            moveSpeedAttr.setBaseValue(Math.max(0.0, 0.1 * (1.0 + (safeBonus / 100.0))));
         }
     }
 
@@ -660,13 +691,29 @@ public class RPGPlayer {
         if (attackSpeedAttr != null) {
             ItemStack mainHand = this.bukkitPlayer.getInventory().getItemInMainHand();
             double bonusAtkSpeed = totalStats.getOrDefault("Tốc độ đánh", 0.0);
-            attackSpeedAttr.setBaseValue(computeFinalAttackSpeed(mainHand, bonusAtkSpeed));
+            attackSpeedAttr.setBaseValue(Math.max(0.0, computeFinalAttackSpeed(mainHand, bonusAtkSpeed)));
         }
     }
 
+    public static double getFullChargeThreshold() {
+        RPGCore plugin = RPGCore.getInstance();
+        if (plugin != null && plugin.getConfig() != null) {
+            return Math.max(0.50, Math.min(1.0, plugin.getConfig().getDouble("attack-speed.full-charge-threshold", 0.95)));
+        }
+        return 0.95;
+    }
+
+    public static double getMinChargeToHit() {
+        RPGCore plugin = RPGCore.getInstance();
+        if (plugin != null && plugin.getConfig() != null) {
+            return Math.max(0.0, Math.min(1.0, plugin.getConfig().getDouble("attack-speed.min-charge-to-hit", 0.50)));
+        }
+        return 0.50;
+    }
+
     /**
-     * Kiểm tra & cập nhật nhịp ra đòn cho cả cận chiến lẫn đòn thường tầm xa (Mage/Summoner/Bard).
-     * @return -1.0 nếu bị chặn (chế độ BLOCK); hoặc hệ số lực đòn trong khoảng [0.20 .. 1.00].
+     * Kiểm tra & cập nhật nhịp ra đòn cho cả cận chiến lẫn đòn thường tầm xa.
+     * Chế độ HYBRID (mặc định): dưới 50% hủy hit (không reset timer), 50%..95% trả đúng charge tuyến tính, >= 95% trả 1.0 (cho phép Crit).
      */
     public double consumeSwingCharge(ItemStack mainHand) {
         double bonusAtkSpeed = getTotalStatsMap().getOrDefault("Tốc độ đánh", 0.0);
@@ -679,22 +726,24 @@ public class RPGPlayer {
 
         RPGCore plugin = RPGCore.getInstance();
         String mode = (plugin != null && plugin.getConfig() != null)
-                ? plugin.getConfig().getString("attack-speed.enforce-mode", "SCALE").toUpperCase()
-                : "SCALE";
-        double fullThreshold = (plugin != null && plugin.getConfig() != null)
-                ? plugin.getConfig().getDouble("attack-speed.full-charge-threshold", 0.90)
-                : 0.90;
-        double minCharge = (plugin != null && plugin.getConfig() != null)
-                ? plugin.getConfig().getDouble("attack-speed.min-charge-to-hit", 0.45)
-                : 0.45;
+                ? plugin.getConfig().getString("attack-speed.enforce-mode", "HYBRID").toUpperCase(Locale.ROOT)
+                : "HYBRID";
+        double fullThreshold = getFullChargeThreshold();
+        double minCharge = getMinChargeToHit();
 
-        if ("BLOCK".equals(mode) && charge < minCharge) {
-            return -1.0;
+        if (("HYBRID".equals(mode) || "BLOCK".equals(mode)) && charge < minCharge) {
+            return -1.0; // Không reset lastAttackMs để bấm sớm không bị phạt lại từ đầu
         }
 
         this.lastAttackMs = now;
         if (charge >= fullThreshold) return 1.0;
-        return Math.max(0.20, charge);
+        if ("SCALE".equals(mode)) return Math.max(0.20, charge);
+
+        // HYBRID: charge^1.5 -> 50% sạc chỉ gây ~35.4% ST, 75% -> 65.0%, >= 95% -> 100% + Crit
+        double exponent = (plugin != null && plugin.getConfig() != null)
+                ? Math.max(1.0, plugin.getConfig().getDouble("attack-speed.partial-charge-exponent", 1.5))
+                : 1.5;
+        return Math.pow(charge, exponent);
     }
 
     public double getTotalMaxHealth() {
@@ -702,14 +751,20 @@ public class RPGPlayer {
         double levelBonus = this.bukkitPlayer.getLevel() * 50.0;
         double vitBonus = this.attributeData.getAttribute("VIT") * 25.0;
 
+        RPGCore plugin = RPGCore.getInstance();
+        FoodBuffManager foodManager = (plugin != null) ? plugin.getFoodBuffManager() : null;
+        AlchemistBuffManager potionManager = (plugin != null) ? plugin.getAlchemistBuffManager() : null;
+        UUID uuid = this.bukkitPlayer.getUniqueId();
+
         double equipHp = currentStats != null ? (currentStats.maxHealth * currentStats.hpMultiplier) : 0.0;
-        double foodMaxHp = RPGCore.getInstance().getFoodBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), FoodBuffManager.StatType.MAX_HP);
-        double potionFlatHp = RPGCore.getInstance().getAlchemistBuffManager().getBonus(this.bukkitPlayer.getUniqueId(), "Máu tối đa");
+        double foodMaxHp = safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.MAX_HP);
+        double potionFlatHp = safePotionBonus(potionManager, uuid, "Máu tối đa");
 
         double totalMaxHp = baseHp + levelBonus + vitBonus + equipHp + foodMaxHp + potionFlatHp;
         double classGlobalMultiplier = this.currentClass != null ? this.currentClass.getGlobalMaxHpMultiplier(this) : 0.0;
+        double result = totalMaxHp * (1.0 + classGlobalMultiplier);
 
-        return Math.max(1.0, totalMaxHp * (1.0 + classGlobalMultiplier));
+        return Double.isFinite(result) ? Math.max(1.0, result) : 20.0;
     }
 
     public double getRequiredExp() {
@@ -729,9 +784,11 @@ public class RPGPlayer {
     }
 
     public void addExp(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return;
         this.currentExp += amount;
-        while (this.currentExp >= getRequiredExp()) {
-            this.currentExp -= getRequiredExp();
+        double req;
+        while ((req = getRequiredExp()) > 0.0 && this.currentExp >= req) {
+            this.currentExp -= req;
             int newLevel = this.bukkitPlayer.getLevel() + 1;
             this.bukkitPlayer.setLevel(newLevel);
             this.attributeData.addUnspentAttrPoints(4);
@@ -744,8 +801,9 @@ public class RPGPlayer {
     }
 
     public void updateExpBar() {
-        float progress = (float) (this.currentExp / getRequiredExp());
-        this.bukkitPlayer.setExp(Math.min(0.999f, progress));
+        double req = getRequiredExp();
+        float progress = (req > 0.0 && Double.isFinite(this.currentExp)) ? (float) (this.currentExp / req) : 0.0f;
+        this.bukkitPlayer.setExp(Math.max(0.0f, Math.min(0.999f, progress)));
     }
 
     public void loseDeathExp(double percentage) {
@@ -758,6 +816,7 @@ public class RPGPlayer {
     }
 
     public void heal(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return;
         if (!this.bukkitPlayer.isDead()) {
             if (StatusEffectManager.isHealingBlocked(this.bukkitPlayer)) {
                 this.bukkitPlayer.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
@@ -775,11 +834,25 @@ public class RPGPlayer {
     public void changeClass(RPGClass newClass) {
         if (newClass == null) return;
 
+        boolean alreadyQuitOldClass = false;
         try {
-            if (this.currentClass != null && !this.currentClass.getId().equalsIgnoreCase(newClass.getId())) {
-                if (this.currentClass instanceof vn.minecraft.rPGCore.classes.impl.SummonerClass) {
-                    ((vn.minecraft.rPGCore.classes.impl.SummonerClass) this.currentClass).clearAllPets(this.bukkitPlayer);
+            RPGClass oldClass = this.currentClass;
+            boolean isDifferentClass = oldClass != null
+                    && oldClass.getId() != null
+                    && newClass.getId() != null
+                    && !oldClass.getId().equalsIgnoreCase(newClass.getId());
+
+            if (isDifferentClass) {
+                // Móc vòng đời chung cho mọi Class (SummonerClass.onPlayerQuit() đã tự gọi clearAllPets())
+                if (this.bukkitPlayer != null) {
+                    try {
+                        oldClass.onPlayerQuit(this.bukkitPlayer, this);
+                    } catch (Exception ex) {
+                        Bukkit.getLogger().warning("[RPGCore] Loi khi goi onPlayerQuit() cho class cu '" + oldClass.getId() + "': " + ex.getMessage());
+                        ex.printStackTrace();
+                    }
                 }
+                alreadyQuitOldClass = true;
 
                 if (this.skillData != null) {
                     this.skillData.clearAllSkills();
@@ -790,15 +863,16 @@ public class RPGPlayer {
                     int currentLevel = this.bukkitPlayer.getLevel();
                     if (this.skillData != null) this.skillData.setSkillPoints(currentLevel);
 
-                    String translatedClassName = ChatColor.translateAlternateColorCodes('&', newClass.getDisplayName());
+                    String rawName = newClass.getDisplayName() != null ? newClass.getDisplayName() : newClass.getId();
+                    String translatedClassName = ChatColor.translateAlternateColorCodes('&', rawName);
                     this.bukkitPlayer.sendMessage("§a§l[!] §fBạn đã chuyển sang Chức Nghiệp: §e" + translatedClassName);
                     this.bukkitPlayer.sendMessage("§b⟳ Toàn bộ Kỹ năng và Phím tắt đã được reset! Hoàn trả §e" + currentLevel + " SP§b.");
                 }
             }
 
-            if (newClass.getId().equalsIgnoreCase("mage")) {
+            if (newClass.getId() != null && newClass.getId().equalsIgnoreCase("mage")) {
                 if (this.unlockedElements == null) {
-                    this.unlockedElements = new java.util.ArrayList<>();
+                    this.unlockedElements = new ArrayList<>();
                 }
 
                 if (this.unlockedElements.isEmpty()) {
@@ -814,7 +888,7 @@ public class RPGPlayer {
                     else if (roll < 50) amountToRoll = 2;
                     else amountToRoll = 1;
 
-                    java.util.List<String> elementList = java.util.Arrays.asList(availableElements);
+                    List<String> elementList = java.util.Arrays.asList(availableElements);
                     java.util.Collections.shuffle(elementList);
                     for (int i = 0; i < amountToRoll; i++) {
                         this.unlockedElements.add(elementList.get(i));
@@ -822,7 +896,7 @@ public class RPGPlayer {
 
                     if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
                         if (amountToRoll >= 4) {
-                            org.bukkit.Bukkit.broadcastMessage("§e§l[Máy Chủ] §fNgười chơi §a" + this.bukkitPlayer.getName() + " §fvừa thức tỉnh §d" + amountToRoll + " Nguyên Tố §fma thuật!");
+                            Bukkit.broadcastMessage("§e§l[Máy Chủ] §fNgười chơi §a" + this.bukkitPlayer.getName() + " §fvừa thức tỉnh §d" + amountToRoll + " Nguyên Tố §fma thuật!");
                             this.bukkitPlayer.playSound(this.bukkitPlayer.getLocation(), org.bukkit.Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
                         } else {
                             this.bukkitPlayer.playSound(this.bukkitPlayer.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 0.5f);
@@ -832,10 +906,10 @@ public class RPGPlayer {
                 }
             }
 
-            setClass(newClass);
+            setClass(newClass, !alreadyQuitOldClass);
 
         } catch (Exception e) {
-            org.bukkit.Bukkit.getLogger().severe("[RPGCore] Loi nghiem trong khi doi Class cho nguoi choi " + (this.bukkitPlayer != null ? this.bukkitPlayer.getName() : "Unknown"));
+            Bukkit.getLogger().severe("[RPGCore] Loi nghiem trong khi doi Class cho nguoi choi " + (this.bukkitPlayer != null ? this.bukkitPlayer.getName() : "Unknown"));
             e.printStackTrace();
             if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
                 this.bukkitPlayer.sendMessage("§c§l[!] §cĐã xảy ra lỗi hệ thống khi chuyển Chức Nghiệp. Vui lòng báo cáo cho Admin!");
@@ -844,9 +918,24 @@ public class RPGPlayer {
     }
 
     public void setClass(RPGClass newClass) {
+        setClass(newClass, true);
+    }
+
+    private void setClass(RPGClass newClass, boolean quitOldClass) {
         if (newClass == null) return;
 
         try {
+            // Đảm bảo cả nhánh đổi slot / gọi thẳng setClass() (hoặc changeClass lại đúng class cũ)
+            // đều gọi onPlayerQuit() trước khi cleanUpClassData() xóa reservedResource = 0
+            if (quitOldClass && this.currentClass != null && this.bukkitPlayer != null) {
+                try {
+                    this.currentClass.onPlayerQuit(this.bukkitPlayer, this);
+                } catch (Exception ex) {
+                    Bukkit.getLogger().warning("[RPGCore] Loi khi goi onPlayerQuit() cho class cu '" + this.currentClass.getId() + "': " + ex.getMessage());
+                    ex.printStackTrace();
+                }
+            }
+
             cleanUpClassData();
             this.currentClass = newClass;
             this.currentResource = getTotalMaxResource();
@@ -859,7 +948,7 @@ public class RPGPlayer {
 
                 if (!this.bukkitPlayer.isDead()) {
                     double targetHealth = getTotalMaxHealth();
-                    org.bukkit.attribute.AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                    AttributeInstance maxHpAttr = this.bukkitPlayer.getAttribute(Attribute.MAX_HEALTH);
                     if (maxHpAttr != null) {
                         targetHealth = Math.min(targetHealth, maxHpAttr.getValue());
                     }
@@ -867,14 +956,15 @@ public class RPGPlayer {
                 }
             }
         } catch (Exception e) {
-            org.bukkit.Bukkit.getLogger().severe("[RPGCore] Khong the ap dung du lieu Class moi!");
+            Bukkit.getLogger().severe("[RPGCore] Khong the ap dung du lieu Class moi!");
             e.printStackTrace();
         }
     }
 
     public void setCurrentResource(double currentResource) {
         try {
-            this.currentResource = Math.max(0, Math.min(currentResource, getUsableMaxResource()));
+            double safeVal = Double.isFinite(currentResource) ? currentResource : 0.0;
+            this.currentResource = Math.max(0, Math.min(safeVal, getUsableMaxResource()));
 
             if (this.bukkitPlayer != null && this.bukkitPlayer.isOnline()) {
                 RPGCore plugin = RPGCore.getInstance();
@@ -883,7 +973,7 @@ public class RPGPlayer {
                 }
             }
         } catch (Exception e) {
-            org.bukkit.Bukkit.getLogger().warning("[RPGCore] Loi cap nhat tai nguyen (Mana/No) tren BossBar.");
+            Bukkit.getLogger().warning("[RPGCore] Loi cap nhat tai nguyen (Mana/No) tren BossBar.");
             e.printStackTrace();
         }
     }
@@ -892,35 +982,41 @@ public class RPGPlayer {
         if (this.bukkitPlayer == null || !this.bukkitPlayer.isOnline()) return;
 
         org.bukkit.plugin.Plugin plugin = RPGCore.getInstance();
+        if (plugin != null) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.showPlayer(plugin, this.bukkitPlayer);
+            }
 
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            p.showPlayer(plugin, this.bukkitPlayer);
-        }
+            String[] keysToClear = {
+                    // Nhóm dùng chung / khóa nội bộ Combat & Skill
+                    "Is_Casting", "Is_Combo_Casting", "Skill_Just_Cast", "Skill_MoveSpeed_Bonus",
+                    "Skill_Damage_Lock", "RPG_Crit_Hook_Lock", "RPG_Bypass_Damage", "RPG_Death_Save_IFrame",
+                    // Nhóm Assassin (Thêm key Tàng hình vào để Task của kỹ năng tự động chết)
+                    "Assassin_Stealth", "Assassin_Smoke_Bomb_Active", "Assassin_FatalBlow_Level",
+                    "Assassin_Bloodlust_Value", "Active_Weapon_Enhancement", "Ghost_L_Blocker",
+                    // Nhóm Mage
+                    "Mage_Domain_Channeling", "Mage_Domain_Phase", "Light_Blink_Combo",
+                    // Nhóm Summoner
+                    "Resonance_Stats", "RPG_Absorption_Shield", "Light_Shield_Amount", "Hard_Shield_Active",
+                    "Summoner_Pet",
+                    // Nhóm Bard
+                    "BARD_TONE_VISUALIZER", "BARD_AUTO_TONE_TASK", "BARD_TONES_LIST", "BARD_TONE_COUNT",
+                    "PASSIVE_RUNNING_bard_maestro_journey", "BARD_PENDING_DIST"
+            };
 
-        String[] keysToClear = {
-                // Nhóm Assassin (Thêm key Tàng hình vào để Task của kỹ năng tự động chết)
-                "Assassin_Stealth", "Assassin_Smoke_Bomb_Active",
-                "Assassin_Bloodlust_Value", "Active_Weapon_Enhancement", "Ghost_L_Blocker",
-                // Nhóm Mage
-                "Mage_Domain_Channeling", "Mage_Domain_Phase", "Light_Blink_Combo",
-                // Nhóm Summoner
-                "Resonance_Stats", "RPG_Absorption_Shield", "Light_Shield_Amount", "Hard_Shield_Active",
-                "Summoner_Pet",
-                // Nhóm bard
-                "BARD_TONE_VISUALIZER", "BARD_AUTO_TONE_TASK", "BARD_TONES_LIST", "BARD_TONE_COUNT",
-                "PASSIVE_RUNNING_bard_maestro_journey", "BARD_PENDING_DIST"
-        };
-
-        for (String key : keysToClear) {
-            if (this.bukkitPlayer.hasMetadata(key)) {
-                this.bukkitPlayer.removeMetadata(key, plugin);
+            for (String key : keysToClear) {
+                if (this.bukkitPlayer.hasMetadata(key)) {
+                    this.bukkitPlayer.removeMetadata(key, plugin);
+                }
             }
         }
 
-        for (org.bukkit.potion.PotionEffect effect : this.bukkitPlayer.getActivePotionEffects()) {
+        for (PotionEffect effect : this.bukkitPlayer.getActivePotionEffects()) {
             this.bukkitPlayer.removePotionEffect(effect.getType());
         }
 
+        this.bukkitPlayer.setAbsorptionAmount(0.0);
+        CombatManager.cleanupPlayer(this.bukkitPlayer.getUniqueId());
         StatusEffectManager.removeAbsoluteRoot(this.bukkitPlayer);
         StatusEffectManager.removeCustomHover(this.bukkitPlayer);
 
@@ -951,11 +1047,13 @@ public class RPGPlayer {
     public double getReservedResource() { return this.reservedResource; }
 
     public void addReservedResource(double amount) {
+        if (!Double.isFinite(amount)) return;
         this.reservedResource += amount;
         setCurrentResource(this.currentResource);
     }
 
     public void freeReservedResource(double amount) {
+        if (!Double.isFinite(amount)) return;
         this.reservedResource = Math.max(0, this.reservedResource - amount);
     }
 
@@ -963,22 +1061,32 @@ public class RPGPlayer {
         return Math.max(0, getTotalMaxResource() - this.reservedResource);
     }
 
-    public java.util.List<String> getUnlockedElements() { return unlockedElements; }
-    public void setUnlockedElements(java.util.List<String> elements) { this.unlockedElements = elements; }
+    public List<String> getUnlockedElements() { return unlockedElements; }
+    public void setUnlockedElements(List<String> elements) {
+        this.unlockedElements = (elements != null) ? elements : new ArrayList<>();
+    }
     public void addElement(String element) {
-        if (!this.unlockedElements.contains(element.toUpperCase())) {
-            this.unlockedElements.add(element.toUpperCase());
+        if (element == null) return;
+        if (this.unlockedElements == null) this.unlockedElements = new ArrayList<>();
+        String upper = element.toUpperCase(Locale.ROOT);
+        if (!this.unlockedElements.contains(upper)) {
+            this.unlockedElements.add(upper);
         }
     }
     public boolean hasElement(String element) {
-        return this.unlockedElements.contains(element.toUpperCase());
+        if (element == null || this.unlockedElements == null) return false;
+        return this.unlockedElements.contains(element.toUpperCase(Locale.ROOT));
     }
 
     private ItemStack[] trinkets = new ItemStack[4];
 
     public ItemStack[] getTrinkets() { return trinkets; }
-    public ItemStack getTrinket(int index) { return trinkets[index]; }
+    public ItemStack getTrinket(int index) {
+        if (index < 0 || index >= this.trinkets.length) return null;
+        return trinkets[index];
+    }
     public void setTrinket(int index, ItemStack item) {
+        if (index < 0 || index >= this.trinkets.length) return;
         this.trinkets[index] = item;
         updateEquipmentStats();
     }
@@ -999,8 +1107,8 @@ public class RPGPlayer {
     }
 
     public boolean hasSetBonus(String lineage, int requiredPieces) {
-        if (this.currentStats == null || this.currentStats.setCounts == null) return false;
-        return this.currentStats.setCounts.getOrDefault(lineage.toLowerCase(), 0) >= requiredPieces;
+        if (lineage == null || this.currentStats == null || this.currentStats.setCounts == null) return false;
+        return this.currentStats.setCounts.getOrDefault(lineage.toLowerCase(Locale.ROOT), 0) >= requiredPieces;
     }
 
     public boolean isSwitchingSlot() { return this.switchingSlot; }

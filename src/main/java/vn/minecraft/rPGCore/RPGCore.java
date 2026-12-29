@@ -1,15 +1,26 @@
 package vn.minecraft.rPGCore;
 
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.configuration.file.YamlConfiguration;
+import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import vn.minecraft.rPGCore.api.events.IPartyProvider;
 import vn.minecraft.rPGCore.auctionhouse.commands.AuctionCommand;
 import vn.minecraft.rPGCore.auctionhouse.listeners.AuctionGUIListener;
 import vn.minecraft.rPGCore.auctionhouse.managers.AuctionManager;
 import vn.minecraft.rPGCore.auctionhouse.tasks.AuctionTaxTask;
 import vn.minecraft.rPGCore.classes.ClassManager;
+import vn.minecraft.rPGCore.classes.RPGClass;
 import vn.minecraft.rPGCore.commands.*;
 import vn.minecraft.rPGCore.cooking.CookingEngine;
+import vn.minecraft.rPGCore.database.MongoManager;
 import vn.minecraft.rPGCore.jobs.core.JobLeaderboard;
 import vn.minecraft.rPGCore.jobs.core.JobManager;
 import vn.minecraft.rPGCore.jobs.core.JobRegister;
@@ -23,6 +34,8 @@ import vn.minecraft.rPGCore.mounts.managers.MountManager;
 import vn.minecraft.rPGCore.mounts.ui.MountStableGUI;
 import vn.minecraft.rPGCore.mounts.ui.MountStorageGUI;
 import vn.minecraft.rPGCore.player.PlayerManager;
+import vn.minecraft.rPGCore.player.RPGPlayer;
+import vn.minecraft.rPGCore.player.tasks.RegenTask;
 import vn.minecraft.rPGCore.playercommunication.listeners.DuelListener;
 import vn.minecraft.rPGCore.playercommunication.listeners.InteractMenuListener;
 import vn.minecraft.rPGCore.playercommunication.listeners.TradeGUIListener;
@@ -33,8 +46,10 @@ import vn.minecraft.rPGCore.playercommunication.managers.TradeManager;
 import vn.minecraft.rPGCore.skills.SkillManager;
 import vn.minecraft.rPGCore.skills.bard.BardCoreGUI;
 import vn.minecraft.rPGCore.ui.*;
-import vn.minecraft.rPGCore.player.tasks.RegenTask;
-import vn.minecraft.rPGCore.database.MongoManager;
+
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 public final class RPGCore extends JavaPlugin {
 
@@ -52,7 +67,7 @@ public final class RPGCore extends JavaPlugin {
     private BaitManager baitManager;
     private CurrencyManager currencyManager;
     private BackpackManager backpackManager;
-    private ShopManager shopManager; // [THÊM DÒNG NÀY]
+    private ShopManager shopManager;
 
     private MountManager mountManager;
     private MountDataManager mountDataManager;
@@ -73,15 +88,28 @@ public final class RPGCore extends JavaPlugin {
     private WebActionManager webActionManager;
 
     private IPartyProvider partyProvider;
+    private boolean protocolLibHooked = false;
 
     @Override
     public void onEnable() {
         instance = this;
+        initOrMigrateConfig();
         MongoManager.init(this);
         if (MongoManager.getInstance() == null || MongoManager.getInstance().getDatabase() == null) {
             getLogger().severe("Khong the ket noi MongoDB! Tat RPGCore de bao ve du lieu.");
             getServer().getPluginManager().disablePlugin(this);
             return;
+        }
+
+        if (getServer().getPluginManager().isPluginEnabled("ProtocolLib")) {
+            try {
+                this.protocolLibHooked = CombatPacketHook.register(this);
+            } catch (Throwable t) {
+                this.protocolLibHooked = false;
+                getLogger().warning("Loi khi dang ky ProtocolLib CombatPacketHook: " + t.getMessage());
+            }
+        } else {
+            getLogger().warning("Khong tim thay ProtocolLib — tam bo qua chan hat DAMAGE_INDICATOR & giam giat HURT_ANIMATION.");
         }
 
         this.webActionManager = new WebActionManager(this);
@@ -117,7 +145,7 @@ public final class RPGCore extends JavaPlugin {
 
         this.currencyManager = new CurrencyManager(this);
         this.globalEconomyManager = new GlobalEconomyManager(this);
-        this.shopManager = new ShopManager(this, currencyManager); // [SỬA LẠI DÒNG NÀY]
+        this.shopManager = new ShopManager(this, currencyManager);
         BankManager bankManager = new BankManager(currencyManager);
         this.npcManager = new vn.minecraft.rPGCore.managers.NPCManager(this);
 
@@ -235,10 +263,10 @@ public final class RPGCore extends JavaPlugin {
 
         RewardCommand rewardCmd = new RewardCommand(this);
         getCommand("kit").setExecutor(rewardCmd);
-        getCommand("kit").setTabCompleter(rewardCmd);      // THÊM DÒNG NÀY
+        getCommand("kit").setTabCompleter(rewardCmd);
         getCommand("adminkit").setExecutor(rewardCmd);
-        getCommand("adminkit").setTabCompleter(rewardCmd); // THÊM DÒNG NÀY
-        getCommand("diemdanh").setExecutor(rewardCmd); // THÊM DÒNG NÀY
+        getCommand("adminkit").setTabCompleter(rewardCmd);
+        getCommand("diemdanh").setExecutor(rewardCmd);
 
         AuctionCommand ahCmd = new AuctionCommand(this);
         getCommand("ah").setExecutor(ahCmd);
@@ -282,7 +310,6 @@ public final class RPGCore extends JavaPlugin {
         } else {
             getLogger().warning("Khong the tim thay lenh /trade trong plugin.yml!");
         }
-        // Đăng ký lệnh Friend
         if (this.getCommand("friend") != null) {
             this.getCommand("friend").setExecutor(new vn.minecraft.rPGCore.playercommunication.commands.FriendCommand(this));
         } else {
@@ -300,7 +327,6 @@ public final class RPGCore extends JavaPlugin {
             getLogger().warning("Khong the tim thay lenh /duel trong plugin.yml!");
         }
 
-        // 2. Đăng ký Lệnh (Chèn chung chỗ với mớ getCommand đang có)
         if (this.getCommand("shop") != null) {
             this.getCommand("shop").setExecutor(builderShopGUI);
         } else {
@@ -314,10 +340,9 @@ public final class RPGCore extends JavaPlugin {
         // ==========================================
         // [ĐÃ FIX]: CƠ CHẾ AN TOÀN KHI DÙNG LỆNH /reload
         // Đuổi toàn bộ người chơi đang online ra sảnh để họ Join và Login lại từ đầu
-        // Chống tuyệt đối lỗi bất đồng bộ Dữ Liệu và vượt tường lửa Auth!
         // ==========================================
         if (!Bukkit.getOnlinePlayers().isEmpty()) {
-            for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : Bukkit.getOnlinePlayers()) {
                 player.kickPlayer("§c§lHỆ THỐNG CẬP NHẬT\n\n§fServer vừa được tải lại (Reload).\n§fVui lòng kết nối lại để đảm bảo an toàn dữ liệu!");
             }
         }
@@ -345,17 +370,37 @@ public final class RPGCore extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        // ==========================================
-        // [TASK MỚI]: KÍCH HOẠT LỆNH GIẢI CỨU NGƯỜI CHƠI TRONG ĐẤU TRƯỜNG
         // Phải gọi TRƯỚC KHI lưu dữ liệu playerManager để Player trở về tọa độ gốc
-        // ==========================================
         if (this.duelManager != null) {
             this.duelManager.forceEndAllDuels();
         }
 
-        // Chuẩn hóa: giải phóng toàn bộ skill đang hoạt động (khóa Mana, entity tạm, task...) trước khi lưu Player
+        // Giải phóng toàn bộ skill đang hoạt động (khóa Mana, entity tạm, task...) trước khi lưu Player
         if (this.skillManager != null) {
             this.skillManager.cleanupAllSkills();
+        }
+
+        // Dọn dẹp trạng thái Class cho toàn bộ người chơi đang online TRƯỚC KHI saveAllPlayers(false)
+        // (VD: Summoner hoàn trả Mana đã khóa của linh thú trước khi lưu vào MongoDB)
+        if (playerManager != null) {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
+                if (rpgPlayer != null && rpgPlayer.getCurrentClass() != null) {
+                    rpgPlayer.getCurrentClass().onPlayerQuit(player, rpgPlayer);
+                }
+                if (player.hasMetadata("RPGCore_Hovering")) {
+                    StatusEffectManager.removeCustomHover(player, false);
+                }
+                CombatManager.cleanupPlayer(player.getUniqueId());
+                if (this.bossBarManager != null) {
+                    this.bossBarManager.removeBars(player);
+                }
+            }
+        }
+
+        // Gọi onDisable() cho TẤT CẢ các Class đã đăng ký (gồm cả class 0 người chơi online)
+        if (this.classManager != null) {
+            this.classManager.disableAllClasses();
         }
 
         if (playerManager != null) {
@@ -374,11 +419,21 @@ public final class RPGCore extends JavaPlugin {
             this.webActionManager.stop();
         }
 
+        CombatManager.cleanupAll();
+        if (this.protocolLibHooked) {
+            CombatPacketHook.unregister();
+            this.protocolLibHooked = false;
+        }
+        FloatingDamageManager.cleanupAll();
+        getServer().getScheduler().cancelTasks(this);
+        HandlerList.unregisterAll(this);
+
         getLogger().info("RPGCore da tat va luu du lieu an toan.");
 
         if (MongoManager.getInstance() != null) {
             MongoManager.getInstance().close();
         }
+        instance = null;
     }
 
     public static RPGCore getInstance() { return instance; }
@@ -416,17 +471,13 @@ public final class RPGCore extends JavaPlugin {
     public ArenaManager getArenaManager() {
         return this.arenaManager;
     }
-
     public DuelManager getDuelManager() {
         return this.duelManager;
     }
-    // Getter trong RPGCore:
     public VipManager getVipManager() {
         return this.vipManager;
     }
-    // ==========================================
-    // [THÊM 2 HÀM NÀY ĐỂ KẾT NỐI API VỚI RPGPARTY]
-    // ==========================================
+
     public void setPartyProvider(vn.minecraft.rPGCore.api.events.IPartyProvider provider) {
         this.partyProvider = provider;
         getLogger().info("§a[API] Da ket noi thanh cong voi IPartyProvider!");
@@ -434,5 +485,40 @@ public final class RPGCore extends JavaPlugin {
 
     public vn.minecraft.rPGCore.api.events.IPartyProvider getPartyProvider() {
         return this.partyProvider;
+    }
+    public boolean isProtocolLibHooked() {
+        return this.protocolLibHooked;
+    }
+    private void initOrMigrateConfig() {
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.exists()) {
+            saveDefaultConfig();
+            reloadConfig();
+            return;
+        }
+
+        reloadConfig();
+        int currentVersion = getConfig().getInt("config-version", 1);
+        try (InputStream in = getResource("config.yml")) {
+            if (in == null) return;
+            YamlConfiguration defaultConfig = YamlConfiguration.loadConfiguration(
+                    new InputStreamReader(in, StandardCharsets.UTF_8)
+            );
+            int defaultVersion = defaultConfig.getInt("config-version", 1);
+            if (currentVersion < defaultVersion) {
+                File backupFile = new File(getDataFolder(), "config.yml.bak-v" + currentVersion);
+                Files.copy(configFile.toPath(), backupFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+
+                getConfig().setDefaults(defaultConfig);
+                getConfig().options().copyDefaults(true);
+                getConfig().set("config-version", defaultVersion);
+                saveConfig();
+
+                getLogger().info("[Config] Da nang cap config.yml tu v" + currentVersion + " len v"
+                        + defaultVersion + " (backup: " + backupFile.getName() + ").");
+            }
+        } catch (Exception e) {
+            getLogger().warning("[Config] Loi khi kiem tra/cap nhat config.yml: " + e.getMessage());
+        }
     }
 }
