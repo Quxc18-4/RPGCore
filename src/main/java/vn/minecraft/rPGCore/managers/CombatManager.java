@@ -411,6 +411,14 @@ public class CombatManager {
         double defenseMultiplier = kConst / Math.max(10.0, kConst + targetDefense);
         double reducedDamage = rawDamage * defenseMultiplier;
 
+        double totalOutgoingMod = 0.0;
+        for (ICombatModifier modifier : combatModifiers) {
+            if (modifier == null) continue;
+            double modVal = modifier.getOutgoingDamageModifier(attacker, target);
+            if (Double.isFinite(modVal)) totalOutgoingMod += modVal;
+        }
+        safeDmgMulti *= Math.max(0.10, 1.0 + totalOutgoingMod);
+
         // TÍNH SÁT THƯƠNG CUỐI CÙNG (Cộng lại phần True Damage đã bóc ra lúc nãy)
         double rawFinal = (reducedDamage + trueDamagePortion) * safeDmgMulti;
         double finalDamage = Double.isFinite(rawFinal) ? Math.max(1.0, rawFinal) : 1.0;
@@ -955,6 +963,14 @@ public class CombatManager {
             }
         }
         if (hasMark) rpgMultiplier *= 1.3;
+
+        double petOutgoingMod = 0.0;
+        for (ICombatModifier modifier : combatModifiers) {
+            if (modifier == null) continue;
+            double modVal = modifier.getOutgoingDamageModifier(livingPet, target);
+            if (Double.isFinite(modVal)) petOutgoingMod += modVal;
+        }
+        rpgMultiplier *= Math.max(0.10, 1.0 + petOutgoingMod);
 
         double rawDamage = finalBasePetDamage * skillMultiplier * rpgMultiplier * swarmPenalty;
 

@@ -118,6 +118,7 @@ public final class RPGCore extends JavaPlugin {
         this.vipManager = new VipManager(this, authManager);
         this.classManager = new ClassManager(this);
         this.classManager.loadClasses();
+        StatusEffectManager.init();
 
         playerManager = new PlayerManager(this, classManager);
         bossBarManager = new BossBarManager();
@@ -388,9 +389,7 @@ public final class RPGCore extends JavaPlugin {
                 if (rpgPlayer != null && rpgPlayer.getCurrentClass() != null) {
                     rpgPlayer.getCurrentClass().onPlayerQuit(player, rpgPlayer);
                 }
-                if (player.hasMetadata("RPGCore_Hovering")) {
-                    StatusEffectManager.removeCustomHover(player, false);
-                }
+                StatusEffectManager.cleanupPlayer(player);
                 CombatManager.cleanupPlayer(player.getUniqueId());
                 if (this.bossBarManager != null) {
                     this.bossBarManager.removeBars(player);
@@ -420,6 +419,7 @@ public final class RPGCore extends JavaPlugin {
         }
 
         CombatManager.cleanupAll();
+        StatusEffectManager.shutdown();
         if (this.protocolLibHooked) {
             CombatPacketHook.unregister();
             this.protocolLibHooked = false;

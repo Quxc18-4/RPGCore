@@ -3,26 +3,36 @@ package vn.minecraft.rPGCore.managers;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.EntityPotionEffectEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.metadata.MetadataValue;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.summoner.pets.LightSpiritProfile;
 
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,132 +41,900 @@ import java.util.UUID;
 public class StatusEffectManager {
 
     private static final double EPS = 1e-6;
-    private static final String META_ROOTED = "RPGCore_Rooted";
-    private static final String META_ROOT_ORIG_KB = "RPGCore_Root_OrigKB";
 
-    private static final class TrueDamageProbe {
-        boolean fired = false;
-        boolean cancelled = false;
+    // Stat keys (khớp RPGPlayer.getTotalStatsMap() và CombatManager)
+    public static final String STAT_MOVE_SPEED = "Tốc độ di chuyển";
+    public static final String STAT_DODGE = "Tỉ lệ né tránh";
+
+    // Cross-class metadata contracts (giữ tạm cho PlayerListener / CombatManager / Skill cũ)
+    private static final String META_HOVERING = "RPGCore_Hovering";
+    private static final String META_NO_SNEAK_CANCEL = "RPGCore_NoSneakCancel";
+    private static final String META_SAFE_FALL = "RPGCore_SafeFall";
+    private static final String META_SAFE_FALL_EXPIRE = "RPGCore_SafeFall_Expire";
+    private static final String META_TRUE_HEAL_PRIORITY = "RPG_True_Heal_Priority";
+    private static final String META_SKILL_DAMAGE_LOCK = "Skill_Damage_Lock";
+    private static final String META_IMMUNE_TO_CC = "Immune_To_CC";
+    private static final String META_RESONANCE_STATS = "Resonance_Stats";
+    private static final String META_EFFECT_RESISTANCE = "Effect_Resistance";
+
+    // =========================================================================
+    // KHỐI 1: PHÂN NHÓM TOÀN BỘ EFFECT MINECRAFT & QUY ĐỔI VANILLA -> RPG
+    // =========================================================================
+    public enum EffectGroup {
+        BUFF,            // Hiệu ứng có lợi giữ nguyên cơ chế Vanilla
+        DEBUFF,          // Hiệu ứng bất lợi giữ nguyên Vanilla (áp dụng Kháng hiệu ứng)
+        RPG_OVERRIDE,    // Hiệu ứng bị chặn gốc và thay bằng logic RPGCore
+        SPECIAL_VANILLA, // Hiệu ứng đặc thù giữ nguyên (LEVITATION, GLOWING, OMEN...)
+        OTHER            // Dự phòng cho effect mới trong tương lai
     }
 
-    private static final Map<UUID, TrueDamageProbe> trueDamageProbes = new HashMap<>();
-    private static boolean trueDamageListenerRegistered = false;
-    private static final Listener TRUE_DAMAGE_LISTENER = new Listener() {
-        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
+    public enum CustomEffectType {
+        WEAKNESS(PotionEffectType.WEAKNESS, "Suy Nhược"),
+        INFESTED(PotionEffectType.INFESTED, "Ký Sinh"),
+        OOZING(PotionEffectType.OOZING, "Nhớt Axit"),
+        WEAVING(PotionEffectType.WEAVING, "Trói Tơ"),
+        WIND_CHARGED(PotionEffectType.WIND_CHARGED, "Tụ Khí Bộc Phá");
+
+        private final PotionEffectType vanillaType;
+        private final String displayName;
+
+        CustomEffectType(PotionEffectType vanillaType, String displayName) {
+            this.vanillaType = vanillaType;
+            this.displayName = displayName;
+        }
+
+        public PotionEffectType getVanillaType() {
+            return vanillaType;
+        }
+
+        public String getDisplayName() {
+            return displayName;
+        }
+
+        public static CustomEffectType fromVanilla(PotionEffectType type) {
+            EffectSpec spec = getEffectSpec(type);
+            return (spec != null) ? spec.customType() : null;
+        }
+    }
+
+    public record EffectSpec(
+            PotionEffectType type,
+            EffectGroup group,
+            CustomEffectType customType,
+            boolean cleanseable,
+            String displayName
+    ) {}
+
+    private static final Map<PotionEffectType, EffectSpec> EFFECT_CATALOG = new HashMap<>();
+
+    static {
+        // 1. Nhóm BUFF (giữ nguyên Vanilla)
+        reg(PotionEffectType.SPEED, EffectGroup.BUFF, null, false, "Tăng Tốc");
+        reg(PotionEffectType.HASTE, EffectGroup.BUFF, null, false, "Đào Nhanh");
+        reg(PotionEffectType.STRENGTH, EffectGroup.BUFF, null, false, "Sức Mạnh");
+        reg(PotionEffectType.INSTANT_HEALTH, EffectGroup.BUFF, null, false, "Hồi Máu Tức Thì");
+        reg(PotionEffectType.JUMP_BOOST, EffectGroup.BUFF, null, false, "Bật Nhảy");
+        reg(PotionEffectType.REGENERATION, EffectGroup.BUFF, null, false, "Hồi Phục");
+        reg(PotionEffectType.RESISTANCE, EffectGroup.BUFF, null, false, "Đề Kháng");
+        reg(PotionEffectType.FIRE_RESISTANCE, EffectGroup.BUFF, null, false, "Kháng Lửa");
+        reg(PotionEffectType.WATER_BREATHING, EffectGroup.BUFF, null, false, "Thở Dưới Nước");
+        reg(PotionEffectType.INVISIBILITY, EffectGroup.BUFF, null, false, "Tàng Hình");
+        reg(PotionEffectType.NIGHT_VISION, EffectGroup.BUFF, null, false, "Nhìn Trong Đêm");
+        reg(PotionEffectType.HEALTH_BOOST, EffectGroup.BUFF, null, false, "Tăng Sinh Lực");
+        reg(PotionEffectType.ABSORPTION, EffectGroup.BUFF, null, false, "Hấp Thụ"); // TUYỆT ĐỐI GIỮ (vẽ tim vàng giáp ảo)
+        reg(PotionEffectType.SATURATION, EffectGroup.BUFF, null, false, "No Đủ");
+        reg(PotionEffectType.LUCK, EffectGroup.BUFF, null, false, "May Mắn");
+        reg(PotionEffectType.SLOW_FALLING, EffectGroup.BUFF, null, false, "Rơi Chậm");
+        reg(PotionEffectType.CONDUIT_POWER, EffectGroup.BUFF, null, false, "Sức Mạnh Thủy Cung");
+        reg(PotionEffectType.DOLPHINS_GRACE, EffectGroup.BUFF, null, false, "Uyển Chuyển");
+        reg(PotionEffectType.HERO_OF_THE_VILLAGE, EffectGroup.BUFF, null, false, "Anh Hùng Làng");
+
+        // 2. Nhóm DEBUFF Vanilla (cleanseable = true, trừ INSTANT_DAMAGE)
+        reg(PotionEffectType.SLOWNESS, EffectGroup.DEBUFF, null, true, "Làm Chậm");
+        reg(PotionEffectType.MINING_FATIGUE, EffectGroup.DEBUFF, null, true, "Mệt Mỏi");
+        reg(PotionEffectType.INSTANT_DAMAGE, EffectGroup.DEBUFF, null, false, "Sát Thương Tức Thì");
+        reg(PotionEffectType.NAUSEA, EffectGroup.DEBUFF, null, true, "Buồn Nôn");
+        reg(PotionEffectType.BLINDNESS, EffectGroup.DEBUFF, null, true, "Mù Lòa");
+        reg(PotionEffectType.HUNGER, EffectGroup.DEBUFF, null, true, "Đói Khát");
+        reg(PotionEffectType.POISON, EffectGroup.DEBUFF, null, true, "Trúng Độc");
+        reg(PotionEffectType.WITHER, EffectGroup.DEBUFF, null, true, "Héo Úa");
+        reg(PotionEffectType.DARKNESS, EffectGroup.DEBUFF, null, true, "Bóng Tối");
+        reg(PotionEffectType.UNLUCK, EffectGroup.DEBUFF, null, true, "Xui Xẻo");
+        reg(PotionEffectType.BAD_OMEN, EffectGroup.DEBUFF, null, true, "Điềm Gở");
+
+        // 3. Nhóm RPG_OVERRIDE (5 hiệu ứng chặn gốc & thay cơ chế RPGCore theo thiết kế v3.0)
+        reg(PotionEffectType.WEAKNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.WEAKNESS, true, "Suy Nhược");
+        reg(PotionEffectType.INFESTED, EffectGroup.RPG_OVERRIDE, CustomEffectType.INFESTED, true, "Ký Sinh");
+        reg(PotionEffectType.OOZING, EffectGroup.RPG_OVERRIDE, CustomEffectType.OOZING, true, "Nhớt Axit");
+        reg(PotionEffectType.WEAVING, EffectGroup.RPG_OVERRIDE, CustomEffectType.WEAVING, true, "Trói Tơ");
+        reg(PotionEffectType.WIND_CHARGED, EffectGroup.RPG_OVERRIDE, CustomEffectType.WIND_CHARGED, true, "Tụ Khí Bộc Phá");
+
+        // 4. Nhóm SPECIAL_VANILLA (giữ nguyên cơ chế Vanilla, không override)
+        reg(PotionEffectType.LEVITATION, EffectGroup.SPECIAL_VANILLA, null, false, "Bay Lên");
+        reg(PotionEffectType.GLOWING, EffectGroup.SPECIAL_VANILLA, null, false, "Phát Sáng");
+        reg(PotionEffectType.RAID_OMEN, EffectGroup.SPECIAL_VANILLA, null, false, "Điềm Báo Công Kích");
+        reg(PotionEffectType.TRIAL_OMEN, EffectGroup.SPECIAL_VANILLA, null, false, "Điềm Báo Thử Thách");
+    }
+
+    private static void reg(
+            PotionEffectType type,
+            EffectGroup group,
+            CustomEffectType customType,
+            boolean cleanseable,
+            String displayName
+    ) {
+        if (type == null) return;
+        EFFECT_CATALOG.put(type, new EffectSpec(type, group, customType, cleanseable, displayName));
+    }
+
+    public static EffectSpec getEffectSpec(PotionEffectType type) {
+        return (type != null) ? EFFECT_CATALOG.get(type) : null;
+    }
+
+    public static EffectGroup getEffectGroup(PotionEffectType type) {
+        EffectSpec spec = getEffectSpec(type);
+        return (spec != null) ? spec.group() : EffectGroup.OTHER;
+    }
+
+    public static boolean isBuff(PotionEffectType type) {
+        return getEffectGroup(type) == EffectGroup.BUFF;
+    }
+
+    public static boolean isDebuff(PotionEffectType type) {
+        EffectGroup group = getEffectGroup(type);
+        return group == EffectGroup.DEBUFF || group == EffectGroup.RPG_OVERRIDE;
+    }
+
+    public static boolean isOverridden(PotionEffectType type) {
+        return getEffectGroup(type) == EffectGroup.RPG_OVERRIDE;
+    }
+
+    /** Đếm tổng debuff đang dính (gồm cả DEBUFF Vanilla và hiệu ứng custom override). */
+    public static int countActiveDebuffs(LivingEntity target) {
+        if (target == null) return 0;
+        int count = 0;
+        for (PotionEffect effect : target.getActivePotionEffects()) {
+            if (getEffectGroup(effect.getType()) == EffectGroup.DEBUFF) count++;
+        }
+        EnumMap<CustomEffectType, ActiveCustomEffect> customs = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+        if (customs != null && !customs.isEmpty()) {
+            long now = System.currentTimeMillis();
+            for (CustomEffectType type : new ArrayList<>(customs.keySet())) {
+                if (getValidEffect(customs, type, now) != null) count++;
+            }
+        }
+        return count;
+    }
+
+    // =========================================================================
+    // KHỐI 2: STATE MAPS, LISTENER HỢP NHẤT & HOOK COMBATMANAGER
+    // =========================================================================
+    private static final class TimedSpeed {
+        final double pctPts;
+        final long expireAt;
+        BukkitTask clearTask;
+
+        TimedSpeed(double pctPts, long expireAt) {
+            this.pctPts = pctPts;
+            this.expireAt = expireAt;
+        }
+
+        boolean isExpired(long now) {
+            return now >= expireAt;
+        }
+
+        void cancelTask() {
+            if (clearTask != null) {
+                clearTask.cancel();
+                clearTask = null;
+            }
+        }
+    }
+
+    private static final class TimedSlow {
+        final double slowFraction;
+        final long expireAt;
+        BukkitTask clearTask;
+
+        TimedSlow(double slowFraction, long expireAt) {
+            this.slowFraction = slowFraction;
+            this.expireAt = expireAt;
+        }
+
+        boolean isExpired(long now) {
+            return now > expireAt;
+        }
+
+        void cancelTask() {
+            if (clearTask != null) {
+                clearTask.cancel();
+                clearTask = null;
+            }
+        }
+    }
+
+    private static final class RootState {
+        long expireAt;
+        boolean forced;
+        final float origWalkSpeed;
+        BukkitTask task;
+
+        RootState(long expireAt, boolean forced, float origWalkSpeed) {
+            this.expireAt = expireAt;
+            this.forced = forced;
+            this.origWalkSpeed = origWalkSpeed;
+        }
+
+        void cancelTask() {
+            if (task != null) {
+                task.cancel();
+                task = null;
+            }
+        }
+    }
+
+    private static final class AntiHealState {
+        long startAt;
+        long expireAt;
+        int refreshedCount;
+        long pendingImmunityMs;
+        long immuneUntil;
+        BukkitTask endTask;
+
+        void cancelTask() {
+            if (endTask != null) {
+                endTask.cancel();
+                endTask = null;
+            }
+        }
+
+        void clearActive() {
+            startAt = 0L;
+            expireAt = 0L;
+            refreshedCount = 0;
+            pendingImmunityMs = 0L;
+            cancelTask();
+        }
+    }
+
+    private static final class ActiveCustomEffect {
+        int amplifier;
+        long expireAt; // Long.MAX_VALUE = vô hạn
+        UUID attackerId;
+        boolean pulseToggle;
+
+        ActiveCustomEffect(int amplifier, long expireAt, UUID attackerId) {
+            this.amplifier = Math.max(0, amplifier);
+            this.expireAt = expireAt;
+            this.attackerId = attackerId;
+        }
+
+        int getTier() {
+            return amplifier + 1;
+        }
+
+        boolean isExpired(long now) {
+            return expireAt != Long.MAX_VALUE && now >= expireAt;
+        }
+    }
+
+    private static final class TrueDamageProbe {
+        boolean fired;
+        boolean cancelled;
+    }
+
+    public enum AntiHealResult {
+        APPLIED,
+        REFRESHED,
+        BLOCKED_IMMUNE,
+        BLOCKED_MAX_REFRESH
+    }
+
+    private static final Map<UUID, Map<String, TimedSpeed>> SKILL_SPEED_BUFFS = new HashMap<>();
+    private static final Map<UUID, Map<String, TimedSlow>> ACTIVE_SLOWS = new HashMap<>();
+    private static final Map<UUID, RootState> ACTIVE_ROOTS = new HashMap<>();
+    private static final Map<UUID, AntiHealState> ACTIVE_ANTI_HEALS = new HashMap<>();
+    private static final Map<UUID, EnumMap<CustomEffectType, ActiveCustomEffect>> ACTIVE_CUSTOM_EFFECTS = new HashMap<>();
+    private static final Map<UUID, TrueDamageProbe> TRUE_DAMAGE_PROBES = new HashMap<>();
+
+    private static Object cachedRootCoreRef;
+    private static NamespacedKey cachedRootKbKey;
+    private static boolean lifecycleRegistered;
+    private static BukkitTask customEffectTask;
+    private static long customTickCount;
+
+    private static final Listener LIFECYCLE_LISTENER = new Listener() {
+        @EventHandler(priority = EventPriority.MONITOR)
         public void onTrueDamageProbe(EntityDamageEvent event) {
-            TrueDamageProbe probe = trueDamageProbes.get(event.getEntity().getUniqueId());
+            TrueDamageProbe probe = TRUE_DAMAGE_PROBES.get(event.getEntity().getUniqueId());
             if (probe != null) {
                 probe.fired = true;
                 probe.cancelled = event.isCancelled();
             }
         }
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onVanillaPotionEffect(EntityPotionEffectEvent event) {
+            if (!(event.getEntity() instanceof LivingEntity target)) return;
+
+            if (event.getCause() == EntityPotionEffectEvent.Cause.MILK
+                    && (event.getAction() == EntityPotionEffectEvent.Action.CLEARED
+                    || event.getAction() == EntityPotionEffectEvent.Action.REMOVED)) {
+                if (hasAnyCustomEffect(target)) {
+                    clearAllCustomEffects(target);
+                }
+                return;
+            }
+
+            if (event.getAction() != EntityPotionEffectEvent.Action.ADDED
+                    && event.getAction() != EntityPotionEffectEvent.Action.CHANGED) {
+                return;
+            }
+
+            PotionEffect next = event.getNewEffect();
+            if (next == null) return;
+
+            CustomEffectType custom = CustomEffectType.fromVanilla(next.getType());
+            if (custom == null) return;
+
+            event.setCancelled(true);
+            applyCustomEffect(target, custom, next.getDuration(), next.getAmplifier(), null);
+        }
+
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void onEntityDeath(EntityDeathEvent event) {
+            LivingEntity dead = event.getEntity();
+            handleInfestedDeath(dead);
+
+            UUID uuid = dead.getUniqueId();
+            ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+            TRUE_DAMAGE_PROBES.remove(uuid);
+
+            Map<String, TimedSpeed> speeds = SKILL_SPEED_BUFFS.remove(uuid);
+            if (speeds != null) speeds.values().forEach(TimedSpeed::cancelTask);
+
+            Map<String, TimedSlow> slows = ACTIVE_SLOWS.remove(uuid);
+            if (slows != null) slows.values().forEach(TimedSlow::cancelTask);
+
+            clearAntiHeal(dead, true);
+
+            if (ACTIVE_ROOTS.containsKey(uuid)) {
+                removeAbsoluteRoot(dead);
+            }
+            if (dead instanceof Player p && p.hasMetadata(META_HOVERING)) {
+                removeCustomHover(p, false);
+            }
+        }
+
+        @EventHandler(priority = EventPriority.MONITOR)
+        public void onPlayerQuit(PlayerQuitEvent event) {
+            cleanupPlayer(event.getPlayer());
+        }
     };
 
-    private static boolean ensureTrueDamageListener(RPGCore core) {
-        if (trueDamageListenerRegistered) return true;
-        if (core == null || !core.isEnabled()) return false;
-        Bukkit.getPluginManager().registerEvents(TRUE_DAMAGE_LISTENER, core);
-        trueDamageListenerRegistered = true;
-        return true;
-    }
-
-    // ==========================================
-    // [SIÊU HOOK]: TỰ ĐỘNG TRỪ/CỘNG TỐC CHẠY CHO PLAYER KHI BỊ SLOW/SPEED
-    // ==========================================
     static {
-        CombatManager.registerStatModifier(new CombatManager.IStatModifier() {
+        CombatManager.registerStatModifier((player, stats) -> {
+            if (player == null || stats == null) return;
+            long now = System.currentTimeMillis();
+            UUID uuid = player.getUniqueId();
+
+            // 1. Buff tốc độ từ skill (applySpeed - cộng dồn khác sourceKey)
+            Map<String, TimedSpeed> speeds = SKILL_SPEED_BUFFS.get(uuid);
+            if (speeds != null && !speeds.isEmpty()) {
+                double totalSpeed = 0.0;
+                var it = speeds.entrySet().iterator();
+                while (it.hasNext()) {
+                    TimedSpeed s = it.next().getValue();
+                    if (s.isExpired(now)) {
+                        s.cancelTask();
+                        it.remove();
+                    } else {
+                        totalSpeed += s.pctPts;
+                    }
+                }
+                if (speeds.isEmpty()) SKILL_SPEED_BUFFS.remove(uuid);
+                if (totalSpeed > 0.0) {
+                    stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) + totalSpeed);
+                }
+            }
+
+            // 2. Slow thông thường (applySlow - cộng dồn khác sourceKey)
+            Map<String, TimedSlow> slows = ACTIVE_SLOWS.get(uuid);
+            if (slows != null && !slows.isEmpty()) {
+                double totalSlow = 0.0;
+                var it = slows.entrySet().iterator();
+                while (it.hasNext()) {
+                    TimedSlow s = it.next().getValue();
+                    if (s.isExpired(now)) {
+                        s.cancelTask();
+                        it.remove();
+                    } else {
+                        totalSlow += (s.slowFraction * 100.0);
+                    }
+                }
+                if (slows.isEmpty()) ACTIVE_SLOWS.remove(uuid);
+                if (totalSlow > 0.0) {
+                    stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - totalSlow);
+                }
+            }
+
+            // 3. Debuff chỉ số từ override Vanilla (OOZING, WEAVING)
+            EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(uuid);
+            if (effects == null || effects.isEmpty()) return;
+
+            ActiveCustomEffect oozing = getValidEffect(effects, CustomEffectType.OOZING, now);
+            if (oozing != null && !player.hasMetadata(META_IMMUNE_TO_CC)) {
+                double slowPctPts = Math.min(35.0, 10.0 + (5.0 * oozing.amplifier));
+                stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - slowPctPts);
+            }
+
+            ActiveCustomEffect weaving = getValidEffect(effects, CustomEffectType.WEAVING, now);
+            if (weaving != null) {
+                if (!player.hasMetadata(META_IMMUNE_TO_CC)) {
+                    double slowPctPts = Math.min(45.0, 20.0 + (5.0 * weaving.amplifier));
+                    stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - slowPctPts);
+                }
+                double dodgeLossPts = Math.min(50.0, 10.0 * weaving.getTier());
+                stats.put(STAT_DODGE, stats.getOrDefault(STAT_DODGE, 0.0) - dodgeLossPts);
+            }
+        });
+
+        CombatManager.registerCombatModifier(new CombatManager.ICombatModifier() {
             @Override
-            public void applyBonusStats(Player player, Map<String, Double> stats) {
-                RPGCore core = RPGCore.getInstance();
-                long now = System.currentTimeMillis();
+            public double getOutgoingDamageModifier(LivingEntity attacker, LivingEntity victim) {
+                int weakTier = getCustomEffectTier(attacker, CustomEffectType.WEAKNESS);
+                return (weakTier > 0) ? -Math.min(0.80, 0.10 * weakTier) : 0.0;
+            }
 
-                if (player.hasMetadata("STATUS_SLOW_PERCENT") && player.hasMetadata("STATUS_SLOW_EXPIRE")) {
-                    long expire = getLongMeta(player, "STATUS_SLOW_EXPIRE", 0L);
-                    if (now <= expire) {
-                        double slowPct = getDoubleMeta(player, "STATUS_SLOW_PERCENT", 0.0);
-                        // Trừ trực tiếp vào Tốc độ di chuyển (VD: 0.15 = -15%)
-                        stats.put("Tốc độ di chuyển", stats.getOrDefault("Tốc độ di chuyển", 0.0) - (slowPct * 100.0));
-                    } else {
-                        player.removeMetadata("STATUS_SLOW_PERCENT", core);
-                        player.removeMetadata("STATUS_SLOW_EXPIRE", core);
-                    }
-                }
-
-                if (player.hasMetadata("STATUS_SPEED_PERCENT") && player.hasMetadata("STATUS_SPEED_EXPIRE")) {
-                    long expire = getLongMeta(player, "STATUS_SPEED_EXPIRE", 0L);
-                    if (now <= expire) {
-                        double speedPct = getDoubleMeta(player, "STATUS_SPEED_PERCENT", 0.0);
-                        // Cộng trực tiếp vào Tốc độ di chuyển (VD: 0.15 = +15%)
-                        stats.put("Tốc độ di chuyển", stats.getOrDefault("Tốc độ di chuyển", 0.0) + (speedPct * 100.0));
-                    } else {
-                        player.removeMetadata("STATUS_SPEED_PERCENT", core);
-                        player.removeMetadata("STATUS_SPEED_EXPIRE", core);
-                    }
-                }
+            @Override
+            public double getTargetArmorReductionPercentage(LivingEntity target) {
+                int oozingTier = getCustomEffectTier(target, CustomEffectType.OOZING);
+                return (oozingTier > 0) ? Math.min(0.50, 0.10 * oozingTier) : 0.0;
             }
         });
     }
 
-    // ==========================================
-    // HÀM TÍNH TOÁN KHÁNG HIỆU ỨNG CHUNG
-    // ==========================================
+    public static void init() {
+        ensureLifecycle(RPGCore.getInstance());
+    }
+
+    public static void shutdown() {
+        if (customEffectTask != null) {
+            customEffectTask.cancel();
+            customEffectTask = null;
+        }
+        for (UUID uuid : new ArrayList<>(ACTIVE_ROOTS.keySet())) {
+            Entity e = Bukkit.getEntity(uuid);
+            if (e instanceof LivingEntity le) {
+                removeAbsoluteRoot(le);
+            } else {
+                RootState removed = ACTIVE_ROOTS.remove(uuid);
+                if (removed != null) removed.cancelTask();
+            }
+        }
+        for (Map<String, TimedSpeed> map : SKILL_SPEED_BUFFS.values()) {
+            for (TimedSpeed speed : map.values()) speed.cancelTask();
+        }
+        for (Map<String, TimedSlow> map : ACTIVE_SLOWS.values()) {
+            for (TimedSlow slow : map.values()) slow.cancelTask();
+        }
+        for (AntiHealState ah : ACTIVE_ANTI_HEALS.values()) ah.cancelTask();
+
+        SKILL_SPEED_BUFFS.clear();
+        ACTIVE_SLOWS.clear();
+        ACTIVE_ROOTS.clear();
+        ACTIVE_ANTI_HEALS.clear();
+        ACTIVE_CUSTOM_EFFECTS.clear();
+        TRUE_DAMAGE_PROBES.clear();
+        customTickCount = 0L;
+        lifecycleRegistered = false;
+        cachedRootCoreRef = null;
+        cachedRootKbKey = null;
+    }
+
+    private static boolean ensureLifecycle(RPGCore core) {
+        if (lifecycleRegistered) return true;
+        if (core == null || !core.isEnabled()) return false;
+        Bukkit.getPluginManager().registerEvents(LIFECYCLE_LISTENER, core);
+        lifecycleRegistered = true;
+        return true;
+    }
+
+    // =========================================================================
+    // KHỐI 3: KHÁNG HIỆU ỨNG, APPLY EFFECT & CUSTOM OVERRIDE TASK
+    // =========================================================================
     public static double getEffectResistance(LivingEntity target, PotionEffectType type) {
         if (target == null) return 0.0;
         double resistance = 0.0;
 
         if (target instanceof Player player) {
-            RPGPlayer rpgPlayer = RPGCore.getInstance().getPlayerManager().getRPGPlayer(player.getUniqueId());
+            RPGCore core = RPGCore.getInstance();
+            RPGPlayer rpgPlayer = (core != null && core.getPlayerManager() != null)
+                    ? core.getPlayerManager().getRPGPlayer(player.getUniqueId()) : null;
             if (rpgPlayer != null) {
                 resistance = rpgPlayer.getTotalStatsMap().getOrDefault("Kháng hiệu ứng", 0.0);
+                resistance += LegacyMeta.getResonanceEffectResist(player);
 
-                if (player.hasMetadata("Resonance_Stats")) {
-                    List<MetadataValue> meta = player.getMetadata("Resonance_Stats");
-                    if (meta != null && !meta.isEmpty() && meta.get(0).value() instanceof Map<?, ?> rawMap) {
-                        Object er = rawMap.get("EffectResistance");
-                        if (er instanceof Number num) {
-                            resistance += num.doubleValue();
-                        }
-                    }
-                }
-
-                int swiftCount = rpgPlayer.getStats().setCounts.getOrDefault("swift", 0);
-                if (swiftCount >= 4 && type != null && type.equals(PotionEffectType.SLOWNESS)) {
-                    return 100.0; // Miễn nhiễm hoàn toàn
+                if (rpgPlayer.hasSetBonus("swift", 4) && PotionEffectType.SLOWNESS.equals(type)) {
+                    return 100.0;
                 }
             }
-        } else if (target.hasMetadata("Effect_Resistance")) {
-            resistance = getDoubleMeta(target, "Effect_Resistance", 0.0);
+        } else if (target.hasMetadata(META_EFFECT_RESISTANCE)) {
+            resistance = LegacyMeta.getMobEffectResist(target);
         }
 
         return Math.max(0.0, Math.min(100.0, resistance));
     }
 
-    // ==========================================
-    // 1. HÀM APPLY POTION EFFECT VANILLA
-    // ==========================================
     public static void applyEffect(LivingEntity target, PotionEffectType type, int durationTicks, int amplifier) {
-        if (target == null || type == null || durationTicks <= 0) return;
+        if (target == null || type == null || durationTicks == 0 || durationTicks < -1) return;
 
-        double resistance = getEffectResistance(target, type);
+        CustomEffectType custom = CustomEffectType.fromVanilla(type);
+        if (custom != null) {
+            applyCustomEffect(target, custom, durationTicks, amplifier, null);
+            return;
+        }
+
+        double resistance = isBuff(type) ? 0.0 : getEffectResistance(target, type);
         if (resistance >= 100.0) {
-            if (target instanceof Player && type.equals(PotionEffectType.SLOWNESS)) {
+            if (target instanceof Player && PotionEffectType.SLOWNESS.equals(type)) {
                 target.sendMessage("§a§l[SWIFT] §fBạn đã miễn nhiễm với hiệu ứng!");
             }
             return;
         }
 
-        int finalDuration = (int) (durationTicks * (1.0 - (resistance / 100.0)));
-        if (finalDuration > 0) {
+        int finalDuration = (durationTicks == -1)
+                ? -1
+                : (int) Math.round(durationTicks * (1.0 - (resistance / 100.0)));
+        if (finalDuration == -1 || finalDuration > 0) {
             target.addPotionEffect(new PotionEffect(type, finalDuration, amplifier));
         }
     }
 
-    // ==========================================
-    // LÀM CHẬM UNIVERSAL (CHỈ GHI ĐÈ KHI MỨC CAO HƠN, CÙNG CẤP THÌ THỜI GIAN DÀI HƠN)
-    // ==========================================
+    public static void applyCustomEffect(LivingEntity target, CustomEffectType type, int durationTicks, int amplifier) {
+        applyCustomEffect(target, type, durationTicks, amplifier, null);
+    }
+
+    public static void applyCustomEffect(
+            LivingEntity target,
+            CustomEffectType type,
+            int durationTicks,
+            int amplifier,
+            LivingEntity attacker
+    ) {
+        if (target == null || type == null || !target.isValid() || target.isDead()) return;
+        if (durationTicks == 0 || durationTicks < -1) return;
+
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || !ensureLifecycle(core)) return;
+
+        double resistance = getEffectResistance(target, type.getVanillaType());
+        if (resistance >= 100.0) {
+            if (target instanceof Player p) {
+                p.sendMessage("§a§l[MIỄN NHIỄM] §fBạn đã kháng lại hiệu ứng §e" + type.getDisplayName() + "§f!");
+            }
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        long newExpire;
+        if (durationTicks == -1) {
+            newExpire = Long.MAX_VALUE;
+        } else {
+            int finalDuration = (int) Math.round(durationTicks * (1.0 - (resistance / 100.0)));
+            if (finalDuration <= 0) return;
+            newExpire = now + (finalDuration * 50L);
+        }
+
+        int safeAmp = Math.max(0, amplifier);
+        UUID attackerId = (attacker != null) ? attacker.getUniqueId() : null;
+        EnumMap<CustomEffectType, ActiveCustomEffect> effects =
+                ACTIVE_CUSTOM_EFFECTS.computeIfAbsent(target.getUniqueId(), k -> new EnumMap<>(CustomEffectType.class));
+        ActiveCustomEffect existing = getValidEffect(effects, type, now);
+
+        if (existing != null) {
+            if (safeAmp < existing.amplifier) return;
+            if (safeAmp == existing.amplifier && existing.expireAt == Long.MAX_VALUE) return;
+            if (safeAmp == existing.amplifier && newExpire != Long.MAX_VALUE && newExpire <= existing.expireAt) return;
+            existing.amplifier = safeAmp;
+            existing.expireAt = newExpire;
+            if (attackerId != null) existing.attackerId = attackerId;
+        } else {
+            effects.put(type, new ActiveCustomEffect(safeAmp, newExpire, attackerId));
+        }
+
+        if (target.hasPotionEffect(type.getVanillaType())) {
+            target.removePotionEffect(type.getVanillaType());
+        }
+
+        if (type == CustomEffectType.OOZING || type == CustomEffectType.WEAVING) {
+            if (target instanceof Player p) {
+                refreshMoveSpeed(p);
+            } else {
+                applyMobOverrideSlow(target, type, safeAmp, (durationTicks == -1) ? 60 : Math.min(durationTicks, 60));
+            }
+        }
+
+        ensureCustomEffectTask(core);
+    }
+
+    private static void applyMobOverrideSlow(LivingEntity mob, CustomEffectType type, int customAmp, int ticks) {
+        if (ACTIVE_ROOTS.containsKey(mob.getUniqueId()) || mob.hasMetadata(META_IMMUNE_TO_CC)) return;
+        int slowAmp = (type == CustomEffectType.WEAVING) ? Math.min(2, 1 + customAmp) : Math.min(1, customAmp);
+        PotionEffect existing = mob.getPotionEffect(PotionEffectType.SLOWNESS);
+        if (existing != null && existing.getAmplifier() > slowAmp) return;
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, Math.max(20, ticks), slowAmp, false, false, false));
+    }
+
+    private static void ensureCustomEffectTask(RPGCore core) {
+        if (customEffectTask != null && !customEffectTask.isCancelled()) return;
+        if (core == null || !core.isEnabled()) return;
+
+        customEffectTask = new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (ACTIVE_CUSTOM_EFFECTS.isEmpty()) {
+                    this.cancel();
+                    customEffectTask = null;
+                    return;
+                }
+
+                long now = System.currentTimeMillis();
+                boolean runWindPulse = (++customTickCount % 2L == 0L);
+
+                for (UUID uuid : new ArrayList<>(ACTIVE_CUSTOM_EFFECTS.keySet())) {
+                    EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(uuid);
+                    if (effects == null || effects.isEmpty()) {
+                        ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+                        continue;
+                    }
+
+                    Entity entity = Bukkit.getEntity(uuid);
+                    if (!(entity instanceof LivingEntity target) || !target.isValid() || target.isDead()) {
+                        ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+                        continue;
+                    }
+
+                    boolean speedDirty = false;
+                    for (CustomEffectType type : new ArrayList<>(effects.keySet())) {
+                        ActiveCustomEffect state = effects.get(type);
+                        if (state == null) continue;
+
+                        if (state.isExpired(now)) {
+                            effects.remove(type);
+                            if (type == CustomEffectType.OOZING || type == CustomEffectType.WEAVING) speedDirty = true;
+                            continue;
+                        }
+
+                        switch (type) {
+                            case INFESTED -> tickInfested(target, state);
+                            case OOZING -> {
+                                if (!(target instanceof Player)) applyMobOverrideSlow(target, type, state.amplifier, 35);
+                                spawnParticle(target.getWorld(), Particle.ITEM_SLIME, target.getLocation().add(0, 1.0, 0), 3, 0.3, 0.3, 0.3, 0.0);
+                            }
+                            case WEAVING -> {
+                                if (!(target instanceof Player)) applyMobOverrideSlow(target, type, state.amplifier, 35);
+                                spawnParticle(target.getWorld(), Particle.CLOUD, target.getLocation().add(0, 0.8, 0), 2, 0.25, 0.25, 0.25, 0.01);
+                            }
+                            case WIND_CHARGED -> {
+                                if (runWindPulse) tickWindChargedPulse(target, state);
+                            }
+                            case WEAKNESS -> {
+                                // Đã áp dụng qua CombatManager.ICombatModifier.getOutgoingDamageModifier
+                            }
+                        }
+
+                        if (!target.isValid() || target.isDead()) break;
+                    }
+
+                    if (effects.isEmpty()) {
+                        ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+                    }
+                    if (speedDirty && target instanceof Player p && p.isOnline()) {
+                        refreshMoveSpeed(p);
+                    }
+                }
+
+                if (ACTIVE_CUSTOM_EFFECTS.isEmpty()) {
+                    this.cancel();
+                    customEffectTask = null;
+                }
+            }
+        }.runTaskTimer(core, 20L, 20L);
+    }
+
+    private static void tickInfested(LivingEntity target, ActiveCustomEffect state) {
+        if (!target.isValid() || target.isDead()) return;
+        double maxHp = getMaxHealth(target);
+        int tier = state.getTier();
+        double dotDmg = Math.max(5.0, Math.min(80.0 * tier, maxHp * (0.01 + 0.005 * state.amplifier)));
+        spawnParticle(target.getWorld(), Particle.SMOKE, target.getLocation().add(0, 1.0, 0), 4, 0.25, 0.3, 0.25, 0.02);
+        applyTrueDamage(target, dotDmg, resolveLiving(state.attackerId), false);
+    }
+
+    private static void handleInfestedDeath(LivingEntity dead) {
+        EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(dead.getUniqueId());
+        if (effects == null) return;
+        ActiveCustomEffect state = effects.remove(CustomEffectType.INFESTED);
+        if (state == null || state.isExpired(System.currentTimeMillis())) return;
+
+        double maxHp = getMaxHealth(dead);
+        int tier = state.getTier();
+        double burstDmg = Math.max(20.0, Math.min(180.0 * tier, maxHp * (0.04 + 0.02 * state.amplifier)));
+        LivingEntity attacker = resolveLiving(state.attackerId);
+        Player atkPlayer = (attacker instanceof Player p) ? p : null;
+
+        Location center = dead.getLocation().clone().add(0, 0.8, 0);
+        World world = dead.getWorld();
+        spawnParticle(world, Particle.SMOKE, center, 16, 0.8, 0.5, 0.8, 0.05);
+        spawnParticle(world, Particle.CRIT, center, 12, 0.9, 0.4, 0.9, 0.08);
+        world.playSound(center, Sound.ENTITY_SILVERFISH_DEATH, 0.9f, 0.7f);
+
+        for (Entity e : world.getNearbyEntities(center, 3.5, 2.5, 3.5)) {
+            if (!(e instanceof LivingEntity nearby) || nearby.getUniqueId().equals(dead.getUniqueId())) continue;
+            if (!nearby.isValid() || nearby.isDead()) continue;
+            if (atkPlayer != null && !CombatManager.canTarget(atkPlayer, nearby)) continue;
+            applyTrueDamage(nearby, burstDmg, attacker, false);
+        }
+    }
+
+    private static void tickWindChargedPulse(LivingEntity target, ActiveCustomEffect state) {
+        if (!target.isValid() || target.isDead()) return;
+        boolean pushOutward = state.pulseToggle;
+        state.pulseToggle = !state.pulseToggle;
+
+        Location center = target.getLocation().clone().add(0, 0.8, 0);
+        World world = target.getWorld();
+        double force = Math.min(0.85, 0.35 + (0.10 * state.amplifier));
+        LivingEntity attacker = resolveLiving(state.attackerId);
+        Player atkPlayer = (attacker instanceof Player p) ? p : null;
+
+        spawnParticle(world, Particle.CLOUD, center, 10, 0.8, 0.3, 0.8, 0.04);
+        world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.55f, pushOutward ? 1.4f : 0.8f);
+
+        for (Entity e : world.getNearbyEntities(center, 4.0, 2.5, 4.0)) {
+            if (!(e instanceof LivingEntity nearby) || nearby.getUniqueId().equals(target.getUniqueId())) continue;
+            if (!nearby.isValid() || nearby.isDead()) continue;
+            if (atkPlayer != null && !CombatManager.canTarget(atkPlayer, nearby)) continue;
+            if (target instanceof Player self && !CombatManager.canTarget(self, nearby)) continue;
+
+            Vector dir = pushOutward
+                    ? nearby.getLocation().toVector().subtract(target.getLocation().toVector())
+                    : target.getLocation().toVector().subtract(nearby.getLocation().toVector());
+            if (dir.lengthSquared() < EPS) continue;
+
+            dir.normalize().multiply(force);
+            dir.setY(Math.min(0.35, force * 0.45));
+            nearby.setVelocity(calculateResistedVelocity(nearby, dir));
+        }
+    }
+
+    public static boolean hasCustomEffect(LivingEntity target, CustomEffectType type) {
+        return getCustomEffectTier(target, type) > 0;
+    }
+
+    public static boolean hasAnyCustomEffect(LivingEntity target) {
+        if (target == null) return false;
+        EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+        if (effects == null || effects.isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        for (CustomEffectType type : new ArrayList<>(effects.keySet())) {
+            if (getValidEffect(effects, type, now) != null) return true;
+        }
+        return false;
+    }
+
+    public static int getCustomEffectAmplifier(LivingEntity target, CustomEffectType type) {
+        if (target == null || type == null) return -1;
+        EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+        if (effects == null) return -1;
+        ActiveCustomEffect state = getValidEffect(effects, type, System.currentTimeMillis());
+        return (state != null) ? state.amplifier : -1;
+    }
+
+    public static int getCustomEffectTier(LivingEntity target, CustomEffectType type) {
+        int amp = getCustomEffectAmplifier(target, type);
+        return (amp >= 0) ? (amp + 1) : 0;
+    }
+
+    public static void removeCustomEffect(LivingEntity target, CustomEffectType type) {
+        if (target == null || type == null) return;
+        EnumMap<CustomEffectType, ActiveCustomEffect> effects = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+        if (effects == null) return;
+        if (effects.remove(type) != null && effects.isEmpty()) {
+            ACTIVE_CUSTOM_EFFECTS.remove(target.getUniqueId());
+        }
+        if ((type == CustomEffectType.OOZING || type == CustomEffectType.WEAVING) && target instanceof Player p) {
+            refreshMoveSpeed(p);
+        }
+    }
+
+    public static void clearAllCustomEffects(LivingEntity target) {
+        if (target == null) return;
+        EnumMap<CustomEffectType, ActiveCustomEffect> removed = ACTIVE_CUSTOM_EFFECTS.remove(target.getUniqueId());
+        if (removed != null && target instanceof Player p
+                && (removed.containsKey(CustomEffectType.OOZING) || removed.containsKey(CustomEffectType.WEAVING))) {
+            refreshMoveSpeed(p);
+        }
+    }
+
+    private static ActiveCustomEffect getValidEffect(
+            EnumMap<CustomEffectType, ActiveCustomEffect> map,
+            CustomEffectType type,
+            long now
+    ) {
+        ActiveCustomEffect state = map.get(type);
+        if (state == null) return null;
+        if (state.isExpired(now)) {
+            map.remove(type);
+            return null;
+        }
+        return state;
+    }
+
+    // =========================================================================
+    // KHỐI 4: LÀM CHẬM, TĂNG TỐC, KHÁNG CC / KÉO ĐẨY & ROOT (CRASH-SAFE)
+    // =========================================================================
+    public static void applySpeed(Player p, int durationTicks, double speedPercent) {
+        applySpeed(p, "default", durationTicks, speedPercent);
+    }
+
+    public static void applySpeed(Player p, String sourceKey, int durationTicks, double speedPercent) {
+        if (p == null || !p.isOnline() || durationTicks <= 0 || speedPercent <= 0.0) return;
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return;
+
+        String key = (sourceKey == null || sourceKey.isBlank()) ? "default" : sourceKey;
+        long now = System.currentTimeMillis();
+        long newExpire = now + (durationTicks * 50L);
+        double pctPts = speedPercent * 100.0;
+        UUID uuid = p.getUniqueId();
+
+        Map<String, TimedSpeed> speeds = SKILL_SPEED_BUFFS.computeIfAbsent(uuid, k -> new HashMap<>());
+        TimedSpeed existing = speeds.get(key);
+        if (existing != null && !existing.isExpired(now)) {
+            if (pctPts < existing.pctPts - EPS) return;
+            if (Math.abs(pctPts - existing.pctPts) <= EPS && newExpire <= existing.expireAt) return;
+        }
+        if (existing != null) existing.cancelTask();
+
+        TimedSpeed next = new TimedSpeed(pctPts, newExpire);
+        speeds.put(key, next);
+        refreshMoveSpeed(p);
+
+        next.clearTask = new BukkitRunnable() {
+            @Override
+            public void run() {
+                Map<String, TimedSpeed> map = SKILL_SPEED_BUFFS.get(uuid);
+                if (map == null || map.get(key) != next) return;
+                map.remove(key);
+                if (map.isEmpty()) SKILL_SPEED_BUFFS.remove(uuid);
+                if (p.isOnline()) refreshMoveSpeed(p);
+            }
+        }.runTaskLater(core, durationTicks + 1L);
+    }
+
+    public static void clearSpeed(Player p, String sourceKey) {
+        if (p == null || sourceKey == null) return;
+        UUID uuid = p.getUniqueId();
+        Map<String, TimedSpeed> map = SKILL_SPEED_BUFFS.get(uuid);
+        if (map == null) return;
+        TimedSpeed removed = map.remove(sourceKey);
+        if (removed != null) {
+            removed.cancelTask();
+            if (map.isEmpty()) SKILL_SPEED_BUFFS.remove(uuid);
+            if (p.isOnline()) refreshMoveSpeed(p);
+        }
+    }
+
     public static void applySlow(LivingEntity target, int durationTicks, double slowPercent, int mobAmplifier) {
+        applySlow(target, "default", durationTicks, slowPercent, mobAmplifier);
+    }
+
+    public static void applySlow(LivingEntity target, String sourceKey, int durationTicks, double slowPercent, int mobAmplifier) {
         if (target == null || durationTicks <= 0 || slowPercent <= 0.0) return;
-        if (target.hasMetadata("Immune_To_CC")) return;
+        UUID uuid = target.getUniqueId();
+        if (target.hasMetadata(META_IMMUNE_TO_CC) || ACTIVE_ROOTS.containsKey(uuid)) return;
 
         double resistance = getEffectResistance(target, PotionEffectType.SLOWNESS);
         if (resistance >= 100.0) {
@@ -164,103 +942,156 @@ public class StatusEffectManager {
             return;
         }
 
-        int finalDuration = (int) (durationTicks * (1.0 - (resistance / 100.0)));
+        int finalDuration = (int) Math.round(durationTicks * (1.0 - (resistance / 100.0)));
         if (finalDuration <= 0) return;
 
-        // Không cho Slow thường đè ngắn lại Potion khóa cứng của Absolute Root
-        if (target.hasMetadata(META_ROOTED)) return;
-
         RPGCore core = RPGCore.getInstance();
-        long now = System.currentTimeMillis();
-        long newExpire = now + (finalDuration * 50L);
+        if (core == null || !core.isEnabled()) return;
+
+        String key = (sourceKey == null || sourceKey.isBlank()) ? "default" : sourceKey;
 
         if (target instanceof Player p) {
-            long existingExpire = getLongMeta(p, "STATUS_SLOW_EXPIRE", 0L);
-            double existingPct = getDoubleMeta(p, "STATUS_SLOW_PERCENT", 0.0);
+            long now = System.currentTimeMillis();
+            long newExpire = now + (finalDuration * 50L);
 
-            if (now < existingExpire) {
-                if (slowPercent < existingPct - EPS) {
-                    return; // Mức thấp hơn -> bỏ qua
-                }
-                if (Math.abs(slowPercent - existingPct) <= EPS && newExpire <= existingExpire) {
-                    return; // Cùng cấp nhưng thời gian không dài hơn -> bỏ qua
-                }
+            Map<String, TimedSlow> slows = ACTIVE_SLOWS.computeIfAbsent(uuid, k -> new HashMap<>());
+            TimedSlow existing = slows.get(key);
+            if (existing != null && !existing.isExpired(now)) {
+                if (slowPercent < existing.slowFraction - EPS) return;
+                if (Math.abs(slowPercent - existing.slowFraction) <= EPS && newExpire <= existing.expireAt) return;
             }
+            if (existing != null) existing.cancelTask();
 
             if (slowPercent >= 1.0) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false), true);
+                p.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false));
             }
+            TimedSlow next = new TimedSlow(slowPercent, newExpire);
+            slows.put(key, next);
+            refreshMoveSpeed(p);
 
-            p.setMetadata("STATUS_SLOW_PERCENT", new FixedMetadataValue(core, slowPercent));
-            p.setMetadata("STATUS_SLOW_EXPIRE", new FixedMetadataValue(core, newExpire));
-
-            RPGPlayer rpgP = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-            if (rpgP != null) rpgP.updateMoveSpeed();
-
-            final long expectedExpire = newExpire;
-            new BukkitRunnable() {
+            next.clearTask = new BukkitRunnable() {
                 @Override
                 public void run() {
-                    if (!p.isOnline() || !p.hasMetadata("STATUS_SLOW_EXPIRE")) return;
-                    long currentExpire = getLongMeta(p, "STATUS_SLOW_EXPIRE", 0L);
-                    if (currentExpire != expectedExpire) return;
-                    if (System.currentTimeMillis() < currentExpire) return;
+                    Map<String, TimedSlow> map = ACTIVE_SLOWS.get(uuid);
+                    if (map == null || map.get(key) != next) return;
+                    if (System.currentTimeMillis() < next.expireAt) return;
 
-                    p.removeMetadata("STATUS_SLOW_PERCENT", core);
-                    p.removeMetadata("STATUS_SLOW_EXPIRE", core);
-
-                    if (!p.hasMetadata(META_ROOTED)) {
-                        PotionEffect jb = p.getPotionEffect(PotionEffectType.JUMP_BOOST);
-                        if (jb != null && (jb.getAmplifier() >= 128 || jb.getAmplifier() < 0)) {
-                            p.removePotionEffect(PotionEffectType.JUMP_BOOST);
-                        }
+                    map.remove(key);
+                    if (map.isEmpty()) ACTIVE_SLOWS.remove(uuid);
+                    if (p.isOnline()) {
+                        if (!ACTIVE_ROOTS.containsKey(uuid) && !hasAnyFullSlow(uuid)) removeHighJumpBoost(p);
+                        refreshMoveSpeed(p);
                     }
-
-                    RPGPlayer latestRpg = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-                    if (latestRpg != null) latestRpg.updateMoveSpeed();
                 }
             }.runTaskLater(core, finalDuration + 1L);
+            return;
+        }
 
-        } else {
-            PotionEffect existing = target.getPotionEffect(PotionEffectType.SLOWNESS);
-            if (existing != null) {
-                int existingAmp = existing.getAmplifier();
-                int existingDur = existing.getDuration(); // -1 là vô hạn
-                if (mobAmplifier < existingAmp) {
-                    return; // Mức thấp hơn -> bỏ qua
-                }
-                if (mobAmplifier == existingAmp && (existingDur == -1 || finalDuration <= existingDur)) {
-                    return; // Cùng cấp nhưng thời gian không dài hơn -> bỏ qua
-                }
-            }
-
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, finalDuration, mobAmplifier), true);
-            if (slowPercent >= 1.0) {
-                target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false), true);
-            }
+        PotionEffect existing = target.getPotionEffect(PotionEffectType.SLOWNESS);
+        if (existing != null) {
+            if (mobAmplifier < existing.getAmplifier()) return;
+            if (mobAmplifier == existing.getAmplifier()
+                    && (existing.getDuration() == -1 || finalDuration <= existing.getDuration())) return;
+        }
+        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, finalDuration, mobAmplifier));
+        if (slowPercent >= 1.0) {
+            target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false));
         }
     }
 
-    // ==========================================
-    // 2. KHÁNG LỰC KÉO/ĐẨY
-    // ==========================================
-    // Thay calculateResistedVelocity trong StatusEffectManager.java:
-    public static Vector calculateResistedVelocity(LivingEntity target, Vector originalVelocity) {
-        if (target == null || originalVelocity == null) return new Vector(0, 0, 0);
-        double factor = getCcVelocityMultiplier(target, 0.0);
-        return originalVelocity.clone().multiply(factor);
+    public static void clearSlow(LivingEntity target) {
+        if (target == null) return;
+        UUID uuid = target.getUniqueId();
+        boolean rooted = ACTIVE_ROOTS.containsKey(uuid);
+        if (!rooted) removeHighJumpBoost(target);
+
+        if (target instanceof Player p) {
+            Map<String, TimedSlow> removed = ACTIVE_SLOWS.remove(uuid);
+            if (removed != null) {
+                removed.values().forEach(TimedSlow::cancelTask);
+                if (!rooted) refreshMoveSpeed(p);
+            }
+        } else if (!rooted) {
+            target.removePotionEffect(PotionEffectType.SLOWNESS);
+        }
     }
 
-    // ==========================================
-    // 3. KHÓA DI CHUYỂN TUYỆT ĐỐI (ROOT - GIỮ NGUYÊN KHI CLEANSE)
-    // ==========================================
-    public static void applyAbsoluteRoot(LivingEntity target, int durationTicks) {
+    public static void clearSlow(LivingEntity target, String sourceKey) {
+        if (target == null || sourceKey == null) return;
+        if (!(target instanceof Player p)) {
+            clearSlow(target);
+            return;
+        }
+        UUID uuid = p.getUniqueId();
+        Map<String, TimedSlow> map = ACTIVE_SLOWS.get(uuid);
+        if (map == null) return;
+        TimedSlow removed = map.remove(sourceKey);
+        if (removed != null) {
+            removed.cancelTask();
+            if (map.isEmpty()) ACTIVE_SLOWS.remove(uuid);
+            boolean rooted = ACTIVE_ROOTS.containsKey(uuid);
+            if (!rooted && !hasAnyFullSlow(uuid)) removeHighJumpBoost(p);
+            if (!rooted) refreshMoveSpeed(p);
+        }
+    }
+
+    private static boolean hasAnyFullSlow(UUID uuid) {
+        Map<String, TimedSlow> map = ACTIVE_SLOWS.get(uuid);
+        if (map == null) return false;
+        long now = System.currentTimeMillis();
+        for (TimedSlow s : map.values()) {
+            if (!s.isExpired(now) && s.slowFraction >= 1.0) return true;
+        }
+        return false;
+    }
+
+    public static boolean isImmuneToCC(LivingEntity target) {
+        return target == null || !target.isValid() || target.isDead()
+                || target.hasMetadata(META_IMMUNE_TO_CC) || ACTIVE_ROOTS.containsKey(target.getUniqueId());
+    }
+
+    public static double getCcVelocityMultiplier(LivingEntity target, double vanillaKbResist) {
+        if (isImmuneToCC(target)) return 0.0;
+        double kbFactor = Math.max(0.0, 1.0 - Math.max(0.0, Math.min(1.0, vanillaKbResist)));
+        double effectFactor = Math.max(0.0, 1.0 - (getEffectResistance(target, null) / 100.0));
+        return kbFactor * effectFactor;
+    }
+
+    public static Vector calculateResistedVelocity(LivingEntity target, Vector originalVelocity) {
+        if (target == null || originalVelocity == null) return new Vector(0, 0, 0);
+        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        double vanillaKb = (kbAttr != null && Double.isFinite(kbAttr.getValue())) ? kbAttr.getValue() : 0.0;
+        return originalVelocity.clone().multiply(getCcVelocityMultiplier(target, vanillaKb));
+    }
+
+    public static void applyPullWithResistance(LivingEntity target, Location destination, double baseForce) {
+        if (target == null || destination == null || target.isDead() || !target.isValid()) return;
+        if (!target.getWorld().equals(destination.getWorld())) return;
+
+        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        double vanillaKb = (kbAttr != null && Double.isFinite(kbAttr.getValue())) ? kbAttr.getValue() : 0.0;
+        double effectiveness = getCcVelocityMultiplier(target, vanillaKb);
+        if (effectiveness <= 0.01) return;
+
+        Vector dir = destination.toVector().subtract(target.getLocation().toVector());
+        if (dir.length() < 0.5) return;
+
+        Vector velocity = dir.normalize().multiply(baseForce * effectiveness);
+        velocity.setY(velocity.getY() + (0.3 * effectiveness));
+        target.setVelocity(velocity);
+    }
+
+    public static void applyForcedRoot(LivingEntity target, int durationTicks) {
         if (target == null || durationTicks <= 0 || !target.isValid() || target.isDead()) return;
+        applyRootInternal(target, durationTicks, true);
+    }
+
+    public static void applyResistableRoot(LivingEntity target, int durationTicks) {
+        if (target == null || durationTicks <= 0 || !target.isValid() || target.isDead()) return;
+        if (target.hasMetadata(META_IMMUNE_TO_CC)) return;
 
         RPGCore core = RPGCore.getInstance();
-
-        // [SET 4] SWIFT: Miễn nhiễm hoàn toàn với Trói Chân (Root)
-        if (target instanceof Player player) {
+        if (target instanceof Player player && core != null && core.getPlayerManager() != null) {
             RPGPlayer rpgPlayer = core.getPlayerManager().getRPGPlayer(player.getUniqueId());
             if (rpgPlayer != null && rpgPlayer.hasSetBonus("swift", 4)) {
                 player.sendMessage("§a§l[SWIFT] §fBạn đã kháng lại hiệu ứng Trói chân!");
@@ -268,29 +1099,46 @@ public class StatusEffectManager {
             }
         }
 
-        long now = System.currentTimeMillis();
-        long newExpire = now + (durationTicks * 50L);
-
-        // Nếu đang bị Root sẵn -> gia hạn thời gian, không ghi đè KB gốc và không tạo thêm task lặp
-        if (target.hasMetadata(META_ROOTED)) {
-            long currentExpire = getLongMeta(target, META_ROOTED, 0L);
-            long finalExpire = Math.max(currentExpire, newExpire);
-            int remainingTicks = Math.max(durationTicks, (int) Math.ceil((finalExpire - now) / 50.0));
-            target.setMetadata(META_ROOTED, new FixedMetadataValue(core, finalExpire));
-            target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, remainingTicks, 250, false, false, false), true);
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, remainingTicks, 10, false, false, false), true);
+        double resistance = getEffectResistance(target, PotionEffectType.SLOWNESS);
+        if (resistance >= 100.0) {
+            if (target instanceof Player player) {
+                player.sendMessage("§a§l[MIỄN NHIỄM] §fBạn đã kháng lại hiệu ứng Trói chân!");
+            }
             return;
         }
 
-        target.setMetadata(META_ROOTED, new FixedMetadataValue(core, newExpire));
-        target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, durationTicks, 250, false, false, false), true);
-        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, durationTicks, 10, false, false, false), true);
+        int finalDuration = (int) Math.round(durationTicks * (1.0 - (resistance / 100.0)));
+        if (finalDuration > 0) applyRootInternal(target, finalDuration, false);
+    }
 
-        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-        if (kbAttr != null && !target.hasMetadata(META_ROOT_ORIG_KB)) {
-            target.setMetadata(META_ROOT_ORIG_KB, new FixedMetadataValue(core, kbAttr.getBaseValue()));
-            kbAttr.setBaseValue(1.0);
+    private static void applyRootInternal(LivingEntity target, int durationTicks, boolean forced) {
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return;
+
+        UUID uuid = target.getUniqueId();
+        long now = System.currentTimeMillis();
+        long newExpire = now + (durationTicks * 50L);
+
+        RootState existing = ACTIVE_ROOTS.get(uuid);
+        if (existing != null) {
+            if (forced) existing.forced = true;
+            existing.expireAt = Math.max(existing.expireAt, newExpire);
+            int remainingTicks = Math.max(durationTicks, (int) Math.ceil((existing.expireAt - now) / 50.0));
+            target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, remainingTicks, 250, false, false, false));
+            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, remainingTicks, 10, false, false, false));
+            return;
         }
+
+        float origWalk = 0.2f;
+        if (target instanceof Player player && player.getWalkSpeed() > 0.0f) {
+            origWalk = player.getWalkSpeed();
+        }
+        RootState state = new RootState(newExpire, forced, origWalk);
+        ACTIVE_ROOTS.put(uuid, state);
+
+        target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, durationTicks, 250, false, false, false));
+        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, durationTicks, 10, false, false, false));
+        addTransientRootKb(target, core);
 
         if (target instanceof Player player) {
             player.setWalkSpeed(0f);
@@ -298,17 +1146,13 @@ public class StatusEffectManager {
         }
 
         Location anchor = target.getLocation().clone();
-
-        new BukkitRunnable() {
+        state.task = new BukkitRunnable() {
             @Override
             public void run() {
-                if (!target.isValid() || target.isDead() || !target.hasMetadata(META_ROOTED)) {
-                    removeAbsoluteRoot(target);
-                    this.cancel();
-                    return;
-                }
-                long currentExpire = getLongMeta(target, META_ROOTED, 0L);
-                if (System.currentTimeMillis() >= currentExpire) {
+                if ((target instanceof Player p && !p.isOnline())
+                        || !target.isValid() || target.isDead()
+                        || ACTIVE_ROOTS.get(uuid) != state
+                        || System.currentTimeMillis() >= state.expireAt) {
                     removeAbsoluteRoot(target);
                     this.cancel();
                     return;
@@ -316,8 +1160,7 @@ public class StatusEffectManager {
 
                 target.setVelocity(new Vector(0, 0, 0));
                 Location current = target.getLocation();
-                if (anchor.getWorld() != null && current.getWorld() != null
-                        && current.getWorld().equals(anchor.getWorld())
+                if (anchor.getWorld() != null && anchor.getWorld().equals(current.getWorld())
                         && current.distanceSquared(anchor) > 0.01) {
                     Location tp = anchor.clone();
                     tp.setYaw(current.getYaw());
@@ -328,40 +1171,71 @@ public class StatusEffectManager {
         }.runTaskTimer(core, 0L, 1L);
     }
 
+    public static boolean isRooted(LivingEntity target) {
+        if (target == null) return false;
+        RootState state = ACTIVE_ROOTS.get(target.getUniqueId());
+        return state != null && System.currentTimeMillis() < state.expireAt;
+    }
+
+    public static boolean isForcedRooted(LivingEntity target) {
+        if (target == null) return false;
+        RootState state = ACTIVE_ROOTS.get(target.getUniqueId());
+        return state != null && state.forced && System.currentTimeMillis() < state.expireAt;
+    }
+
+    public static void removeResistableRoot(LivingEntity target) {
+        if (target == null || !isRooted(target) || isForcedRooted(target)) return;
+        removeAbsoluteRoot(target);
+    }
+
     public static void removeAbsoluteRoot(LivingEntity target) {
-        if (target == null || !target.hasMetadata(META_ROOTED)) return;
+        if (target == null) return;
         RPGCore core = RPGCore.getInstance();
+        RootState state = ACTIVE_ROOTS.remove(target.getUniqueId());
+        if (core != null) removeTransientRootKb(target, core);
+        if (state == null) return;
 
-        target.removeMetadata(META_ROOTED, core);
-
-        PotionEffect jb = target.getPotionEffect(PotionEffectType.JUMP_BOOST);
-        if (jb != null && (jb.getAmplifier() >= 128 || jb.getAmplifier() < 0)) {
-            target.removePotionEffect(PotionEffectType.JUMP_BOOST);
-        }
+        state.cancelTask();
+        removeHighJumpBoost(target);
         target.removePotionEffect(PotionEffectType.SLOWNESS);
 
-        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-        if (kbAttr != null) {
-            double origKb = target.hasMetadata(META_ROOT_ORIG_KB)
-                    ? getDoubleMeta(target, META_ROOT_ORIG_KB, 0.0) : 0.0;
-            kbAttr.setBaseValue(origKb);
-        }
-        target.removeMetadata(META_ROOT_ORIG_KB, core);
-
         if (target instanceof Player player) {
+            player.setWalkSpeed(state.origWalkSpeed > 0.0f ? state.origWalkSpeed : 0.2f);
             player.setCollidable(true);
-            RPGPlayer rpgP = core.getPlayerManager().getRPGPlayer(player.getUniqueId());
-            if (rpgP != null) {
-                rpgP.updateMoveSpeed();
-            } else {
-                player.setWalkSpeed(0.2f);
-            }
+            refreshMoveSpeed(player);
         }
     }
 
-    // ==========================================
-    // 4. BAY LƠ LỬNG AN TOÀN
-    // ==========================================
+    private static NamespacedKey getRootKbKey(RPGCore core) {
+        if (cachedRootKbKey == null || cachedRootCoreRef != core) {
+            cachedRootCoreRef = core;
+            cachedRootKbKey = new NamespacedKey(core, "rpg_root_kb");
+        }
+        return cachedRootKbKey;
+    }
+
+    private static void addTransientRootKb(LivingEntity target, RPGCore core) {
+        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        if (kbAttr == null) return;
+        NamespacedKey key = getRootKbKey(core);
+        for (AttributeModifier mod : kbAttr.getModifiers()) {
+            if (key.equals(mod.getKey())) return;
+        }
+        kbAttr.addTransientModifier(new AttributeModifier(key, 1.0, AttributeModifier.Operation.ADD_NUMBER));
+    }
+
+    private static void removeTransientRootKb(LivingEntity target, RPGCore core) {
+        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        if (kbAttr == null) return;
+        NamespacedKey key = getRootKbKey(core);
+        for (AttributeModifier mod : new ArrayList<>(kbAttr.getModifiers())) {
+            if (key.equals(mod.getKey())) kbAttr.removeModifier(mod);
+        }
+    }
+
+    // =========================================================================
+    // KHỐI 5: HOVER, SAFE FALL, TRUE DAMAGE, ANTI-HEAL, CLEANSE & CLEANUP
+    // =========================================================================
     public static void applyCustomHover(Player player, int durationTicks, float flySpeed, boolean safeFall) {
         applyCustomHover(player, durationTicks, flySpeed, safeFall, true);
     }
@@ -369,30 +1243,23 @@ public class StatusEffectManager {
     public static void applyCustomHover(Player player, int durationTicks, float flySpeed, boolean safeFall, boolean cancelOnSneak) {
         if (player == null || !player.isOnline() || durationTicks <= 0) return;
         RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return;
 
         player.setAllowFlight(true);
         player.setFlying(true);
         player.setFlySpeed(flySpeed);
-
-        if (safeFall) {
-            player.setMetadata("RPGCore_SafeFall", new FixedMetadataValue(core, true));
-        }
-
-        if (!cancelOnSneak) {
-            player.setMetadata("RPGCore_NoSneakCancel", new FixedMetadataValue(core, true));
-        }
-
-        player.setMetadata("RPGCore_Hovering", new FixedMetadataValue(core, System.currentTimeMillis() + (durationTicks * 50L)));
+        if (safeFall) LegacyMeta.set(player, core, META_SAFE_FALL, true);
+        if (!cancelOnSneak) LegacyMeta.set(player, core, META_NO_SNEAK_CANCEL, true);
+        LegacyMeta.set(player, core, META_HOVERING, System.currentTimeMillis() + (durationTicks * 50L));
 
         new BukkitRunnable() {
             @Override
             public void run() {
-                if (!player.isOnline() || !player.hasMetadata("RPGCore_Hovering")) {
+                if (!player.isOnline() || !player.hasMetadata(META_HOVERING)) {
                     this.cancel();
                     return;
                 }
-                long expire = getLongMeta(player, "RPGCore_Hovering", 0L);
-                if (System.currentTimeMillis() >= expire) {
+                if (System.currentTimeMillis() >= LegacyMeta.getLong(player, META_HOVERING)) {
                     removeCustomHover(player);
                     this.cancel();
                 }
@@ -400,33 +1267,52 @@ public class StatusEffectManager {
         }.runTaskTimer(core, 0L, 2L);
     }
 
+    public static void removeCustomHover(Player player) {
+        removeCustomHover(player, true);
+    }
+
     public static void removeCustomHover(Player player, boolean grantSafeFall) {
-        if (player == null || !player.hasMetadata("RPGCore_Hovering")) return;
+        if (player == null || !player.hasMetadata(META_HOVERING)) return;
         RPGCore core = RPGCore.getInstance();
-
-        player.removeMetadata("RPGCore_Hovering", core);
-        player.removeMetadata("RPGCore_NoSneakCancel", core);
-
+        if (core != null) {
+            player.removeMetadata(META_HOVERING, core);
+            player.removeMetadata(META_NO_SNEAK_CANCEL, core);
+        }
         if (player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR) {
             player.setFlying(false);
             player.setAllowFlight(false);
         }
         player.setFlySpeed(0.1f);
-
         if (grantSafeFall) {
             player.setFallDistance(0f);
-        } else {
-            player.removeMetadata("RPGCore_SafeFall", core);
+        } else if (core != null) {
+            player.removeMetadata(META_SAFE_FALL, core);
         }
     }
 
-    public static void removeCustomHover(Player player) {
-        removeCustomHover(player, true);
+    public static void grantTemporarySafeFall(Player player, int durationTicks) {
+        if (player == null || !player.isOnline() || durationTicks <= 0) return;
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return;
+
+        long myExpire = Math.max(LegacyMeta.getLong(player, META_SAFE_FALL_EXPIRE),
+                System.currentTimeMillis() + (durationTicks * 50L));
+        LegacyMeta.set(player, core, META_SAFE_FALL, true);
+        LegacyMeta.set(player, core, META_SAFE_FALL_EXPIRE, myExpire);
+
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!player.isOnline() || !player.hasMetadata(META_SAFE_FALL_EXPIRE)) return;
+                if (myExpire >= LegacyMeta.getLong(player, META_SAFE_FALL_EXPIRE)) {
+                    player.setFallDistance(0f);
+                    player.removeMetadata(META_SAFE_FALL_EXPIRE, core);
+                    if (!player.hasMetadata(META_HOVERING)) player.removeMetadata(META_SAFE_FALL, core);
+                }
+            }
+        }.runTaskLater(core, durationTicks + 1L);
     }
 
-    // ==========================================
-    // 5. SÁT THƯƠNG CHUẨN (TRUE DAMAGE - ĐI QUA EVENT & TÔN TRỌNG BẤT TỬ / KHIÊN / SAFEZONE)
-    // ==========================================
     public static void applyTrueDamage(LivingEntity target, double amount) {
         applyTrueDamage(target, amount, null, false);
     }
@@ -436,134 +1322,76 @@ public class StatusEffectManager {
     }
 
     public static void applyTrueDamage(LivingEntity target, double amount, LivingEntity attacker, boolean ignoreShield) {
-        if (target == null || amount <= 0.0 || target.isDead() || !target.isValid()) return;
-
+        if (target == null || !Double.isFinite(amount) || amount <= 0.0 || target.isDead() || !target.isValid()) return;
         RPGCore core = RPGCore.getInstance();
+        if (core == null) return;
 
-        // Nhánh Player: đẩy qua CombatManager.applyDamageToPlayer để tôn trọng EntityDamageEvent,
-        // SafeZone/PvP, Light_Totem_Invuln_Until, RPG_Absorption_Shield, Armored 4 và cứu mạng/Totem.
         if (target instanceof Player victim) {
             if (!victim.isOnline() || LightSpiritProfile.isTotemInvulnerable(victim)) return;
-
             CombatManager.DamageContext ctx = ignoreShield
-                    ? CombatManager.DamageContext.of(
-                    attacker,
+                    ? CombatManager.DamageContext.of(attacker,
                     CombatManager.DamageFlag.IGNORE_DEFENSE,
                     CombatManager.DamageFlag.UNAVOIDABLE,
                     CombatManager.DamageFlag.IGNORE_SHIELD,
                     CombatManager.DamageFlag.NO_THORNS)
-                    : CombatManager.DamageContext.of(
-                    attacker,
+                    : CombatManager.DamageContext.of(attacker,
                     CombatManager.DamageFlag.IGNORE_DEFENSE,
                     CombatManager.DamageFlag.UNAVOIDABLE,
                     CombatManager.DamageFlag.NO_THORNS);
 
             Player atkPlayer = (attacker instanceof Player p) ? p : null;
-            boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata("Skill_Damage_Lock");
-            if (atkPlayer != null && !hadLock) {
-                atkPlayer.setMetadata("Skill_Damage_Lock", new FixedMetadataValue(core, true));
-            }
+            boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata(META_SKILL_DAMAGE_LOCK);
+            if (atkPlayer != null && !hadLock) LegacyMeta.set(atkPlayer, core, META_SKILL_DAMAGE_LOCK, true);
             try {
                 CombatManager.applyDamageToPlayer(victim, amount, ctx);
             } finally {
-                if (atkPlayer != null && !hadLock) {
-                    atkPlayer.removeMetadata("Skill_Damage_Lock", core);
-                }
+                if (atkPlayer != null && !hadLock) atkPlayer.removeMetadata(META_SKILL_DAMAGE_LOCK, core);
             }
             return;
         }
 
-        // Nhánh quái/mob: probe damage(0.0001) để kiểm tra sự kiện có bị hủy (SafeZone/NPC/bất tử) không
-        if (target.isInvulnerable() || !ensureTrueDamageListener(core)) return;
+        if (target.isInvulnerable() || !ensureLifecycle(core)) return;
 
         UUID targetId = target.getUniqueId();
         TrueDamageProbe probe = new TrueDamageProbe();
-        TrueDamageProbe prevProbe = trueDamageProbes.put(targetId, probe);
-
-        int prevNoDamageTicks = target.getNoDamageTicks();
-        int maxNoDamageTicks = target.getMaximumNoDamageTicks();
+        TrueDamageProbe prevProbe = TRUE_DAMAGE_PROBES.put(targetId, probe);
+        int prevNoDmg = target.getNoDamageTicks();
+        int maxNoDmg = target.getMaximumNoDamageTicks();
         double beforeHp = target.getHealth();
 
         Player atkPlayer = (attacker instanceof Player p) ? p : null;
-        boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata("Skill_Damage_Lock");
-        if (atkPlayer != null && !hadLock) {
-            atkPlayer.setMetadata("Skill_Damage_Lock", new FixedMetadataValue(core, true));
-        }
+        boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata(META_SKILL_DAMAGE_LOCK);
+        if (atkPlayer != null && !hadLock) LegacyMeta.set(atkPlayer, core, META_SKILL_DAMAGE_LOCK, true);
 
         try {
             target.setNoDamageTicks(0);
-            if (attacker != null) {
-                target.damage(0.0001, attacker);
-            } else {
-                target.damage(0.0001);
-            }
+            if (attacker != null) target.damage(0.0001, attacker);
+            else target.damage(0.0001);
         } finally {
-            if (prevProbe != null) {
-                trueDamageProbes.put(targetId, prevProbe);
-            } else {
-                trueDamageProbes.remove(targetId);
-            }
-            if (atkPlayer != null && !hadLock) {
-                atkPlayer.removeMetadata("Skill_Damage_Lock", core);
-            }
-            if (!target.isDead() && target.getNoDamageTicks() <= maxNoDamageTicks) {
-                target.setNoDamageTicks(prevNoDamageTicks);
-            }
+            if (prevProbe != null) TRUE_DAMAGE_PROBES.put(targetId, prevProbe);
+            else TRUE_DAMAGE_PROBES.remove(targetId);
+            if (atkPlayer != null && !hadLock) atkPlayer.removeMetadata(META_SKILL_DAMAGE_LOCK, core);
+            if (!target.isDead() && target.getNoDamageTicks() <= maxNoDmg) target.setNoDamageTicks(prevNoDmg);
         }
 
-        if (!probe.fired || probe.cancelled || target.isDead() || !target.isValid()) return;
-
-        double targetHp = Math.max(0.0, beforeHp - amount);
-        target.setHealth(Math.min(target.getHealth(), targetHp));
-    }
-
-    // ==========================================
-    // 6. QUẢN LÝ VẾT THƯƠNG SÂU (ANTI-HEAL)
-    // ==========================================
-    public static final String META_ANTI_HEAL = "STATUS_ANTI_HEAL";
-    private static final String META_ANTI_HEAL_START = "STATUS_ANTI_HEAL_START";
-    private static final String META_ANTI_HEAL_REFRESHED = "STATUS_ANTI_HEAL_REFRESHED";
-    private static final String META_ANTI_HEAL_PENDING_IMMUNITY = "STATUS_ANTI_HEAL_PENDING_IMMUNITY";
-    private static final String META_ANTI_HEAL_IMMUNE = "STATUS_ANTI_HEAL_IMMUNE";
-
-    public enum AntiHealResult {
-        APPLIED,
-        REFRESHED,
-        BLOCKED_IMMUNE,
-        BLOCKED_MAX_REFRESH
+        if (probe.fired && !probe.cancelled && !target.isDead() && target.isValid()) {
+            target.setHealth(Math.min(target.getHealth(), Math.max(0.0, beforeHp - amount)));
+        }
     }
 
     public static void applyAntiHeal(LivingEntity target, int durationTicks) {
         if (target == null || durationTicks <= 0) return;
-
         RPGCore core = RPGCore.getInstance();
-        long expireTime = System.currentTimeMillis() + (durationTicks * 50L);
+        if (core == null || !core.isEnabled()) return;
 
-        // Dọn metadata cũ từ nhánh tryApplyOrRefreshAntiHeal để không lẫn trạng thái
-        target.removeMetadata(META_ANTI_HEAL_START, core);
-        target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
-        target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
-        target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(core, expireTime));
+        AntiHealState state = ACTIVE_ANTI_HEALS.computeIfAbsent(target.getUniqueId(), k -> new AntiHealState());
+        state.clearActive();
+        state.expireAt = System.currentTimeMillis() + (durationTicks * 50L);
 
         if (target instanceof Player p) {
             p.sendMessage("§c§l[!] §fBạn đang bị §4Vết thương sâu§f, khả năng hồi phục bị đình trệ!");
             p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.5f);
-
-            new BukkitRunnable() {
-                @Override
-                public void run() {
-                    if (!p.isOnline() || !p.hasMetadata(META_ANTI_HEAL)) return;
-                    long currentExpire = getLongMeta(p, META_ANTI_HEAL, 0L);
-                    if (currentExpire != expireTime) return;
-                    if (System.currentTimeMillis() < currentExpire) return;
-
-                    p.removeMetadata(META_ANTI_HEAL, core);
-                    if (!isHealingBlocked(p)) {
-                        p.sendMessage("§a§l[!] §fVết thương dần lành lại, khả năng hồi phục được khôi phục.");
-                        p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.2f);
-                    }
-                }
-            }.runTaskLater(core, durationTicks + 1L);
+            scheduleAntiHealEnd(p, state, state.expireAt, 0L);
         }
     }
 
@@ -575,357 +1403,306 @@ public class StatusEffectManager {
             long immunityMs
     ) {
         if (target == null || durationTicks <= 0) return AntiHealResult.BLOCKED_IMMUNE;
-
         RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return AntiHealResult.BLOCKED_IMMUNE;
+
+        UUID uuid = target.getUniqueId();
         long now = System.currentTimeMillis();
         long durationMs = durationTicks * 50L;
 
-        // 1. Đang dính Vết Thương Sâu -> xét tái kích hoạt
         if (isAntiHealActive(target)) {
-            int usedRefreshes = getIntMeta(target, META_ANTI_HEAL_REFRESHED, 0);
-            if (usedRefreshes >= maxRefreshes) {
-                return AntiHealResult.BLOCKED_MAX_REFRESH;
-            }
+            AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+            if (state == null) return AntiHealResult.BLOCKED_IMMUNE;
+            if (state.refreshedCount >= maxRefreshes) return AntiHealResult.BLOCKED_MAX_REFRESH;
 
-            long start = getLongMeta(target, META_ANTI_HEAL_START, now);
-            long currentExpire = getLongMeta(target, META_ANTI_HEAL, now);
+            long start = (state.startAt > 0L) ? state.startAt : now;
             long maxExpire = start + maxTotalMs;
-
-            if (currentExpire >= maxExpire) {
-                target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, maxRefreshes));
+            if (state.expireAt >= maxExpire) {
+                state.refreshedCount = maxRefreshes;
                 return AntiHealResult.BLOCKED_MAX_REFRESH;
             }
 
-            long newExpire = Math.min(maxExpire, Math.max(currentExpire, currentExpire + durationMs));
-            target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(core, newExpire));
-            target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, usedRefreshes + 1));
-            target.setMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, new FixedMetadataValue(core, immunityMs));
+            long newExpire = Math.min(maxExpire, state.expireAt + durationMs);
+            state.expireAt = newExpire;
+            state.refreshedCount++;
+            state.pendingImmunityMs = immunityMs;
 
             if (target instanceof Player p) {
                 p.sendMessage("§4§l[!] §fVết thương sâu bị §cđào sâu thêm§f!");
                 p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.7f);
             }
-            scheduleAntiHealEnd(target, newExpire, immunityMs);
+            scheduleAntiHealEnd(target, state, newExpire, immunityMs);
             return AntiHealResult.REFRESHED;
         }
 
-        // 2. Đang trong thời gian miễn nhiễm
-        if (isAntiHealImmune(target)) {
-            return AntiHealResult.BLOCKED_IMMUNE;
-        }
+        if (isAntiHealImmune(target)) return AntiHealResult.BLOCKED_IMMUNE;
 
-        // 3. Gắn mới Vết Thương Sâu
-        long expireTime = Math.min(now + maxTotalMs, now + durationMs);
-        target.setMetadata(META_ANTI_HEAL, new FixedMetadataValue(core, expireTime));
-        target.setMetadata(META_ANTI_HEAL_START, new FixedMetadataValue(core, now));
-        target.setMetadata(META_ANTI_HEAL_REFRESHED, new FixedMetadataValue(core, 0));
-        target.setMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, new FixedMetadataValue(core, immunityMs));
+        AntiHealState state = ACTIVE_ANTI_HEALS.computeIfAbsent(uuid, k -> new AntiHealState());
+        state.clearActive();
+        state.startAt = now;
+        state.expireAt = Math.min(now + maxTotalMs, now + durationMs);
+        state.pendingImmunityMs = immunityMs;
 
         if (target instanceof Player p) {
             p.sendMessage("§c§l[!] §fBạn đang bị §4Vết thương sâu§f, khả năng hồi phục bị đình trệ!");
             p.playSound(p.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CURE, 0.5f, 0.5f);
         }
-        scheduleAntiHealEnd(target, expireTime, immunityMs);
+        scheduleAntiHealEnd(target, state, state.expireAt, immunityMs);
         return AntiHealResult.APPLIED;
     }
 
-    private static void scheduleAntiHealEnd(LivingEntity target, long expectedExpire, long immunityMs) {
+    private static void scheduleAntiHealEnd(LivingEntity target, AntiHealState state, long expectedExpire, long immunityMs) {
         RPGCore core = RPGCore.getInstance();
+        if (core == null || !core.isEnabled()) return;
+
+        state.cancelTask();
+        UUID uuid = target.getUniqueId();
         long delayTicks = Math.max(1L, (long) Math.ceil((expectedExpire - System.currentTimeMillis()) / 50.0)) + 1L;
-        new BukkitRunnable() {
+
+        state.endTask = new BukkitRunnable() {
             @Override
             public void run() {
-                if (target instanceof Player p && !p.isOnline()) return;
-                if (!target.isValid() || target.isDead()) return;
+                if (ACTIVE_ANTI_HEALS.get(uuid) != state) return;
+                if ((target instanceof Player p && !p.isOnline()) || !target.isValid() || target.isDead()) {
+                    state.endTask = null;
+                    return;
+                }
 
-                if (target.hasMetadata(META_ANTI_HEAL)) {
-                    long currentExpire = getLongMeta(target, META_ANTI_HEAL, 0L);
-                    if (currentExpire != expectedExpire) return;
-                    if (System.currentTimeMillis() < currentExpire) return;
-
-                    target.removeMetadata(META_ANTI_HEAL, core);
-                    target.removeMetadata(META_ANTI_HEAL_START, core);
-                    target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
-                    target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
-
+                long now = System.currentTimeMillis();
+                if (state.expireAt > 0L) {
+                    if (state.expireAt != expectedExpire || now < expectedExpire) return;
+                    state.clearActive();
                     if (immunityMs > 0L) {
-                        target.setMetadata(META_ANTI_HEAL_IMMUNE, new FixedMetadataValue(core, expectedExpire + immunityMs));
+                        state.immuneUntil = expectedExpire + immunityMs;
+                    } else if (state.immuneUntil <= now) {
+                        ACTIVE_ANTI_HEALS.remove(uuid);
                     }
                     notifyAntiHealRecovered(target, immunityMs);
                     return;
                 }
 
-                if (immunityMs > 0L && target.hasMetadata(META_ANTI_HEAL_IMMUNE)) {
-                    long immuneExpire = getLongMeta(target, META_ANTI_HEAL_IMMUNE, 0L);
-                    if (immuneExpire == expectedExpire + immunityMs) {
-                        notifyAntiHealRecovered(target, immunityMs);
-                        return;
-                    }
+                state.endTask = null;
+                if (immunityMs > 0L && state.immuneUntil == expectedExpire + immunityMs) {
+                    notifyAntiHealRecovered(target, immunityMs);
+                } else if (state.immuneUntil <= now) {
+                    ACTIVE_ANTI_HEALS.remove(uuid);
                 }
-
-                target.removeMetadata(META_ANTI_HEAL_START, core);
-                target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
-                target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
             }
         }.runTaskLater(core, delayTicks);
     }
 
     private static void notifyAntiHealRecovered(LivingEntity target, long immunityMs) {
         if (!(target instanceof Player p)) return;
+        if (immunityMs <= 0L && isHealingBlocked(p)) return;
         int immuneSec = (int) (immunityMs / 1000L);
-        String suffix = immuneSec > 0 ? " (Miễn nhiễm Vết thương sâu §e" + immuneSec + "s§f)." : ".";
+        String suffix = (immuneSec > 0) ? " (Miễn nhiễm Vết thương sâu §e" + immuneSec + "s§f)." : ".";
         p.sendMessage("§a§l[!] §fVết thương dần lành lại, khả năng hồi phục được khôi phục" + suffix);
         p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.2f);
     }
 
     public static boolean isAntiHealActive(LivingEntity target) {
-        if (target == null || !target.hasMetadata(META_ANTI_HEAL)) return false;
-        long expire = getLongMeta(target, META_ANTI_HEAL, 0L);
-        if (System.currentTimeMillis() < expire) return true;
+        if (target == null) return false;
+        UUID uuid = target.getUniqueId();
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+        if (state == null || state.expireAt <= 0L) return false;
 
-        RPGCore core = RPGCore.getInstance();
-        long pendingImmunityMs = getLongMeta(target, META_ANTI_HEAL_PENDING_IMMUNITY, 0L);
+        long now = System.currentTimeMillis();
+        if (now < state.expireAt) return true;
 
-        target.removeMetadata(META_ANTI_HEAL, core);
-        target.removeMetadata(META_ANTI_HEAL_START, core);
-        target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
-        target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
-
-        if (pendingImmunityMs > 0L && System.currentTimeMillis() < expire + pendingImmunityMs) {
-            target.setMetadata(META_ANTI_HEAL_IMMUNE, new FixedMetadataValue(core, expire + pendingImmunityMs));
+        long expire = state.expireAt;
+        long pending = state.pendingImmunityMs;
+        state.clearActive();
+        if (pending > 0L && now < expire + pending) {
+            state.immuneUntil = expire + pending;
+        } else if (state.immuneUntil <= now) {
+            ACTIVE_ANTI_HEALS.remove(uuid);
         }
         return false;
     }
 
     public static boolean isAntiHealImmune(LivingEntity target) {
         if (target == null || isAntiHealActive(target)) return false;
-        if (!target.hasMetadata(META_ANTI_HEAL_IMMUNE)) return false;
-
-        long immuneExpire = getLongMeta(target, META_ANTI_HEAL_IMMUNE, 0L);
-        if (System.currentTimeMillis() < immuneExpire) return true;
-
-        target.removeMetadata(META_ANTI_HEAL_IMMUNE, RPGCore.getInstance());
+        UUID uuid = target.getUniqueId();
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+        if (state == null || state.immuneUntil <= 0L) return false;
+        if (System.currentTimeMillis() < state.immuneUntil) return true;
+        ACTIVE_ANTI_HEALS.remove(uuid);
         return false;
     }
 
     public static boolean isAntiHealRefreshCapped(LivingEntity target, int maxRefreshes) {
         if (!isAntiHealActive(target)) return false;
-        return getIntMeta(target, META_ANTI_HEAL_REFRESHED, 0) >= maxRefreshes;
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(target.getUniqueId());
+        return state != null && state.refreshedCount >= maxRefreshes;
     }
 
     public static boolean isHealingBlocked(LivingEntity target) {
         if (target == null) return false;
-        if (target.hasMetadata("RPG_True_Heal_Priority")) {
-            long priorityExpire = getLongMeta(target, "RPG_True_Heal_Priority", 0L);
-            if (System.currentTimeMillis() < priorityExpire) {
-                return false;
-            }
-            target.removeMetadata("RPG_True_Heal_Priority", RPGCore.getInstance());
+        if (target.hasMetadata(META_TRUE_HEAL_PRIORITY)) {
+            if (System.currentTimeMillis() < LegacyMeta.getLong(target, META_TRUE_HEAL_PRIORITY)) return false;
+            RPGCore core = RPGCore.getInstance();
+            if (core != null) target.removeMetadata(META_TRUE_HEAL_PRIORITY, core);
         }
-
         return isAntiHealActive(target);
     }
 
-    // ==========================================
-    // HỆ THỐNG KÉO (PULL) CÓ TÍNH KHÁNG HIỆU ỨNG
-    // ==========================================
-    // Thay phần đầu của applyPullWithResistance trong StatusEffectManager.java:
-    public static void applyPullWithResistance(LivingEntity target, Location destination, double baseForce) {
-        if (target == null || destination == null || target.isDead() || !target.isValid()) return;
-        if (target.getWorld() == null || destination.getWorld() == null || !target.getWorld().equals(destination.getWorld())) return;
-
-        AttributeInstance kbAttr = target.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-        double vanillaKb = (kbAttr != null) ? kbAttr.getValue() : 0.0;
-        double effectiveness = getCcVelocityMultiplier(target, vanillaKb);
-        if (effectiveness <= 0.01) return;
-
-        Vector dir = destination.toVector().subtract(target.getLocation().toVector());
-        if (dir.length() < 0.5) return;
-
-        dir.normalize();
-        Vector velocity = dir.multiply(baseForce * effectiveness);
-        velocity.setY(velocity.getY() + (0.3 * effectiveness));
-        target.setVelocity(velocity);
-    }
-
-    /**
-     * Giải trừ hiệu ứng xấu (Debuffs), làm chậm và hỏa thiêu.
-     * Giữ nguyên RPGCore_Rooted (khóa chân cố định) và META_ANTI_HEAL_IMMUNE (buff miễn nhiễm).
-     */
     public static void cleanseNegativeEffects(LivingEntity target) {
-        if (target == null) return;
-
-        boolean isRooted = target.hasMetadata(META_ROOTED);
-
-        PotionEffectType[] debuffs = {
-                PotionEffectType.SLOWNESS,            // Chậm chạp
-                PotionEffectType.MINING_FATIGUE,      // Đào chậm
-                PotionEffectType.NAUSEA,              // Chóng mặt
-                PotionEffectType.BLINDNESS,           // Mù lòa
-                PotionEffectType.HUNGER,              // Đói khát
-                PotionEffectType.WEAKNESS,            // Yếu ớt
-                PotionEffectType.POISON,              // Thuốc độc
-                PotionEffectType.WITHER,              // Héo mòn
-                PotionEffectType.DARKNESS,            // Bóng tối (1.19+)
-                PotionEffectType.UNLUCK,              // Xui xẻo
-                PotionEffectType.BAD_OMEN             // Điềm gở
-        };
-
-        for (PotionEffectType type : debuffs) {
-            if (isRooted && type.equals(PotionEffectType.SLOWNESS)) continue;
-            if (target.hasPotionEffect(type)) {
-                target.removePotionEffect(type);
-            }
-        }
-
-        // Dập lửa ngay lập tức
-        target.setFireTicks(0);
-
-        // Gỡ Slow (nếu đang RPGCore_Rooted thì clearSlow vẫn giữ SLOWNESS/JUMP_BOOST của Root)
-        clearSlow(target);
-
-        // Xóa hiệu ứng Vết thương sâu (giữ nguyên META_ANTI_HEAL_IMMUNE nếu đang có)
-        RPGCore core = RPGCore.getInstance();
-        target.removeMetadata(META_ANTI_HEAL, core);
-        target.removeMetadata(META_ANTI_HEAL_START, core);
-        target.removeMetadata(META_ANTI_HEAL_REFRESHED, core);
-        target.removeMetadata(META_ANTI_HEAL_PENDING_IMMUNITY, core);
+        cleanseNegativeEffects(target, false);
     }
 
-    // ==========================================
-    // BUFF TỐC ĐỘ CHẠY THÔNG QUA STATS (CHỈ GHI ĐÈ KHI MỨC CAO HƠN, CÙNG CẤP THÌ THỜI GIAN DÀI HƠN)
-    // ==========================================
-    public static void applySpeed(Player p, int durationTicks, double speedPercent) {
-        if (p == null || !p.isOnline() || durationTicks <= 0 || speedPercent <= 0.0) return;
+    public static void cleanseNegativeEffects(LivingEntity target, boolean removeResistableRoot) {
+        if (target == null) return;
+        if (removeResistableRoot) removeResistableRoot(target);
 
-        RPGCore core = RPGCore.getInstance();
-        long now = System.currentTimeMillis();
-        long newExpire = now + (durationTicks * 50L);
-
-        long existingExpire = getLongMeta(p, "STATUS_SPEED_EXPIRE", 0L);
-        double existingPct = getDoubleMeta(p, "STATUS_SPEED_PERCENT", 0.0);
-
-        if (now < existingExpire) {
-            if (speedPercent < existingPct - EPS) {
-                return; // Mức thấp hơn -> bỏ qua
-            }
-            if (Math.abs(speedPercent - existingPct) <= EPS && newExpire <= existingExpire) {
-                return; // Cùng cấp nhưng thời gian không dài hơn -> bỏ qua
+        boolean rooted = isRooted(target);
+        for (EffectSpec spec : EFFECT_CATALOG.values()) {
+            if (!spec.cleanseable()) continue;
+            if (rooted && PotionEffectType.SLOWNESS.equals(spec.type())) continue;
+            if (spec.customType() != null) {
+                removeCustomEffect(target, spec.customType());
+            } else if (target.hasPotionEffect(spec.type())) {
+                target.removePotionEffect(spec.type());
             }
         }
 
-        p.setMetadata("STATUS_SPEED_PERCENT", new FixedMetadataValue(core, speedPercent));
-        p.setMetadata("STATUS_SPEED_EXPIRE", new FixedMetadataValue(core, newExpire));
+        target.setFireTicks(0);
+        clearSlow(target);
+        clearAntiHeal(target, false);
+    }
 
+    public static void cleanupPlayer(Player player) {
+        if (player == null) return;
+        UUID uuid = player.getUniqueId();
+        RPGCore core = RPGCore.getInstance();
+
+        removeAbsoluteRoot(player);
+        if (player.hasMetadata(META_HOVERING)) removeCustomHover(player, false);
+
+        Map<String, TimedSpeed> speeds = SKILL_SPEED_BUFFS.remove(uuid);
+        if (speeds != null) speeds.values().forEach(TimedSpeed::cancelTask);
+
+        Map<String, TimedSlow> slows = ACTIVE_SLOWS.remove(uuid);
+        if (slows != null) slows.values().forEach(TimedSlow::cancelTask);
+
+        clearAntiHeal(player, true);
+        ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+        TRUE_DAMAGE_PROBES.remove(uuid);
+
+        if (core != null) {
+            player.removeMetadata(META_SAFE_FALL, core);
+            player.removeMetadata(META_SAFE_FALL_EXPIRE, core);
+        }
+    }
+
+    // =========================================================================
+    // HELPERS & CẦU NỐI METADATA LIÊN CLASS (DEPRECATED ISOLATION)
+    // =========================================================================
+    private static void clearAntiHeal(LivingEntity target, boolean includeImmune) {
+        UUID uuid = target.getUniqueId();
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+        if (state == null) return;
+        state.clearActive();
+        if (includeImmune || state.immuneUntil <= System.currentTimeMillis()) {
+            ACTIVE_ANTI_HEALS.remove(uuid);
+        }
+    }
+
+    private static void refreshMoveSpeed(Player p) {
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || core.getPlayerManager() == null || !p.isOnline() || p.isDead()) return;
         RPGPlayer rpgP = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
         if (rpgP != null) rpgP.updateMoveSpeed();
-
-        final long expectedExpire = newExpire;
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (!p.isOnline() || !p.hasMetadata("STATUS_SPEED_EXPIRE")) return;
-                long currentExpire = getLongMeta(p, "STATUS_SPEED_EXPIRE", 0L);
-                if (currentExpire != expectedExpire) return;
-                if (System.currentTimeMillis() < currentExpire) return;
-
-                p.removeMetadata("STATUS_SPEED_PERCENT", core);
-                p.removeMetadata("STATUS_SPEED_EXPIRE", core);
-
-                RPGPlayer latestRpg = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-                if (latestRpg != null) latestRpg.updateMoveSpeed();
-            }
-        }.runTaskLater(core, durationTicks + 1L);
     }
 
-    // ==========================================
-    // MIỄN SÁT THƯƠNG RƠI TẠM THỜI (DÙNG CHO KỸ NĂNG NẢY/LƯỚT)
-    // ==========================================
-    public static void grantTemporarySafeFall(Player player, int durationTicks) {
-        if (player == null || !player.isOnline() || durationTicks <= 0) return;
-
-        JavaPlugin core = RPGCore.getInstance();
-        long now = System.currentTimeMillis();
-        long currentExpire = getLongMeta(player, "RPGCore_SafeFall_Expire", 0L);
-        long myExpire = Math.max(currentExpire, now + (durationTicks * 50L));
-
-        player.setMetadata("RPGCore_SafeFall", new FixedMetadataValue(core, true));
-        player.setMetadata("RPGCore_SafeFall_Expire", new FixedMetadataValue(core, myExpire));
-
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (!player.isOnline() || !player.hasMetadata("RPGCore_SafeFall_Expire")) return;
-                long latestExpire = getLongMeta(player, "RPGCore_SafeFall_Expire", 0L);
-                if (myExpire >= latestExpire) {
-                    player.setFallDistance(0f);
-                    player.removeMetadata("RPGCore_SafeFall_Expire", core);
-                    if (!player.hasMetadata("RPGCore_Hovering")) {
-                        player.removeMetadata("RPGCore_SafeFall", core);
-                    }
-                }
-            }
-        }.runTaskLater(core, durationTicks + 1L);
+    private static void removeHighJumpBoost(LivingEntity target) {
+        PotionEffect jb = target.getPotionEffect(PotionEffectType.JUMP_BOOST);
+        if (jb != null && (jb.getAmplifier() >= 128 || jb.getAmplifier() < 0)) {
+            target.removePotionEffect(PotionEffectType.JUMP_BOOST);
+        }
     }
 
-    public static void clearSlow(LivingEntity target) {
+    private static double getMaxHealth(LivingEntity entity) {
+        AttributeInstance maxHp = entity.getAttribute(Attribute.MAX_HEALTH);
+        return (maxHp != null && Double.isFinite(maxHp.getValue())) ? maxHp.getValue() : 20.0;
+    }
+
+    private static LivingEntity resolveLiving(UUID uuid) {
+        if (uuid == null) return null;
+        Entity e = Bukkit.getEntity(uuid);
+        return (e instanceof LivingEntity le && le.isValid() && !le.isDead()) ? le : null;
+    }
+
+    private static void spawnParticle(World world, Particle particle, Location loc, int count, double ox, double oy, double oz, double extra) {
+        if (loc != null) world.spawnParticle(particle, loc, count, ox, oy, oz, extra);
+    }
+
+    /** Cô lập duy nhất phần đọc/ghi Bukkit Metadata còn dùng chung với PlayerListener / CombatManager / Skill cũ. */
+    @SuppressWarnings("deprecation")
+    private static final class LegacyMeta {
+        private LegacyMeta() {}
+
+        static void set(LivingEntity entity, RPGCore core, String key, Object value) {
+            entity.setMetadata(key, new FixedMetadataValue(core, value));
+        }
+
+        static long getLong(LivingEntity entity, String key) {
+            if (!entity.hasMetadata(key)) return 0L;
+            List<MetadataValue> meta = entity.getMetadata(key);
+            return !meta.isEmpty() ? meta.getFirst().asLong() : 0L;
+        }
+
+        static double getMobEffectResist(LivingEntity entity) {
+            List<MetadataValue> meta = entity.getMetadata(META_EFFECT_RESISTANCE);
+            return !meta.isEmpty() ? meta.getFirst().asDouble() : 0.0;
+        }
+
+        static double getResonanceEffectResist(Player player) {
+            if (!player.hasMetadata(META_RESONANCE_STATS)) return 0.0;
+            List<MetadataValue> meta = player.getMetadata(META_RESONANCE_STATS);
+            if (!meta.isEmpty() && meta.getFirst().value() instanceof Map<?, ?> rawMap) {
+                Object er = rawMap.get("EffectResistance");
+                if (er instanceof Number num) return num.doubleValue();
+            }
+            return 0.0;
+        }
+    }
+    public static long getAntiHealExpire(LivingEntity target) {
+        if (target == null) return 0L;
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(target.getUniqueId());
+        if (state == null || state.expireAt <= 0L) return 0L;
+        if (System.currentTimeMillis() >= state.expireAt) {
+            isAntiHealActive(target);
+            return 0L;
+        }
+        return state.expireAt;
+    }
+
+    public static void applyAntiHealSilent(LivingEntity target, long expireMs) {
+        if (target == null || expireMs <= System.currentTimeMillis()) return;
+        AntiHealState state = ACTIVE_ANTI_HEALS.computeIfAbsent(target.getUniqueId(), k -> new AntiHealState());
+        if (state.expireAt > System.currentTimeMillis()) {
+            state.cancelTask();
+        } else {
+            state.clearActive();
+        }
+        state.expireAt = expireMs;
+    }
+
+    public static void restoreAntiHealIfMatches(LivingEntity target, long expectedExpireMs, long restoreExpireMs) {
         if (target == null) return;
-        RPGCore core = RPGCore.getInstance();
-        boolean isRooted = target.hasMetadata(META_ROOTED);
+        UUID uuid = target.getUniqueId();
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+        if (state == null || state.expireAt != expectedExpireMs) return;
 
-        // Chỉ gỡ JUMP_BOOST khóa nhảy nếu không bị RPGCore_Rooted
-        if (!isRooted) {
-            PotionEffect jumpBoost = target.getPotionEffect(PotionEffectType.JUMP_BOOST);
-            if (jumpBoost != null && (jumpBoost.getAmplifier() >= 128 || jumpBoost.getAmplifier() < 0)) {
-                target.removePotionEffect(PotionEffectType.JUMP_BOOST);
+        long now = System.currentTimeMillis();
+        if (restoreExpireMs > now) {
+            state.expireAt = restoreExpireMs;
+            scheduleAntiHealEnd(target, state, restoreExpireMs, state.pendingImmunityMs);
+        } else {
+            state.clearActive();
+            if (state.immuneUntil <= now) {
+                ACTIVE_ANTI_HEALS.remove(uuid);
             }
         }
-
-        if (target instanceof Player p) {
-            boolean hadSlowMeta = p.hasMetadata("STATUS_SLOW_PERCENT") || p.hasMetadata("STATUS_SLOW_EXPIRE");
-            p.removeMetadata("STATUS_SLOW_PERCENT", core);
-            p.removeMetadata("STATUS_SLOW_EXPIRE", core);
-            if (hadSlowMeta && !isRooted) {
-                RPGPlayer rpgP = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-                if (rpgP != null) rpgP.updateMoveSpeed();
-            }
-        } else if (!isRooted) {
-            target.removePotionEffect(PotionEffectType.SLOWNESS);
-        }
-    }
-
-    private static long getLongMeta(LivingEntity entity, String key, long fallback) {
-        if (entity == null || !entity.hasMetadata(key)) return fallback;
-        List<MetadataValue> meta = entity.getMetadata(key);
-        return (meta != null && !meta.isEmpty()) ? meta.get(0).asLong() : fallback;
-    }
-
-    private static double getDoubleMeta(LivingEntity entity, String key, double fallback) {
-        if (entity == null || !entity.hasMetadata(key)) return fallback;
-        List<MetadataValue> meta = entity.getMetadata(key);
-        return (meta != null && !meta.isEmpty()) ? meta.get(0).asDouble() : fallback;
-    }
-
-    private static int getIntMeta(LivingEntity entity, String key, int fallback) {
-        if (entity == null || !entity.hasMetadata(key)) return fallback;
-        List<MetadataValue> meta = entity.getMetadata(key);
-        return (meta != null && !meta.isEmpty()) ? meta.get(0).asInt() : fallback;
-    }
-
-    // Thêm vào StatusEffectManager.java:
-    public static boolean isImmuneToCC(LivingEntity target) {
-        if (target == null || !target.isValid() || target.isDead()) return true;
-        return target.hasMetadata("Immune_To_CC") || target.hasMetadata(META_ROOTED);
-    }
-
-    /**
-     * Hệ số lực kéo/đẩy/hất tung [0.0 .. 1.0], kết hợp đủ 3 lớp:
-     * Immune_To_CC / Rooted + Attribute KNOCKBACK_RESISTANCE + Effect_Resistance ("Kháng hiệu ứng").
-     */
-    public static double getCcVelocityMultiplier(LivingEntity target, double vanillaKbResist) {
-        if (isImmuneToCC(target)) return 0.0;
-        double kbFactor = Math.max(0.0, 1.0 - Math.max(0.0, Math.min(1.0, vanillaKbResist)));
-        double effectFactor = Math.max(0.0, 1.0 - (getEffectResistance(target, null) / 100.0));
-        return kbFactor * effectFactor;
     }
 }

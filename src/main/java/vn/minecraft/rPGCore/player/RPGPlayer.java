@@ -1017,8 +1017,7 @@ public class RPGPlayer {
 
         this.bukkitPlayer.setAbsorptionAmount(0.0);
         CombatManager.cleanupPlayer(this.bukkitPlayer.getUniqueId());
-        StatusEffectManager.removeAbsoluteRoot(this.bukkitPlayer);
-        StatusEffectManager.removeCustomHover(this.bukkitPlayer);
+        StatusEffectManager.cleanupPlayer(this.bukkitPlayer);
 
         this.reservedResource = 0;
         this.currentResource = 0;
