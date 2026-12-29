@@ -270,7 +270,7 @@ public final class FrostbiteManager {
             target.removeMetadata(META_FROZEN_EXPIRE, pluginRef);
         }
 
-        // Gỡ Slow 200% / Slow 10 trước khi hất văng (giữ nguyên nếu đang RPGCore_Rooted)
+        // Gỡ Slow 200% / Slow 10 trước khi hất văng (giữ nguyên nếu đang bị Root — StatusEffectManager.isRooted())
         StatusEffectManager.clearSlow(target);
         target.setFreezeTicks(0);
         grantImmunity(target, now);
@@ -286,7 +286,7 @@ public final class FrostbiteManager {
     }
 
     /**
-     * Thanh tẩy trạng thái Đông Cứng (gỡ kèm Slow băng nếu không bị RPGCore_Rooted).
+     * Thanh tẩy trạng thái Đông Cứng (gỡ kèm Slow băng nếu không bị Root — StatusEffectManager.isRooted()).
      */
     public static void clearFrozenState(LivingEntity target) {
         if (target == null) return;
