@@ -81,7 +81,7 @@ public class ElementalBurstSkill implements ISkill {
 
         switch (element) {
             case FIRE:
-                lore.add("§c[Thi Triển - Liệt Hỏa Trùng m]");
+                lore.add("§c[Thi Triển - Liệt Hỏa Trùng Âm]");
                 lore.add("§f- Triệu hồi 9 cột lửa phun trào hình quạt.");
                 lore.add("§f- Cột đầu trúng mục tiêu gây §c" + baseDmgPct + "% Sát Thương§f,");
                 lore.add("§f  các cột sau chạm cùng mục tiêu chỉ gây §c15% Sát Thương§f.");
@@ -213,7 +213,9 @@ public class ElementalBurstSkill implements ISkill {
                             double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, target, finalMultiToApply, 0, true, false);
                             CombatManager.applySkillDamage(player, target, finalDmg);
 
-                            target.setVelocity(new Vector(0, 0.7, 0));
+                            if (!target.hasMetadata("Immune_To_CC")) {
+                                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 0.7, 0)));
+                            }
                             hitTargets.add(target.getUniqueId());
                         }
                     }
@@ -255,7 +257,10 @@ public class ElementalBurstSkill implements ISkill {
                         LivingEntity target = (LivingEntity) ent;
 
                         // Đẩy lùi mạnh theo hướng sóng (Chạy mỗi tick để liên tục xô ngã)
-                        target.setVelocity(forward.clone().multiply(0.8).setY(0.3));
+                        if (!target.hasMetadata("Immune_To_CC")) {
+                            Vector pushVel = forward.clone().multiply(0.8).setY(0.3);
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, pushVel));
+                        }
 
                         if (!hitTargets.contains(target.getUniqueId())) {
                             ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.WATER);
@@ -392,7 +397,9 @@ public class ElementalBurstSkill implements ISkill {
                     for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 4.5, 3.0, 4.5)) {
                         if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                             LivingEntity target = (LivingEntity) ent;
-                            target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.JUMP_BOOST, 20, 128, false, false, false));
+                            if (!target.hasMetadata("Immune_To_CC")) {
+                                target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.JUMP_BOOST, 20, 128, false, false, false));
+                            }
 
                             double multi = hitTargets.contains(target.getUniqueId()) ? (baseMulti * 0.2) : (baseMulti * 0.8);
                             ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.NATURE);
@@ -444,12 +451,7 @@ public class ElementalBurstSkill implements ISkill {
         for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 5.0, 5.0, 5.0)) {
             if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                 LivingEntity target = (LivingEntity) ent;
-                if (target instanceof Player) {
-                    StatusEffectManager.applyResistableRoot(target, stunTicks); // Vẫn khóa nhảy (JUMP_BOOST 250) cho Player
-                } else {
-                    // Trói 100% tốc chạy quái
-                    StatusEffectManager.applySlow(target, stunTicks, 1.0, 10);
-                }
+                StatusEffectManager.applyResistableRoot(target, stunTicks);
                 StatusEffectManager.applyEffect(target, PotionEffectType.BLINDNESS, stunTicks, 1);
 
                 ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.LIGHT);

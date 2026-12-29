@@ -254,10 +254,19 @@ public class EchoingMirage implements ISkill {
         pLoc.getWorld().spawnParticle(Particle.EXPLOSION, pLoc.clone().add(0, 1, 0), 2);
 
         for (Entity e : pLoc.getWorld().getNearbyEntities(pLoc, 4, 3, 4)) {
-            if (e instanceof LivingEntity && CombatManager.canTarget(player, e)) { //[cite: 10]
-                Vector pushDir = e.getLocation().toVector().subtract(pLoc.toVector()).normalize();
-                pushDir.setY(0.4);
-                e.setVelocity(pushDir.multiply(1.2));
+            if (e instanceof LivingEntity target && CombatManager.canTarget(player, e)) {
+                if (target.hasMetadata("Immune_To_CC")) continue;
+                Vector pushDir = target.getLocation().toVector().subtract(pLoc.toVector());
+                pushDir.setY(0);
+                if (pushDir.lengthSquared() < 0.0001) {
+                    pushDir = pLoc.getDirection().setY(0);
+                }
+                if (pushDir.lengthSquared() < 0.0001) {
+                    pushDir = new Vector(1, 0, 0);
+                }
+                pushDir.normalize().multiply(1.2);
+                pushDir.setY(0.48);
+                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, pushDir));
             }
         }
     }
