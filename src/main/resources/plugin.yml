@@ -107,3 +107,8 @@ commands:
     description: Mở giao diện chuyển đổi Slot nhân vật
     aliases: [char]
     usage: /slot
+  commands:
+    applyroot:
+      description: Trói chân mục tiêu qua StatusEffectManager
+      usage: /applyroot <player|uuid> <seconds> [resist|forced]
+      permission: rpgcore.admin.applyroot

@@ -268,6 +268,7 @@ public final class RPGCore extends JavaPlugin {
         getCommand("adminkit").setExecutor(rewardCmd);
         getCommand("adminkit").setTabCompleter(rewardCmd);
         getCommand("diemdanh").setExecutor(rewardCmd);
+        getCommand("applyroot").setExecutor(new ApplyRootCommand());
 
         AuctionCommand ahCmd = new AuctionCommand(this);
         getCommand("ah").setExecutor(ahCmd);
