@@ -37,6 +37,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 
 public class StatusEffectManager {
 
@@ -56,6 +58,11 @@ public class StatusEffectManager {
     private static final String META_IMMUNE_TO_CC = "Immune_To_CC";
     private static final String META_RESONANCE_STATS = "Resonance_Stats";
     private static final String META_EFFECT_RESISTANCE = "Effect_Resistance";
+
+    private static final String SLOW_KEY_MOB_VANILLA = "mob:slowness";
+    private static final double VANILLA_SLOW_ICON_COMP = 0.85; // amp 0 = -15% tốc
+    private static final Set<UUID> INTERNAL_VANILLA_BYPASS = new HashSet<>();
+    private static final Set<UUID> VISUAL_SLOW_ICONS = new HashSet<>();
 
     // =========================================================================
     // KHỐI 1: PHÂN NHÓM TOÀN BỘ EFFECT MINECRAFT & QUY ĐỔI VANILLA -> RPG
@@ -192,11 +199,24 @@ public class StatusEffectManager {
     /** Đếm tổng debuff đang dính (gồm cả DEBUFF Vanilla và hiệu ứng custom override). */
     public static int countActiveDebuffs(LivingEntity target) {
         if (target == null) return 0;
+        UUID uuid = target.getUniqueId();
         int count = 0;
+        boolean hasVisualSlow = (target instanceof Player) && VISUAL_SLOW_ICONS.contains(uuid);
+
         for (PotionEffect effect : target.getActivePotionEffects()) {
+            if (hasVisualSlow && PotionEffectType.SLOWNESS.equals(effect.getType())) continue;
             if (getEffectGroup(effect.getType()) == EffectGroup.DEBUFF) count++;
         }
-        EnumMap<CustomEffectType, ActiveCustomEffect> customs = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+
+        Map<String, TimedSlow> slows = ACTIVE_SLOWS.get(uuid);
+        if (slows != null && !slows.isEmpty()) {
+            long now = System.currentTimeMillis();
+            for (TimedSlow s : slows.values()) {
+                if (!s.isExpired(now)) count++;
+            }
+        }
+
+        EnumMap<CustomEffectType, ActiveCustomEffect> customs = ACTIVE_CUSTOM_EFFECTS.get(uuid);
         if (customs != null && !customs.isEmpty()) {
             long now = System.currentTimeMillis();
             for (CustomEffectType type : new ArrayList<>(customs.keySet())) {
@@ -356,12 +376,18 @@ public class StatusEffectManager {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onVanillaPotionEffect(EntityPotionEffectEvent event) {
             if (!(event.getEntity() instanceof LivingEntity target)) return;
+            UUID uuid = target.getUniqueId();
+            if (INTERNAL_VANILLA_BYPASS.contains(uuid)) return;
 
             if (event.getCause() == EntityPotionEffectEvent.Cause.MILK
                     && (event.getAction() == EntityPotionEffectEvent.Action.CLEARED
                     || event.getAction() == EntityPotionEffectEvent.Action.REMOVED)) {
                 if (hasAnyCustomEffect(target)) {
                     clearAllCustomEffects(target);
+                }
+                VISUAL_SLOW_ICONS.remove(uuid);
+                if (target instanceof Player p) {
+                    clearSlowStateOnly(p);
                 }
                 return;
             }
@@ -373,6 +399,19 @@ public class StatusEffectManager {
 
             PotionEffect next = event.getNewEffect();
             if (next == null) return;
+
+            if (target instanceof Player p && PotionEffectType.SLOWNESS.equals(next.getType())) {
+                event.setCancelled(true);
+                if (ACTIVE_ROOTS.containsKey(uuid)) return;
+
+                int rawDuration = next.getDuration();
+                if (rawDuration == 0) return;
+                // Hỗ trợ cả hiệu ứng vô hạn (-1) bằng giới hạn an toàn 10 phút, hoặc có thể mở rộng Long.MAX_VALUE
+                int safeDuration = (rawDuration == -1) ? (20 * 600) : rawDuration;
+                double slowFraction = 0.15 * (next.getAmplifier() + 1);
+                applySlow(p, SLOW_KEY_MOB_VANILLA, safeDuration, slowFraction, next.getAmplifier());
+                return;
+            }
 
             CustomEffectType custom = CustomEffectType.fromVanilla(next.getType());
             if (custom == null) return;
@@ -404,6 +443,8 @@ public class StatusEffectManager {
             if (dead instanceof Player p && p.hasMetadata(META_HOVERING)) {
                 removeCustomHover(p, false);
             }
+            VISUAL_SLOW_ICONS.remove(uuid);
+            INTERNAL_VANILLA_BYPASS.remove(uuid);
         }
 
         @EventHandler(priority = EventPriority.MONITOR)
@@ -463,17 +504,15 @@ public class StatusEffectManager {
             if (effects == null || effects.isEmpty()) return;
 
             ActiveCustomEffect oozing = getValidEffect(effects, CustomEffectType.OOZING, now);
-            if (oozing != null && !player.hasMetadata(META_IMMUNE_TO_CC)) {
+            if (oozing != null) {
                 double slowPctPts = Math.min(35.0, 10.0 + (5.0 * oozing.amplifier));
                 stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - slowPctPts);
             }
 
             ActiveCustomEffect weaving = getValidEffect(effects, CustomEffectType.WEAVING, now);
             if (weaving != null) {
-                if (!player.hasMetadata(META_IMMUNE_TO_CC)) {
-                    double slowPctPts = Math.min(45.0, 20.0 + (5.0 * weaving.amplifier));
-                    stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - slowPctPts);
-                }
+                double slowPctPts = Math.min(45.0, 20.0 + (5.0 * weaving.amplifier));
+                stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - slowPctPts);
                 double dodgeLossPts = Math.min(50.0, 10.0 * weaving.getTier());
                 stats.put(STAT_DODGE, stats.getOrDefault(STAT_DODGE, 0.0) - dodgeLossPts);
             }
@@ -526,6 +565,8 @@ public class StatusEffectManager {
         ACTIVE_ANTI_HEALS.clear();
         ACTIVE_CUSTOM_EFFECTS.clear();
         TRUE_DAMAGE_PROBES.clear();
+        VISUAL_SLOW_ICONS.clear();
+        INTERNAL_VANILLA_BYPASS.clear();
         customTickCount = 0L;
         lifecycleRegistered = false;
         cachedRootCoreRef = null;
@@ -569,9 +610,10 @@ public class StatusEffectManager {
     public static void applyEffect(LivingEntity target, PotionEffectType type, int durationTicks, int amplifier) {
         if (target == null || type == null || durationTicks == 0 || durationTicks < -1) return;
 
-        CustomEffectType custom = CustomEffectType.fromVanilla(type);
-        if (custom != null) {
-            applyCustomEffect(target, custom, durationTicks, amplifier, null);
+        if (target instanceof Player && PotionEffectType.SLOWNESS.equals(type)) {
+            int safeDuration = (durationTicks == -1) ? (20 * 600) : durationTicks;
+            double slowFraction = 0.15 * (Math.max(0, amplifier) + 1);
+            applySlow(target, SLOW_KEY_MOB_VANILLA, safeDuration, slowFraction, amplifier);
             return;
         }
 
@@ -659,7 +701,7 @@ public class StatusEffectManager {
     }
 
     private static void applyMobOverrideSlow(LivingEntity mob, CustomEffectType type, int customAmp, int ticks) {
-        if (ACTIVE_ROOTS.containsKey(mob.getUniqueId()) || mob.hasMetadata(META_IMMUNE_TO_CC)) return;
+        if (ACTIVE_ROOTS.containsKey(mob.getUniqueId())) return;
         int slowAmp = (type == CustomEffectType.WEAVING) ? Math.min(2, 1 + customAmp) : Math.min(1, customAmp);
         PotionEffect existing = mob.getPotionEffect(PotionEffectType.SLOWNESS);
         if (existing != null && existing.getAmplifier() > slowAmp) return;
@@ -934,7 +976,7 @@ public class StatusEffectManager {
     public static void applySlow(LivingEntity target, String sourceKey, int durationTicks, double slowPercent, int mobAmplifier) {
         if (target == null || durationTicks <= 0 || slowPercent <= 0.0) return;
         UUID uuid = target.getUniqueId();
-        if (target.hasMetadata(META_IMMUNE_TO_CC) || ACTIVE_ROOTS.containsKey(uuid)) return;
+        if (ACTIVE_ROOTS.containsKey(uuid)) return;
 
         double resistance = getEffectResistance(target, PotionEffectType.SLOWNESS);
         if (resistance >= 100.0) {
@@ -962,11 +1004,9 @@ public class StatusEffectManager {
             }
             if (existing != null) existing.cancelTask();
 
-            if (slowPercent >= 1.0) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false));
-            }
             TimedSlow next = new TimedSlow(slowPercent, newExpire);
             slows.put(key, next);
+            syncVisualSlowIcon(p);
             refreshMoveSpeed(p);
 
             next.clearTask = new BukkitRunnable() {
@@ -979,38 +1019,37 @@ public class StatusEffectManager {
                     map.remove(key);
                     if (map.isEmpty()) ACTIVE_SLOWS.remove(uuid);
                     if (p.isOnline()) {
-                        if (!ACTIVE_ROOTS.containsKey(uuid) && !hasAnyFullSlow(uuid)) removeHighJumpBoost(p);
-                        refreshMoveSpeed(p);
+                        syncVisualSlowIcon(p);
+                        if (!ACTIVE_ROOTS.containsKey(uuid)) refreshMoveSpeed(p);
                     }
                 }
             }.runTaskLater(core, finalDuration + 1L);
             return;
         }
 
+        // Mob: Slow thuần không khóa cứng Boss (kẹp trần amp 5 = -90%)
+        int safeMobAmp = Math.max(0, Math.min(5, mobAmplifier));
         PotionEffect existing = target.getPotionEffect(PotionEffectType.SLOWNESS);
         if (existing != null) {
-            if (mobAmplifier < existing.getAmplifier()) return;
-            if (mobAmplifier == existing.getAmplifier()
+            if (safeMobAmp < existing.getAmplifier()) return;
+            if (safeMobAmp == existing.getAmplifier()
                     && (existing.getDuration() == -1 || finalDuration <= existing.getDuration())) return;
         }
-        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, finalDuration, mobAmplifier));
-        if (slowPercent >= 1.0) {
-            target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, finalDuration, 250, false, false, false));
-        }
+        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, finalDuration, safeMobAmp));
     }
 
     public static void clearSlow(LivingEntity target) {
         if (target == null) return;
         UUID uuid = target.getUniqueId();
         boolean rooted = ACTIVE_ROOTS.containsKey(uuid);
-        if (!rooted) removeHighJumpBoost(target);
 
         if (target instanceof Player p) {
             Map<String, TimedSlow> removed = ACTIVE_SLOWS.remove(uuid);
             if (removed != null) {
                 removed.values().forEach(TimedSlow::cancelTask);
-                if (!rooted) refreshMoveSpeed(p);
             }
+            syncVisualSlowIcon(p);
+            if (!rooted && removed != null) refreshMoveSpeed(p);
         } else if (!rooted) {
             target.removePotionEffect(PotionEffectType.SLOWNESS);
         }
@@ -1029,20 +1068,9 @@ public class StatusEffectManager {
         if (removed != null) {
             removed.cancelTask();
             if (map.isEmpty()) ACTIVE_SLOWS.remove(uuid);
-            boolean rooted = ACTIVE_ROOTS.containsKey(uuid);
-            if (!rooted && !hasAnyFullSlow(uuid)) removeHighJumpBoost(p);
-            if (!rooted) refreshMoveSpeed(p);
+            syncVisualSlowIcon(p);
+            if (!ACTIVE_ROOTS.containsKey(uuid)) refreshMoveSpeed(p);
         }
-    }
-
-    private static boolean hasAnyFullSlow(UUID uuid) {
-        Map<String, TimedSlow> map = ACTIVE_SLOWS.get(uuid);
-        if (map == null) return false;
-        long now = System.currentTimeMillis();
-        for (TimedSlow s : map.values()) {
-            if (!s.isExpired(now) && s.slowFraction >= 1.0) return true;
-        }
-        return false;
     }
 
     public static boolean isImmuneToCC(LivingEntity target) {
@@ -1090,16 +1118,8 @@ public class StatusEffectManager {
         if (target == null || durationTicks <= 0 || !target.isValid() || target.isDead()) return;
         if (target.hasMetadata(META_IMMUNE_TO_CC)) return;
 
-        RPGCore core = RPGCore.getInstance();
-        if (target instanceof Player player && core != null && core.getPlayerManager() != null) {
-            RPGPlayer rpgPlayer = core.getPlayerManager().getRPGPlayer(player.getUniqueId());
-            if (rpgPlayer != null && rpgPlayer.hasSetBonus("swift", 4)) {
-                player.sendMessage("§a§l[SWIFT] §fBạn đã kháng lại hiệu ứng Trói chân!");
-                return;
-            }
-        }
-
-        double resistance = getEffectResistance(target, PotionEffectType.SLOWNESS);
+        // Truyền null để CHỈ đọc Kháng hiệu ứng + Resonance (Set Swift 4 KHÔNG miễn Root)
+        double resistance = getEffectResistance(target, null);
         if (resistance >= 100.0) {
             if (target instanceof Player player) {
                 player.sendMessage("§a§l[MIỄN NHIỄM] §fBạn đã kháng lại hiệu ứng Trói chân!");
@@ -1111,11 +1131,19 @@ public class StatusEffectManager {
         if (finalDuration > 0) applyRootInternal(target, finalDuration, false);
     }
 
+    /** Dùng khi caller đã tự tính finalDuration theo Kháng hiệu ứng (VD: FrostbiteManager). */
+    public static void applyPreResistedRoot(LivingEntity target, int finalDurationTicks) {
+        if (target == null || finalDurationTicks <= 0 || !target.isValid() || target.isDead()) return;
+        if (target.hasMetadata(META_IMMUNE_TO_CC)) return;
+        applyRootInternal(target, finalDurationTicks, false);
+    }
+
     private static void applyRootInternal(LivingEntity target, int durationTicks, boolean forced) {
         RPGCore core = RPGCore.getInstance();
         if (core == null || !core.isEnabled()) return;
 
         UUID uuid = target.getUniqueId();
+        VISUAL_SLOW_ICONS.remove(uuid);
         long now = System.currentTimeMillis();
         long newExpire = now + (durationTicks * 50L);
 
@@ -1125,7 +1153,8 @@ public class StatusEffectManager {
             existing.expireAt = Math.max(existing.expireAt, newExpire);
             int remainingTicks = Math.max(durationTicks, (int) Math.ceil((existing.expireAt - now) / 50.0));
             target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, remainingTicks, 250, false, false, false));
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, remainingTicks, 10, false, false, false));
+            runWithVanillaBypass(target, () ->
+                    target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, remainingTicks, 10, false, false, false)));
             return;
         }
 
@@ -1137,7 +1166,8 @@ public class StatusEffectManager {
         ACTIVE_ROOTS.put(uuid, state);
 
         target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, durationTicks, 250, false, false, false));
-        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, durationTicks, 10, false, false, false));
+        runWithVanillaBypass(target, () ->
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, durationTicks, 10, false, false, false)));
         addTransientRootKb(target, core);
 
         if (target instanceof Player player) {
@@ -1197,11 +1227,12 @@ public class StatusEffectManager {
 
         state.cancelTask();
         removeHighJumpBoost(target);
-        target.removePotionEffect(PotionEffectType.SLOWNESS);
+        runWithVanillaBypass(target, () -> target.removePotionEffect(PotionEffectType.SLOWNESS));
 
         if (target instanceof Player player) {
             player.setWalkSpeed(state.origWalkSpeed > 0.0f ? state.origWalkSpeed : 0.2f);
             player.setCollidable(true);
+            syncVisualSlowIcon(player);
             refreshMoveSpeed(player);
         }
     }
@@ -1587,6 +1618,8 @@ public class StatusEffectManager {
         clearAntiHeal(player, true);
         ACTIVE_CUSTOM_EFFECTS.remove(uuid);
         TRUE_DAMAGE_PROBES.remove(uuid);
+        VISUAL_SLOW_ICONS.remove(uuid);
+        INTERNAL_VANILLA_BYPASS.remove(uuid);
 
         if (core != null) {
             player.removeMetadata(META_SAFE_FALL, core);
@@ -1704,5 +1737,83 @@ public class StatusEffectManager {
                 ACTIVE_ANTI_HEALS.remove(uuid);
             }
         }
+    }
+    public static boolean hasVisualSlowIcon(Player player) {
+        if (player == null) return false;
+        UUID uuid = player.getUniqueId();
+        if (!VISUAL_SLOW_ICONS.contains(uuid)) return false;
+        PotionEffect eff = player.getPotionEffect(PotionEffectType.SLOWNESS);
+        if (eff == null || eff.getAmplifier() != 0) {
+            VISUAL_SLOW_ICONS.remove(uuid);
+            return false;
+        }
+        return true;
+    }
+
+    public static double compensateVisualSlowIcon(Player player, double desiredBaseSpeed) {
+        if (desiredBaseSpeed <= 0.0) return 0.0;
+        if (!hasVisualSlowIcon(player)) return desiredBaseSpeed;
+        return Math.min(1024.0, desiredBaseSpeed / VANILLA_SLOW_ICON_COMP);
+    }
+
+    private static void clearSlowStateOnly(Player p) {
+        UUID uuid = p.getUniqueId();
+        Map<String, TimedSlow> removed = ACTIVE_SLOWS.remove(uuid);
+        if (removed != null) {
+            removed.values().forEach(TimedSlow::cancelTask);
+            if (!ACTIVE_ROOTS.containsKey(uuid)) {
+                refreshMoveSpeed(p);
+            }
+        }
+    }
+
+    private static void runWithVanillaBypass(LivingEntity target, Runnable action) {
+        UUID uuid = target.getUniqueId();
+        INTERNAL_VANILLA_BYPASS.add(uuid);
+        try {
+            action.run();
+        } finally {
+            INTERNAL_VANILLA_BYPASS.remove(uuid);
+        }
+    }
+
+    private static void syncVisualSlowIcon(Player p) {
+        UUID uuid = p.getUniqueId();
+        if (ACTIVE_ROOTS.containsKey(uuid)) {
+            VISUAL_SLOW_ICONS.remove(uuid);
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        long maxExpire = 0L;
+        Map<String, TimedSlow> slows = ACTIVE_SLOWS.get(uuid);
+        if (slows != null) {
+            for (TimedSlow s : slows.values()) {
+                if (!s.isExpired(now) && s.expireAt > maxExpire) maxExpire = s.expireAt;
+            }
+        }
+
+        if (maxExpire <= now) {
+            if (VISUAL_SLOW_ICONS.remove(uuid) || p.hasPotionEffect(PotionEffectType.SLOWNESS)) {
+                runWithVanillaBypass(p, () -> p.removePotionEffect(PotionEffectType.SLOWNESS));
+            }
+            return;
+        }
+
+        int targetTicks = Math.max(1, (int) Math.ceil((maxExpire - now) / 50.0));
+        PotionEffect current = p.getPotionEffect(PotionEffectType.SLOWNESS);
+        boolean alreadySynced = VISUAL_SLOW_ICONS.contains(uuid)
+                && current != null
+                && current.getAmplifier() == 0
+                && Math.abs(current.getDuration() - targetTicks) <= 5;
+        if (alreadySynced) return;
+
+        VISUAL_SLOW_ICONS.add(uuid);
+        runWithVanillaBypass(p, () -> {
+            if (p.hasPotionEffect(PotionEffectType.SLOWNESS)) {
+                p.removePotionEffect(PotionEffectType.SLOWNESS);
+            }
+            p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, targetTicks, 0, false, false, true));
+        });
     }
 }

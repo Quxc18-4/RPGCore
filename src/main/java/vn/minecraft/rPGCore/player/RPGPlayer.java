@@ -676,9 +676,14 @@ public class RPGPlayer {
     private void updateMoveSpeed(Map<String, Double> totalStats) {
         AttributeInstance moveSpeedAttr = this.bukkitPlayer.getAttribute(Attribute.MOVEMENT_SPEED);
         if (moveSpeedAttr != null) {
+            if (StatusEffectManager.isRooted(this.bukkitPlayer)) {
+                moveSpeedAttr.setBaseValue(0.0);
+                return;
+            }
             double totalSpeedBonus = totalStats.getOrDefault("Tốc độ di chuyển", 0.0);
             double safeBonus = Double.isFinite(totalSpeedBonus) ? totalSpeedBonus : 0.0;
-            moveSpeedAttr.setBaseValue(Math.max(0.0, 0.1 * (1.0 + (safeBonus / 100.0))));
+            double desiredSpeed = Math.max(0.0, 0.1 * (1.0 + (safeBonus / 100.0)));
+            moveSpeedAttr.setBaseValue(StatusEffectManager.compensateVisualSlowIcon(this.bukkitPlayer, desiredSpeed));
         }
     }
 
