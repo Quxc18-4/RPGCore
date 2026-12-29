@@ -14,49 +14,64 @@ import vn.minecraft.rPGCore.player.RPGPlayer;
 
 public class MelodyUtils {
 
-    public static void applyTimedBuff(LivingEntity target, RPGPlayer rpgTarget, String metaKey, long durationTicks, boolean updateSpeed) {
-        target.setMetadata(metaKey, new FixedMetadataValue(RPGCore.getInstance(), true));
+    private static final java.util.Map<java.util.UUID, java.util.Map<String, Long>> BUFF_EXPIRY = new java.util.concurrent.ConcurrentHashMap<>();
 
-        if (updateSpeed && rpgTarget != null) {
+    public static void applyTimedBuff(LivingEntity target, RPGPlayer rpgTarget, String metaKey, long durationTicks, boolean updateSpeed) {
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || target == null || metaKey == null) return;
+
+        long safeTicks = Math.max(1L, durationTicks);
+        long expectedEnd = System.currentTimeMillis() + (safeTicks * 50L);
+        java.util.UUID id = target.getUniqueId();
+        BUFF_EXPIRY.computeIfAbsent(id, k -> new java.util.concurrent.ConcurrentHashMap<>()).put(metaKey, expectedEnd);
+
+        target.setMetadata(metaKey, new FixedMetadataValue(core, true));
+        if (updateSpeed && rpgTarget != null && (!(target instanceof Player p) || p.isOnline())) {
             rpgTarget.updateMoveSpeed();
         }
 
         new BukkitRunnable() {
             @Override
             public void run() {
-                if (target.isValid() && target.hasMetadata(metaKey)) {
-                    target.removeMetadata(metaKey, RPGCore.getInstance());
-                    if (updateSpeed && rpgTarget != null && target instanceof Player && ((Player)target).isOnline()) {
-                        rpgTarget.updateMoveSpeed();
-                    }
+                java.util.Map<String, Long> map = BUFF_EXPIRY.get(id);
+                if (map == null || map.getOrDefault(metaKey, 0L) > expectedEnd) return;
+                map.remove(metaKey);
+                if (map.isEmpty()) BUFF_EXPIRY.remove(id);
+
+                RPGCore c = RPGCore.getInstance();
+                if (c != null && target.hasMetadata(metaKey)) {
+                    target.removeMetadata(metaKey, c);
+                }
+                if (updateSpeed && rpgTarget != null && target instanceof Player p && p.isOnline()) {
+                    rpgTarget.updateMoveSpeed();
                 }
             }
-        }.runTaskLater(RPGCore.getInstance(), durationTicks);
+        }.runTaskLater(core, safeTicks);
     }
 
     public static void processGlobalPerks(Player bard, RPGPlayer rpgBard, Location center, double radius, double durationTicks) {
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || core.getPlayerManager() == null || bard == null || rpgBard == null
+                || rpgBard.getSkillData() == null || center == null || center.getWorld() == null) return;
+
         int allyCount = 0;
         boolean hasAfterglow = rpgBard.getSkillData().getSkillLevel("BARD_CORE_1") > 0;
         boolean hasDissonance = rpgBard.getSkillData().getSkillLevel("BARD_CORE_6") > 0;
 
         for (Entity e : center.getWorld().getNearbyEntities(center, radius, radius, radius)) {
-            if (e instanceof LivingEntity) {
-                LivingEntity target = (LivingEntity) e;
-                boolean isAlly = target.equals(bard) || (target instanceof Player && !CombatManager.canTarget(bard, target));
+            if (!(e instanceof LivingEntity target) || !target.isValid() || target.isDead()) continue;
+            boolean isAlly = target.equals(bard) || (target instanceof Player && !CombatManager.canTarget(bard, target));
 
-                if (isAlly) {
-                    allyCount++;
-                    if (hasAfterglow && target instanceof Player) {
-                        RPGPlayer rpgTarget = RPGCore.getInstance().getPlayerManager().getRPGPlayer(target.getUniqueId());
-                        if (rpgTarget != null) {
-                            rpgTarget.setCurrentResource(rpgTarget.getCurrentResource() + 50.0);
-                        }
-                    }
-                } else {
-                    if (hasDissonance) {
-                        applyTimedBuff(target, null, BardClass.META_DISSONANCE_DEBUFF, (long) durationTicks, false);
+            if (isAlly) {
+                allyCount++;
+                if (hasAfterglow && target instanceof Player) {
+                    RPGPlayer rpgTarget = core.getPlayerManager().getRPGPlayer(target.getUniqueId());
+                    if (rpgTarget != null) {
+                        rpgTarget.setCurrentResource(rpgTarget.getCurrentResource() + 50.0);
                     }
                 }
+            } else if (hasDissonance && CombatManager.canTarget(bard, target)) {
+                applyTimedBuff(target, null, BardClass.META_DISSONANCE_DEBUFF, (long) durationTicks, false);
             }
         }
 
@@ -127,24 +142,26 @@ public class MelodyUtils {
     // TRÌNH PHÁT NHẠC THỜI GIAN THỰC (MUSIC ENGINE)
     // ==========================================
     public static void playMelodySequence(Location loc, org.bukkit.Sound instrument, float volume, float[] pitches, int[] ticks) {
-        new org.bukkit.scheduler.BukkitRunnable() {
+        RPGCore core = RPGCore.getInstance();
+        if (core == null || loc == null || loc.getWorld() == null || instrument == null
+                || pitches == null || ticks == null || pitches.length == 0 || ticks.length < pitches.length) return;
+
+        new BukkitRunnable() {
             int currentNote = 0;
             int currentTick = 0;
 
             @Override
             public void run() {
-                // Đã đánh hết nốt nhạc -> Tắt máy phát
-                if (currentNote >= pitches.length) {
+                if (currentNote >= pitches.length || loc.getWorld() == null) {
                     this.cancel();
                     return;
                 }
-                // Tới nhịp (tick) được chỉ định -> Đánh nốt nhạc
-                if (currentTick == ticks[currentNote]) {
+                while (currentNote < pitches.length && currentTick >= ticks[currentNote]) {
                     loc.getWorld().playSound(loc, instrument, volume, pitches[currentNote]);
                     currentNote++;
                 }
                 currentTick++;
             }
-        }.runTaskTimer(vn.minecraft.rPGCore.RPGCore.getInstance(), 0L, 1L);
+        }.runTaskTimer(core, 0L, 1L);
     }
 }

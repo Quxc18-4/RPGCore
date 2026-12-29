@@ -7,6 +7,7 @@ import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import vn.minecraft.rPGCore.RPGCore;
+import vn.minecraft.rPGCore.classes.impl.bard.BardClass;
 import vn.minecraft.rPGCore.classes.impl.bard.tones.ToneModifier;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
@@ -14,6 +15,8 @@ import vn.minecraft.rPGCore.player.RPGPlayer;
 public class UpbeatMelody implements IMelody {
     @Override
     public void cast(Player player, RPGPlayer rpgPlayer, Location targetLocation) {
+        if (RPGCore.getInstance() == null || RPGCore.getInstance().getPlayerManager() == null
+                || targetLocation == null || targetLocation.getWorld() == null) return;
         double radius = 5.0 * ToneModifier.getEchoRadiusMultiplier(player, rpgPlayer);
         long durationTicks = (long) ((6.0 * 20.0) * ToneModifier.getLowDurationMultiplier(player));
 
@@ -24,11 +27,9 @@ public class UpbeatMelody implements IMelody {
         MelodyUtils.drawExpandingAura(targetLocation, radius, Color.YELLOW, Particle.ELECTRIC_SPARK);
 
         for (Entity e : targetLocation.getWorld().getNearbyEntities(targetLocation, radius, radius, radius)) {
-            if (e instanceof Player && !CombatManager.canTarget(player, e)) {
-                Player ally = (Player) e;
+            if (e instanceof Player ally && ally.isValid() && !ally.isDead() && !CombatManager.canTarget(player, ally)) {
                 RPGPlayer rpgAlly = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId());
-
-                MelodyUtils.applyTimedBuff(ally, rpgAlly, "BARD_UPBEAT_BUFF", durationTicks, true);
+                MelodyUtils.applyTimedBuff(ally, rpgAlly, BardClass.META_UPBEAT_BUFF, durationTicks, true);
                 MelodyUtils.drawTargetFeedback(ally, Particle.WAX_ON);
             }
         }
