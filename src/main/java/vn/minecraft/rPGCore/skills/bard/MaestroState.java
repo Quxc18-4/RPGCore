@@ -28,6 +28,7 @@ public class MaestroState implements ISkill {
     private static boolean isModifierRegistered = false;
     private final String FATIGUE_META = "BARD_MAESTRO_FATIGUE";
     public static final String ACTIVE_META = "BARD_MAESTRO_ACTIVE";
+    private static final String SPEED_SOURCE_KEY = "bard_maestro_state";
     private final Random random = new Random();
 
     public MaestroState() {
@@ -35,31 +36,27 @@ public class MaestroState implements ISkill {
             CombatManager.registerCombatModifier(new CombatManager.ICombatModifier() {
                 @Override
                 public double getIncomingDamageReduction(LivingEntity victim, LivingEntity attacker) {
-                    if (victim.hasMetadata("MAESTRO_DR_BUFF")) {
-                        return victim.getMetadata("MAESTRO_DR_BUFF").get(0).asDouble();
-                    }
-                    return 0.0;
+                    return getMetaDouble(victim, "MAESTRO_DR_BUFF");
                 }
                 @Override
                 public double getOutgoingDamageModifier(LivingEntity attacker, LivingEntity victim) {
-                    if (attacker.hasMetadata("MAESTRO_DMG_BUFF")) {
-                        return attacker.getMetadata("MAESTRO_DMG_BUFF").get(0).asDouble();
-                    }
-                    return 0.0;
+                    return getMetaDouble(attacker, "MAESTRO_DMG_BUFF");
                 }
             });
 
             CombatManager.registerStatModifier(new CombatManager.IStatModifier() {
                 @Override
                 public void applyBonusStats(Player player, Map<String, Double> stats) {
-                    if (player.hasMetadata("MAESTRO_CRIT_BUFF")) {
-                        stats.put("Tỉ lệ chí mạng", stats.getOrDefault("Tỉ lệ chí mạng", 0.0) + player.getMetadata("MAESTRO_CRIT_BUFF").get(0).asDouble());
+                    double crit = getMetaDouble(player, "MAESTRO_CRIT_BUFF");
+                    if (crit != 0.0) {
+                        stats.put("Tỉ lệ chí mạng", stats.getOrDefault("Tỉ lệ chí mạng", 0.0) + crit);
                     }
-                    if (player.hasMetadata("MAESTRO_CDMG_BUFF")) {
-                        stats.put("Sát thương chí mạng", stats.getOrDefault("Sát thương chí mạng", 0.0) + player.getMetadata("MAESTRO_CDMG_BUFF").get(0).asDouble());
+                    double cdmg = getMetaDouble(player, "MAESTRO_CDMG_BUFF");
+                    if (cdmg != 0.0) {
+                        stats.put("Sát thương chí mạng", stats.getOrDefault("Sát thương chí mạng", 0.0) + cdmg);
                     }
-                    if (player.hasMetadata("MAESTRO_PEN_BUFF")) {
-                        double pen = player.getMetadata("MAESTRO_PEN_BUFF").get(0).asDouble();
+                    double pen = getMetaDouble(player, "MAESTRO_PEN_BUFF");
+                    if (pen != 0.0) {
                         stats.put("Tỉ lệ xuyên giáp", stats.getOrDefault("Tỉ lệ xuyên giáp", 0.0) + pen);
                         stats.put("Tỉ lệ xuyên kháng phép", stats.getOrDefault("Tỉ lệ xuyên kháng phép", 0.0) + pen);
                     }
@@ -221,6 +218,7 @@ public class MaestroState implements ISkill {
             @Override
             public void run() {
                 if (!player.isOnline() || player.isDead()) {
+                    StatusEffectManager.removeAbsoluteRoot(player);
                     this.cancel();
                     return;
                 }
@@ -266,6 +264,7 @@ public class MaestroState implements ISkill {
                 // PHASE 2: BÙNG NỔ PHA LÊ & BẬT VÙNG THÁNH ĐỊA CỐ ĐỊNH
                 // ==========================================
                 else if (ticks == 100) {
+                    StatusEffectManager.removeAbsoluteRoot(player);
                     player.getWorld().playSound(castLoc, Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 1.5f, 0.8f);
                     player.getWorld().playSound(castLoc, Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 0.5f);
                     player.getWorld().playSound(castLoc, Sound.BLOCK_BEACON_ACTIVATE, 2.0f, 1.5f);
@@ -302,7 +301,8 @@ public class MaestroState implements ISkill {
     // HÀM XỬ LÝ BURST HEAL TẠI CHỖ (BỊ CHẶN BỞI FATIGUE)
     // =====================================
     private void tryExecuteBurstHeal(Player ally) {
-        if (ally.hasMetadata(FATIGUE_META)) {
+        if (ally.isDead()) return;
+        if (ally.hasMetadata(FATIGUE_META) && !ally.getMetadata(FATIGUE_META).isEmpty()) {
             if (System.currentTimeMillis() < ally.getMetadata(FATIGUE_META).get(0).asLong()) {
                 return; // Đang bị Mệt mỏi -> Bỏ qua Hồi máu burst 100%
             }
@@ -366,7 +366,6 @@ public class MaestroState implements ISkill {
                 }
 
                 if (ticks % 4 == 0) {
-                    double offset = ticks * 0.1;
                     for (double i = 0; i < 2 * Math.PI; i += Math.PI / 16) {
                         double waveY = Math.sin(i * 4.0 + ticks * 0.2) * 0.3;
                         double x = Math.cos(i) * radius;
@@ -471,7 +470,7 @@ public class MaestroState implements ISkill {
         ally.setMetadata("MAESTRO_CDMG_BUFF", new FixedMetadataValue(RPGCore.getInstance(), cDmg));
         if (pen > 0) ally.setMetadata("MAESTRO_PEN_BUFF", new FixedMetadataValue(RPGCore.getInstance(), pen));
 
-        StatusEffectManager.applySpeed(ally, 10000, spd); // Đặt thời gian Speed cực dài, sẽ tự bị xóa bằng clearAuraBuffs khi ra khỏi vòng
+        StatusEffectManager.applySpeed(ally, SPEED_SOURCE_KEY, 10000, spd); // Đặt thời gian Speed cực dài, sẽ tự bị xóa bằng clearAuraBuffs khi ra khỏi vòng
         ally.playSound(ally.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 1.0f, 2.0f);
         ally.sendMessage("§a§l[Hệ Thống] §fBạn đã bước vào Giai Điệu Khải Hoàn!");
     }
@@ -486,12 +485,17 @@ public class MaestroState implements ISkill {
         ally.removeMetadata("MAESTRO_CDMG_BUFF", RPGCore.getInstance());
         ally.removeMetadata("MAESTRO_PEN_BUFF", RPGCore.getInstance());
 
-        ally.removePotionEffect(org.bukkit.potion.PotionEffectType.SPEED);
+        StatusEffectManager.clearSpeed(ally, SPEED_SOURCE_KEY);
 
         RPGPlayer rpgPlayer = RPGCore.getInstance().getPlayerManager().getRPGPlayer(ally.getUniqueId());
         if (rpgPlayer != null) rpgPlayer.updateMoveSpeed();
 
         ally.playSound(ally.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.5f);
         ally.sendMessage("§8§l[Hệ Thống] §7Bạn đã rời khỏi Giai Điệu Khải Hoàn. Sức mạnh dần tan biến.");
+    }
+    private static double getMetaDouble(LivingEntity entity, String key) {
+        if (!entity.hasMetadata(key)) return 0.0;
+        List<org.bukkit.metadata.MetadataValue> meta = entity.getMetadata(key);
+        return meta.isEmpty() ? 0.0 : meta.get(0).asDouble();
     }
 }
