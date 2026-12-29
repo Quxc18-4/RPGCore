@@ -122,22 +122,44 @@ public class DuelManager {
     }
 
     public void endDuel(Player loser, Player winner, boolean disconnected) {
-        Arena arena = activeDuels.remove(loser.getUniqueId());
+        UUID loserId = (loser != null) ? loser.getUniqueId() : null;
+        UUID winnerId = (winner != null) ? winner.getUniqueId()
+                : (loserId != null ? duelOpponents.get(loserId) : null);
+
+        Arena arena = (loserId != null) ? activeDuels.remove(loserId) : null;
+        if (arena == null && winnerId != null) {
+            arena = activeDuels.remove(winnerId);
+        }
         if (arena != null) arena.setOccupied(false);
 
-        activeDuels.remove(winner.getUniqueId());
-        duelOpponents.remove(loser.getUniqueId());
-        duelOpponents.remove(winner.getUniqueId());
-
-        if (!disconnected) {
-            loser.sendMessage("§c§lBẠN ĐÃ THUA! §f" + winner.getName() + " đã đánh bại bạn.");
-            winner.sendMessage("§a§lCHIẾN THẮNG! §fBạn đã hạ gục " + loser.getName() + ".");
-        } else {
-            winner.sendMessage("§a§lCHIẾN THẮNG! §fĐối thủ đã bỏ chạy (Thoát game).");
+        if (loserId != null) {
+            activeDuels.remove(loserId);
+            duelOpponents.remove(loserId);
+        }
+        if (winnerId != null) {
+            activeDuels.remove(winnerId);
+            duelOpponents.remove(winnerId);
         }
 
-        restorePlayerAfterDuel(winner);
-        restorePlayerAfterDuel(loser);
+        if (winner != null && winner.isOnline()) {
+            if (!disconnected) {
+                winner.sendMessage("§a§lCHIẾN THẮNG! §fBạn đã hạ gục " + (loser != null ? loser.getName() : "đối thủ") + ".");
+            } else {
+                winner.sendMessage("§a§lCHIẾN THẮNG! §fĐối thủ đã bỏ chạy (Thoát game).");
+            }
+            restorePlayerAfterDuel(winner);
+        } else if (winnerId != null) {
+            BukkitTask wt = duelTimeouts.remove(winnerId);
+            if (wt != null) wt.cancel();
+            oldLocations.remove(winnerId);
+        }
+
+        if (loser != null) {
+            if (!disconnected && loser.isOnline()) {
+                loser.sendMessage("§c§lBẠN ĐÃ THUA! §f" + (winner != null ? winner.getName() : "Đối thủ") + " đã đánh bại bạn.");
+            }
+            restorePlayerAfterDuel(loser);
+        }
     }
 
     public void preparePlayerForDuel(Player p) {
@@ -154,16 +176,18 @@ public class DuelManager {
     }
 
     public void restorePlayerAfterDuel(Player p) {
-        if (p == null || !p.isOnline()) return;
+        if (p == null) return;
+        UUID id = p.getUniqueId();
 
-        // Xóa bộ đếm 5 phút nếu trận đấu kết thúc sớm
-        BukkitTask t = duelTimeouts.remove(p.getUniqueId());
+        // Luôn hủy timeout & dọn vị trí cũ kể cả khi người chơi đã offline
+        BukkitTask t = duelTimeouts.remove(id);
         if (t != null) t.cancel();
+        Location oldLoc = oldLocations.remove(id);
+
+        if (!p.isOnline()) return;
 
         p.removeMetadata("IN_DUEL", plugin);
         preparePlayerForDuel(p);
-
-        Location oldLoc = oldLocations.remove(p.getUniqueId());
         if (oldLoc != null) p.teleport(oldLoc);
     }
 
