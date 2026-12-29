@@ -163,8 +163,9 @@ public class PlayerListener implements Listener {
 
     // ==========================================
     // 3. CỔNG ĐIỀU PHỐI SÁT THƯƠNG (KIẾN TRÚC NGÒI NỔ)
+    // Hạ xuống NORMAL để DuelListener (HIGH) nhân hệ số trước khi onReceiveEntityDamage (HIGHEST) xử lý
     // ==========================================
-    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.NORMAL, ignoreCancelled = true)
     public void onDealDamage(EntityDamageByEntityEvent event) {
         RPGCore core = getInstance();
 
@@ -351,114 +352,122 @@ public class PlayerListener implements Listener {
                 }
             }
         }
+    }
 
-        // --- XỬ LÝ KHI NGƯỜI CHƠI BỊ ĐÁNH TRÚNG ---
-        if (event.getEntity() instanceof Player victim) {
-            // Bỏ qua hit rỗng 0.0 của mũi tên xuyên thấu (sát thương thực do ArcherClass.onProjectileHit xử lý)
-            if (event.getDamager() instanceof Arrow arrow
-                    && arrow.hasMetadata("Is_Piercing_Arrow")
-                    && event.getDamage() <= 0.0) {
-                return;
+    // ==========================================
+    // 3b. XỬ LÝ KHI NGƯỜI CHƠI BỊ ĐÁNH TRÚNG (HIGHEST)
+    // Chạy sau DuelListener (HIGH) để giữ đúng hệ số sát thương Duel
+    // ==========================================
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onReceiveEntityDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) return;
+        if (victim.hasMetadata("RPG_Bypass_Damage")) return;
+
+        // Bỏ qua hit rỗng 0.0 của mũi tên xuyên thấu (sát thương thực do ArcherClass.onProjectileHit xử lý)
+        if (event.getDamager() instanceof Arrow arrow
+                && arrow.hasMetadata("Is_Piercing_Arrow")
+                && event.getDamage() <= 0.0) {
+            return;
+        }
+
+        if (victim.hasMetadata("RPG_Death_Save_IFrame")) {
+            event.setCancelled(true);
+            return;
+        }
+
+        if (victim.hasMetadata("Assassin_Stealth") && event.getDamager() instanceof Projectile) {
+            event.setCancelled(true);
+            victim.playSound(victim.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5f, 2.0f);
+            if (victim.getWorld() != null) {
+                victim.getWorld().spawnParticle(Particle.SQUID_INK, victim.getLocation().add(0, 1, 0), 5, 0.2, 0.2, 0.2, 0.05);
             }
+            return;
+        }
 
-            if (victim.hasMetadata("RPG_Death_Save_IFrame")) {
-                event.setCancelled(true);
-                return;
-            }
+        RPGCore core = getInstance();
+        RPGPlayer rpgVictim = playerManager.getRPGPlayer(victim.getUniqueId());
 
-            if (victim.hasMetadata("Assassin_Stealth") && event.getDamager() instanceof Projectile) {
-                event.setCancelled(true);
-                victim.playSound(victim.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5f, 2.0f);
-                if (victim.getWorld() != null) {
-                    victim.getWorld().spawnParticle(Particle.SQUID_INK, victim.getLocation().add(0, 1, 0), 5, 0.2, 0.2, 0.2, 0.05);
+        if (rpgVictim != null) {
+            rpgVictim.setInCombat();
+
+            LivingEntity attackerEntity = null;
+            Entity rawAttacker = event.getDamager();
+
+            if (rawAttacker instanceof Projectile proj) {
+                org.bukkit.projectiles.ProjectileSource shooter = proj.getShooter();
+                if (shooter instanceof LivingEntity livingShooter) {
+                    attackerEntity = livingShooter;
                 }
-                return;
-            }
+            } else if (rawAttacker instanceof LivingEntity livingAttacker) {
+                attackerEntity = livingAttacker;
 
-            RPGPlayer rpgVictim = playerManager.getRPGPlayer(victim.getUniqueId());
+                try {
+                    java.util.Optional<io.lumine.mythic.core.mobs.ActiveMob> amOpt =
+                            io.lumine.mythic.bukkit.MythicBukkit.inst().getMobManager().getActiveMob(rawAttacker.getUniqueId());
 
-            if (rpgVictim != null) {
-                rpgVictim.setInCombat();
-
-                LivingEntity attackerEntity = null;
-                Entity rawAttacker = event.getDamager();
-
-                if (rawAttacker instanceof Projectile proj) {
-                    org.bukkit.projectiles.ProjectileSource shooter = proj.getShooter();
-                    if (shooter instanceof LivingEntity livingShooter) {
-                        attackerEntity = livingShooter;
-                    }
-                } else if (rawAttacker instanceof LivingEntity livingAttacker) {
-                    attackerEntity = livingAttacker;
-
-                    try {
-                        java.util.Optional<io.lumine.mythic.core.mobs.ActiveMob> amOpt =
-                                io.lumine.mythic.bukkit.MythicBukkit.inst().getMobManager().getActiveMob(rawAttacker.getUniqueId());
-
-                        if (amOpt.isPresent()) {
-                            io.lumine.mythic.core.mobs.ActiveMob am = amOpt.get();
-                            if (am.getParent().isPresent()) {
-                                Entity parentEntity = org.bukkit.Bukkit.getEntity(am.getParent().get().getUniqueId());
-                                if (parentEntity instanceof LivingEntity livingParent && parentEntity.isValid()) {
-                                    attackerEntity = livingParent;
-                                }
-                            } else if (am.getOwner().isPresent()) {
-                                Entity ownerEntity = org.bukkit.Bukkit.getEntity(am.getOwner().get().getUniqueId());
-                                if (ownerEntity instanceof LivingEntity livingOwner && ownerEntity.isValid()) {
-                                    attackerEntity = livingOwner;
-                                }
+                    if (amOpt.isPresent()) {
+                        io.lumine.mythic.core.mobs.ActiveMob am = amOpt.get();
+                        if (am.getParent().isPresent()) {
+                            Entity parentEntity = org.bukkit.Bukkit.getEntity(am.getParent().get().getUniqueId());
+                            if (parentEntity instanceof LivingEntity livingParent && parentEntity.isValid()) {
+                                attackerEntity = livingParent;
+                            }
+                        } else if (am.getOwner().isPresent()) {
+                            Entity ownerEntity = org.bukkit.Bukkit.getEntity(am.getOwner().get().getUniqueId());
+                            if (ownerEntity instanceof LivingEntity livingOwner && ownerEntity.isValid()) {
+                                attackerEntity = livingOwner;
                             }
                         }
-                    } catch (Throwable ignored) {}
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            if (attackerEntity != null && rpgVictim.getCurrentClass() instanceof SummonerClass) {
+                SummonPetManager.recordDefendTarget(victim, attackerEntity);
+            }
+
+            double initialDamage = Double.isFinite(event.getDamage()) ? Math.max(0.0, event.getDamage()) : 0.0;
+            double modifiedDamage = (rpgVictim.getCurrentClass() != null)
+                    ? rpgVictim.getCurrentClass().onTakeDamage(victim, rpgVictim, attackerEntity, initialDamage)
+                    : initialDamage;
+            double finalDamage = CombatManager.calculateDamageTaken(victim, rpgVictim, attackerEntity, modifiedDamage);
+
+            if (!Double.isFinite(finalDamage) || finalDamage <= 0.0) {
+                event.setCancelled(true);
+            } else {
+                if (victim.getAttribute(Attribute.ARMOR) != null) {
+                    victim.getAttribute(Attribute.ARMOR).setBaseValue(0.0);
+                }
+                if (victim.getAttribute(Attribute.ARMOR_TOUGHNESS) != null) {
+                    victim.getAttribute(Attribute.ARMOR_TOUGHNESS).setBaseValue(0.0);
                 }
 
-                if (attackerEntity != null && rpgVictim.getCurrentClass() instanceof SummonerClass) {
-                    SummonPetManager.recordDefendTarget(victim, attackerEntity);
+                if (initialDamage <= 20.0 && !(attackerEntity instanceof Slime)) {
+                    victim.setNoDamageTicks(0);
                 }
 
-                double initialDamage = Double.isFinite(event.getDamage()) ? Math.max(0.0, event.getDamage()) : 0.0;
-                double modifiedDamage = (rpgVictim.getCurrentClass() != null)
-                        ? rpgVictim.getCurrentClass().onTakeDamage(victim, rpgVictim, attackerEntity, initialDamage)
-                        : initialDamage;
-                double finalDamage = CombatManager.calculateDamageTaken(victim, rpgVictim, attackerEntity, modifiedDamage);
-
-                if (!Double.isFinite(finalDamage) || finalDamage <= 0.0) {
-                    event.setCancelled(true);
-                } else {
-                    if (victim.getAttribute(Attribute.ARMOR) != null) {
-                        victim.getAttribute(Attribute.ARMOR).setBaseValue(0.0);
-                    }
-                    if (victim.getAttribute(Attribute.ARMOR_TOUGHNESS) != null) {
-                        victim.getAttribute(Attribute.ARMOR_TOUGHNESS).setBaseValue(0.0);
-                    }
-
-                    if (initialDamage <= 20.0 && !(attackerEntity instanceof Slime)) {
-                        victim.setNoDamageTicks(0);
-                    }
-
-                    if (core != null) {
-                        final double damageToApply = finalDamage;
-                        new org.bukkit.scheduler.BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                if (!victim.isOnline() || !victim.isValid() || victim.isDead() || victim.hasMetadata("RPG_Death_Save_IFrame")) {
-                                    return;
-                                }
-                                victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(core, true));
-                                try {
-                                    victim.damage(damageToApply);
-                                } finally {
-                                    victim.removeMetadata("RPG_Bypass_Damage", core);
-                                }
-                                if (bossBarManager != null) {
-                                    bossBarManager.updateBars(victim, rpgVictim);
-                                }
+                if (core != null) {
+                    final double damageToApply = finalDamage;
+                    new org.bukkit.scheduler.BukkitRunnable() {
+                        @Override
+                        public void run() {
+                            if (!victim.isOnline() || !victim.isValid() || victim.isDead() || victim.hasMetadata("RPG_Death_Save_IFrame")) {
+                                return;
                             }
-                        }.runTaskLater(core, 1L);
-                    }
-
-                    event.setCancelled(true);
+                            victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(core, true));
+                            try {
+                                victim.damage(damageToApply);
+                            } finally {
+                                victim.removeMetadata("RPG_Bypass_Damage", core);
+                            }
+                            if (bossBarManager != null) {
+                                bossBarManager.updateBars(victim, rpgVictim);
+                            }
+                        }
+                    }.runTaskLater(core, 1L);
                 }
+
+                event.setCancelled(true);
             }
         }
     }
