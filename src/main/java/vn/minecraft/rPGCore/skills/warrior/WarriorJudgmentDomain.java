@@ -145,7 +145,7 @@ public class WarriorJudgmentDomain extends AbstractEnhancementSkill implements L
         final int channelTicks = isEmpowered ? 50 : 100;
         final int maxHits = isEmpowered ? 5 : 3;
 
-        StatusEffectManager.applyAbsoluteRoot(player, channelTicks);
+        StatusEffectManager.applyForcedRoot(player, channelTicks);
 
         player.setMetadata("Domain_Channeling", new FixedMetadataValue(plugin, true));
         player.setMetadata("Domain_HitCount", new FixedMetadataValue(plugin, 0));

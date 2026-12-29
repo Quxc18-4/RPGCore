@@ -106,7 +106,7 @@ public class WarriorMeditation extends AbstractEnhancementSkill implements Liste
         }
 
         // BẮT ĐẦU THIỀN
-        StatusEffectManager.applyAbsoluteRoot(player, 160); // Khóa 8 giây
+        StatusEffectManager.applyForcedRoot(player, 160); // Khóa 8 giây
         player.setMetadata("Meditation_Channeling", new FixedMetadataValue(plugin, true));
         player.removeMetadata("Meditation_Interrupted", plugin);
 
