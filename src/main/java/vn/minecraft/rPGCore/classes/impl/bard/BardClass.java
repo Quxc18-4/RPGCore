@@ -29,7 +29,7 @@ public class BardClass extends RPGClass {
     private static final String META_OVERTONE_ACTIVE = "BARD_OVERTONE_ACTIVE";
     private static final String META_TONE_COUNT = "BARD_TONE_COUNT";
     private static final String META_SHARP_ATTACK = "BARD_SHARP_ATTACK";
-    private static final String META_UPBEAT_BUFF = "BARD_UPBEAT_BUFF";
+    public static final String META_UPBEAT_BUFF = "BARD_UPBEAT_BUFF";
     private static final String META_GHOST_BLOCKER = "Ghost_L_Blocker";
 
     // Modifier tĩnh tránh nhân bản khi khởi tạo lại BardClass
@@ -232,14 +232,7 @@ public class BardClass extends RPGClass {
         long allowedTime = nextAttackTime.getOrDefault(player.getUniqueId(), 0L);
         if (currentTime < allowedTime) return false;
 
-        Map<String, Double> stats = rpgPlayer.getTotalStatsMap();
-        double rawAtkSpeedBonus = (stats != null) ? stats.getOrDefault("Tốc độ đánh", 0.0) : 0.0;
-        if (!Double.isFinite(rawAtkSpeedBonus)) rawAtkSpeedBonus = 0.0;
-        // Guard tốc đánh âm/NaN để không chia 0 hay biến thành cooldown vô hạn/200ms
-        double clampedAtkSpeedBonus = Math.max(-75.0, Math.min(100.0, rawAtkSpeedBonus));
-        double speedMultiplier = Math.max(0.25, 1.0 + (clampedAtkSpeedBonus / 100.0));
-        long attackCooldown = Math.round(1200.0 / speedMultiplier);
-        attackCooldown = Math.max(200L, Math.min(4800L, attackCooldown));
+        long attackCooldown = getScaledAttackCooldown(rpgPlayer, 1200L, 200L, 4800L);
         nextAttackTime.put(player.getUniqueId(), currentTime + attackCooldown);
 
         fireAdaptiveChords(player, rpgPlayer);

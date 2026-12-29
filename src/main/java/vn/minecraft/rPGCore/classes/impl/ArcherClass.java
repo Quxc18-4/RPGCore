@@ -159,14 +159,9 @@ public class ArcherClass extends RPGClass implements Listener {
             offHandItem.setAmount(Math.max(0, offHandItem.getAmount() - 1));
         }
 
-        Map<String, Double> stats = rpgPlayer.getTotalStatsMap();
-        double rawAtkSpeedBonus = (stats != null) ? stats.getOrDefault("Tốc độ đánh", 0.0) : 0.0;
-        if (!Double.isFinite(rawAtkSpeedBonus)) rawAtkSpeedBonus = 0.0;
-        double clampedAtkSpeedBonus = Math.max(-75.0, Math.min(100.0, rawAtkSpeedBonus));
-        double speedMultiplier = Math.max(0.25, 1.0 + (clampedAtkSpeedBonus / 100.0));
 
-        long bowCooldown = Math.max(300L, Math.min(5200L, Math.round(1300.0 / speedMultiplier)));
-        long crossbowCooldown = Math.max(500L, Math.min(8800L, Math.round(2200.0 / speedMultiplier)));
+        long bowCooldown = getScaledAttackCooldown(rpgPlayer, 1300L, 300L, 5200L);
+        long crossbowCooldown = getScaledAttackCooldown(rpgPlayer, 2200L, 500L, 8800L);
 
         if (type == Material.BOW) {
             nextShootTime.put(player.getUniqueId(), currentTime + bowCooldown);

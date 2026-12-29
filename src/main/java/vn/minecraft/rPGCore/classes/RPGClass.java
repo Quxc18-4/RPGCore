@@ -251,6 +251,20 @@ public abstract class RPGClass {
         return true;
     }
 
+    protected double getAttackSpeedMultiplier(RPGPlayer rpgPlayer) {
+        if (rpgPlayer == null) return 1.0;
+        Map<String, Double> stats = rpgPlayer.getTotalStatsMap();
+        double rawAtkSpeedBonus = (stats != null) ? stats.getOrDefault("Tốc độ đánh", 0.0) : 0.0;
+        if (!Double.isFinite(rawAtkSpeedBonus)) rawAtkSpeedBonus = 0.0;
+        double clamped = Math.max(-75.0, Math.min(this.attackSpeedCap, rawAtkSpeedBonus));
+        return Math.max(0.25, 1.0 + (clamped / 100.0));
+    }
+
+    protected long getScaledAttackCooldown(RPGPlayer rpgPlayer, long baseCooldownMs, long minCooldownMs, long maxCooldownMs) {
+        double speedMultiplier = getAttackSpeedMultiplier(rpgPlayer);
+        return Math.max(minCooldownMs, Math.min(maxCooldownMs, Math.round(baseCooldownMs / speedMultiplier)));
+    }
+
     public void onAttackLanded(Player attacker, LivingEntity target) { }
 
     public void applyDynamicCombatStats(Player attacker, LivingEntity target, Map<String, Double> combatStats) { }

@@ -206,14 +206,7 @@ public class MageClass extends RPGClass {
         long allowedTime = nextAttackTime.getOrDefault(player.getUniqueId(), 0L);
         if (currentTime < allowedTime) return false;
 
-        Map<String, Double> stats = rpgPlayer.getTotalStatsMap();
-        double rawAtkSpeedBonus = (stats != null) ? stats.getOrDefault("Tốc độ đánh", 0.0) : 0.0;
-        if (!Double.isFinite(rawAtkSpeedBonus)) rawAtkSpeedBonus = 0.0;
-        // Guard tốc đánh âm/NaN chống chia 0 hoặc cooldown bất thường
-        double clampedAtkSpeedBonus = Math.max(-75.0, Math.min(100.0, rawAtkSpeedBonus));
-        double speedMultiplier = Math.max(0.25, 1.0 + (clampedAtkSpeedBonus / 100.0));
-        long attackCooldown = Math.round(1000.0 / speedMultiplier);
-        attackCooldown = Math.max(300L, Math.min(4000L, attackCooldown));
+        long attackCooldown = getScaledAttackCooldown(rpgPlayer, 1000L, 300L, 4000L);
         nextAttackTime.put(player.getUniqueId(), currentTime + attackCooldown);
 
         MageElement element = ElementalSwapSkill.getActiveElement(player);
