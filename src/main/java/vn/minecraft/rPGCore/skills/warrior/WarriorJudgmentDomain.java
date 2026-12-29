@@ -17,8 +17,6 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
@@ -43,40 +41,28 @@ public class WarriorJudgmentDomain extends AbstractEnhancementSkill implements L
             @Override
             public double getOutgoingDamageModifier(LivingEntity attacker, LivingEntity victim) {
                 double bonus = 0.0;
-                // Nếu mình là đồng minh đứng trong vòng -> Tăng sát thương gây ra
-                if (attacker.hasMetadata("Domain_Ally_Buff")) bonus += attacker.getMetadata("Domain_Ally_Buff").get(0).asDouble();
-                // Nếu mình là quái bị dính debuff vòng -> Giảm sát thương đánh trả
-                if (attacker.hasMetadata("Domain_Enemy_Debuff")) bonus -= attacker.getMetadata("Domain_Enemy_Debuff").get(0).asDouble();
+                bonus += getValidBuff(attacker, "Domain_Ally_Buff", "Domain_Ally_Expire");
+                bonus -= getValidBuff(attacker, "Domain_Enemy_Debuff", "Domain_Enemy_Expire");
                 return bonus;
             }
 
             @Override
             public double getIncomingDamageReduction(LivingEntity victim, LivingEntity attacker) {
                 double reduction = 0.0;
-                // Nếu mình là đồng minh -> Nhận ít sát thương hơn
-                if (victim.hasMetadata("Domain_Ally_Buff")) reduction += victim.getMetadata("Domain_Ally_Buff").get(0).asDouble();
-                // Nếu thằng đánh mình là quái bị dính debuff vòng -> Sát thương của nó tới mình bị giảm
-                if (attacker != null && attacker.hasMetadata("Domain_Enemy_Debuff")) reduction += attacker.getMetadata("Domain_Enemy_Debuff").get(0).asDouble();
+                reduction += getValidBuff(victim, "Domain_Ally_Buff", "Domain_Ally_Expire");
+                if (attacker != null) {
+                    reduction += getValidBuff(attacker, "Domain_Enemy_Debuff", "Domain_Enemy_Expire");
+                }
                 return reduction;
             }
         });
 
-        // 2. [CHUẨN SOLID]: HOOK CHỈ SỐ TĨNH (Tốc Chạy)
         CombatManager.registerStatModifier(new CombatManager.IStatModifier() {
             @Override
             public void applyBonusStats(Player player, Map<String, Double> stats) {
-                // Tự Kỹ năng này kiểm tra Metadata của chính nó
-                if (player.hasMetadata("Domain_Ally_Buff") && player.hasMetadata("Domain_Ally_Expire")) {
-                    if (System.currentTimeMillis() <= player.getMetadata("Domain_Ally_Expire").get(0).asLong()) {
-                        double buff = player.getMetadata("Domain_Ally_Buff").get(0).asDouble();
-
-                        // Buff 0.15 -> +15 Tốc chạy
-                        stats.put("Tốc độ di chuyển", stats.getOrDefault("Tốc độ di chuyển", 0.0) + (buff * 100.0));
-                    } else {
-                        // Nếu hết hạn thì dọn dẹp rác luôn
-                        player.removeMetadata("Domain_Ally_Buff", RPGCore.getInstance());
-                        player.removeMetadata("Domain_Ally_Expire", RPGCore.getInstance());
-                    }
+                double buff = getValidBuff(player, "Domain_Ally_Buff", "Domain_Ally_Expire");
+                if (buff != 0.0) {
+                    stats.put("Tốc độ di chuyển", stats.getOrDefault("Tốc độ di chuyển", 0.0) + (buff * 100.0));
                 }
             }
         });
@@ -449,7 +435,7 @@ public class WarriorJudgmentDomain extends AbstractEnhancementSkill implements L
             int hitCount = entry.getValue();
 
             // Trói chân mục tiêu ngay khi bắt đầu nhắm bắn (Đã tự động check Player/Entity)
-            StatusEffectManager.applySlow(victim, 40, 1.0, 10);
+            StatusEffectManager.applyResistableRoot(victim, 40);
 
             // Hoạt ảnh tia sáng lao từ trên Ma Trận xuống mục tiêu
             Location vLoc = victim.getLocation();
@@ -636,5 +622,17 @@ public class WarriorJudgmentDomain extends AbstractEnhancementSkill implements L
     private static class InheritanceOrbData {
         Location loc; UUID ownerId; long expireTime;
         public InheritanceOrbData(Location loc, UUID ownerId, long expireTime) { this.loc = loc; this.ownerId = ownerId; this.expireTime = expireTime; }
+    }
+    private static double getValidBuff(LivingEntity entity, String valueKey, String expireKey) {
+        if (!entity.hasMetadata(valueKey) || !entity.hasMetadata(expireKey)) return 0.0;
+        List<org.bukkit.metadata.MetadataValue> valueMeta = entity.getMetadata(valueKey);
+        List<org.bukkit.metadata.MetadataValue> expireMeta = entity.getMetadata(expireKey);
+        if (valueMeta.isEmpty() || expireMeta.isEmpty()) return 0.0;
+        if (System.currentTimeMillis() > expireMeta.get(0).asLong()) {
+            entity.removeMetadata(valueKey, RPGCore.getInstance());
+            entity.removeMetadata(expireKey, RPGCore.getInstance());
+            return 0.0;
+        }
+        return valueMeta.get(0).asDouble();
     }
 }
