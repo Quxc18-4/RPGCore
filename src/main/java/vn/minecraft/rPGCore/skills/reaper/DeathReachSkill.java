@@ -199,7 +199,7 @@ public class DeathReachSkill implements ISkill {
             reaper.sendMessage("§c§l[!] §fTử thần áp sát!");
 
             // Trói chân 1.0s bằng hệ thống chuẩn
-            StatusEffectManager.applyAbsoluteRoot(target, 20);
+            StatusEffectManager.applyResistableRoot(target, 20);
             target.getWorld().spawnParticle(Particle.ENCHANTED_HIT, target.getLocation().add(0, 1, 0), 20, 0.5, 0.5, 0.5, 0.1);
         } else {
             // [Kéo lại]

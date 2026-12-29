@@ -17,7 +17,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
-import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
@@ -902,14 +901,13 @@ public class CrimsonOathSkill implements ISkill {
     private void applyAirAntiHealSilent(Player player, long castId, int durationTicks) {
         long now = System.currentTimeMillis();
         long desiredExpire = now + (durationTicks * 50L);
-        long existingExpire = getMetaLong(player, StatusEffectManager.META_ANTI_HEAL, 0L);
+        long existingExpire = StatusEffectManager.getAntiHealExpire(player);
 
         if (existingExpire >= desiredExpire) {
             return;
         }
 
-        RPGCore core = RPGCore.getInstance();
-        player.setMetadata(StatusEffectManager.META_ANTI_HEAL, new FixedMetadataValue(core, desiredExpire));
+        StatusEffectManager.applyAntiHealSilent(player, desiredExpire);
         long restoreExpire = (existingExpire > now) ? existingExpire : 0L;
         ANTI_HEAL_SNAPSHOTS.put(player.getUniqueId(), new AntiHealSnapshot(castId, desiredExpire, restoreExpire));
     }
@@ -920,15 +918,7 @@ public class CrimsonOathSkill implements ISkill {
         if (snap == null || snap.castId != castId) return;
         ANTI_HEAL_SNAPSHOTS.remove(id);
 
-        long currentExpire = getMetaLong(player, StatusEffectManager.META_ANTI_HEAL, 0L);
-        if (currentExpire != snap.appliedExpire) return;
-
-        RPGCore core = RPGCore.getInstance();
-        if (snap.previousExpire > System.currentTimeMillis()) {
-            player.setMetadata(StatusEffectManager.META_ANTI_HEAL, new FixedMetadataValue(core, snap.previousExpire));
-        } else {
-            player.removeMetadata(StatusEffectManager.META_ANTI_HEAL, core);
-        }
+        StatusEffectManager.restoreAntiHealIfMatches(player, snap.appliedExpire, snap.previousExpire);
     }
 
     // ==========================================
