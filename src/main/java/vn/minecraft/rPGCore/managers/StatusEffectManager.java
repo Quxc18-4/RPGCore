@@ -34,11 +34,11 @@ import vn.minecraft.rPGCore.skills.summoner.pets.LightSpiritProfile;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 public class StatusEffectManager {
 
@@ -58,6 +58,8 @@ public class StatusEffectManager {
     private static final String META_IMMUNE_TO_CC = "Immune_To_CC";
     private static final String META_RESONANCE_STATS = "Resonance_Stats";
     private static final String META_EFFECT_RESISTANCE = "Effect_Resistance";
+    private static final String META_SUMMONER_PET = "Summoner_Pet";
+    private static final double MAX_TOTAL_SLOW_PCT = 90.0; // Khớp trần Mob SLOWNESS amp 5 (-90%)
 
     private static final String SLOW_KEY_MOB_VANILLA = "mob:slowness";
     private static final double VANILLA_SLOW_ICON_COMP = 0.85; // amp 0 = -15% tốc
@@ -111,6 +113,21 @@ public class StatusEffectManager {
             boolean cleanseable,
             String displayName
     ) {}
+
+    public record EffectSource(String key, int skillLevel, LivingEntity caster, boolean hostile) {
+        public EffectSource {
+            key = (key == null || key.isBlank()) ? "default" : key;
+            skillLevel = Math.max(0, skillLevel);
+        }
+
+        public static EffectSource buff(String key, int skillLevel, LivingEntity caster) {
+            return new EffectSource(key, skillLevel, caster, false);
+        }
+
+        public static EffectSource debuff(String key, int skillLevel, LivingEntity caster) {
+            return new EffectSource(key, skillLevel, caster, true);
+        }
+    }
 
     private static final Map<PotionEffectType, EffectSpec> EFFECT_CATALOG = new HashMap<>();
 
@@ -230,11 +247,17 @@ public class StatusEffectManager {
     // KHỐI 2: STATE MAPS, LISTENER HỢP NHẤT & HOOK COMBATMANAGER
     // =========================================================================
     private static final class TimedSpeed {
+        final String sourceKey;
+        final int skillLevel;
+        final UUID casterId;
         final double pctPts;
         final long expireAt;
         BukkitTask clearTask;
 
-        TimedSpeed(double pctPts, long expireAt) {
+        TimedSpeed(String sourceKey, int skillLevel, UUID casterId, double pctPts, long expireAt) {
+            this.sourceKey = sourceKey;
+            this.skillLevel = skillLevel;
+            this.casterId = casterId;
             this.pctPts = pctPts;
             this.expireAt = expireAt;
         }
@@ -252,17 +275,23 @@ public class StatusEffectManager {
     }
 
     private static final class TimedSlow {
+        final String sourceKey;
+        final int skillLevel;
+        final UUID casterId;
         final double slowFraction;
         final long expireAt;
         BukkitTask clearTask;
 
-        TimedSlow(double slowFraction, long expireAt) {
+        TimedSlow(String sourceKey, int skillLevel, UUID casterId, double slowFraction, long expireAt) {
+            this.sourceKey = sourceKey;
+            this.skillLevel = skillLevel;
+            this.casterId = casterId;
             this.slowFraction = slowFraction;
             this.expireAt = expireAt;
         }
 
         boolean isExpired(long now) {
-            return now > expireAt;
+            return now >= expireAt;
         }
 
         void cancelTask() {
@@ -409,7 +438,7 @@ public class StatusEffectManager {
                 // Hỗ trợ cả hiệu ứng vô hạn (-1) bằng giới hạn an toàn 10 phút, hoặc có thể mở rộng Long.MAX_VALUE
                 int safeDuration = (rawDuration == -1) ? (20 * 600) : rawDuration;
                 double slowFraction = 0.15 * (next.getAmplifier() + 1);
-                applySlow(p, SLOW_KEY_MOB_VANILLA, safeDuration, slowFraction, next.getAmplifier());
+                applySlow(p, EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null), safeDuration, slowFraction, next.getAmplifier());
                 return;
             }
 
@@ -479,7 +508,7 @@ public class StatusEffectManager {
                 }
             }
 
-            // 2. Slow thông thường (applySlow - cộng dồn khác sourceKey)
+            // 2. Slow thông thường (applySlow - cộng dồn khác sourceKey, kẹp trần 90%)
             Map<String, TimedSlow> slows = ACTIVE_SLOWS.get(uuid);
             if (slows != null && !slows.isEmpty()) {
                 double totalSlow = 0.0;
@@ -495,6 +524,7 @@ public class StatusEffectManager {
                 }
                 if (slows.isEmpty()) ACTIVE_SLOWS.remove(uuid);
                 if (totalSlow > 0.0) {
+                    totalSlow = Math.min(MAX_TOTAL_SLOW_PCT, totalSlow);
                     stats.put(STAT_MOVE_SPEED, stats.getOrDefault(STAT_MOVE_SPEED, 0.0) - totalSlow);
                 }
             }
@@ -613,7 +643,7 @@ public class StatusEffectManager {
         if (target instanceof Player && PotionEffectType.SLOWNESS.equals(type)) {
             int safeDuration = (durationTicks == -1) ? (20 * 600) : durationTicks;
             double slowFraction = 0.15 * (Math.max(0, amplifier) + 1);
-            applySlow(target, SLOW_KEY_MOB_VANILLA, safeDuration, slowFraction, amplifier);
+            applySlow(target, EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null), safeDuration, slowFraction, amplifier);
             return;
         }
 
@@ -918,42 +948,53 @@ public class StatusEffectManager {
     // KHỐI 4: LÀM CHẬM, TĂNG TỐC, KHÁNG CC / KÉO ĐẨY & ROOT (CRASH-SAFE)
     // =========================================================================
     public static void applySpeed(Player p, int durationTicks, double speedPercent) {
-        applySpeed(p, "default", durationTicks, speedPercent);
+        applySpeed(p, EffectSource.buff("default", 0, null), durationTicks, speedPercent);
     }
 
     public static void applySpeed(Player p, String sourceKey, int durationTicks, double speedPercent) {
-        if (p == null || !p.isOnline() || durationTicks <= 0 || speedPercent <= 0.0) return;
+        applySpeed(p, EffectSource.buff(sourceKey, 0, null), durationTicks, speedPercent);
+    }
+
+    public static void applySpeed(Player p, EffectSource source, int durationTicks, double speedPercent) {
+        if (p == null || !p.isOnline() || durationTicks <= 0 || !Double.isFinite(speedPercent) || speedPercent <= 0.0) return;
         RPGCore core = RPGCore.getInstance();
         if (core == null || !core.isEnabled()) return;
 
-        String key = (sourceKey == null || sourceKey.isBlank()) ? "default" : sourceKey;
+        EffectSource safeSource = (source != null) ? source : EffectSource.buff("default", 0, null);
+        UUID casterId = resolveCasterId(safeSource.caster());
+        String storageKey = buildStorageKey(safeSource);
         long now = System.currentTimeMillis();
         long newExpire = now + (durationTicks * 50L);
         double pctPts = speedPercent * 100.0;
         UUID uuid = p.getUniqueId();
 
         Map<String, TimedSpeed> speeds = SKILL_SPEED_BUFFS.computeIfAbsent(uuid, k -> new HashMap<>());
-        TimedSpeed existing = speeds.get(key);
+        TimedSpeed existing = speeds.get(storageKey);
         if (existing != null && !existing.isExpired(now)) {
             if (pctPts < existing.pctPts - EPS) return;
             if (Math.abs(pctPts - existing.pctPts) <= EPS && newExpire <= existing.expireAt) return;
         }
         if (existing != null) existing.cancelTask();
 
-        TimedSpeed next = new TimedSpeed(pctPts, newExpire);
-        speeds.put(key, next);
+        TimedSpeed next = new TimedSpeed(safeSource.key(), safeSource.skillLevel(), casterId, pctPts, newExpire);
+        speeds.put(storageKey, next);
         refreshMoveSpeed(p);
 
         next.clearTask = new BukkitRunnable() {
             @Override
             public void run() {
                 Map<String, TimedSpeed> map = SKILL_SPEED_BUFFS.get(uuid);
-                if (map == null || map.get(key) != next) return;
-                map.remove(key);
+                if (map == null || map.get(storageKey) != next) return;
+                map.remove(storageKey);
                 if (map.isEmpty()) SKILL_SPEED_BUFFS.remove(uuid);
                 if (p.isOnline()) refreshMoveSpeed(p);
             }
         }.runTaskLater(core, durationTicks + 1L);
+    }
+
+    public static void clearSpeed(Player p, EffectSource source) {
+        if (p == null || source == null) return;
+        clearSpeed(p, buildStorageKey(source));
     }
 
     public static void clearSpeed(Player p, String sourceKey) {
@@ -970,13 +1011,20 @@ public class StatusEffectManager {
     }
 
     public static void applySlow(LivingEntity target, int durationTicks, double slowPercent, int mobAmplifier) {
-        applySlow(target, "default", durationTicks, slowPercent, mobAmplifier);
+        applySlow(target, EffectSource.debuff("default", 0, null), durationTicks, slowPercent, mobAmplifier);
     }
 
     public static void applySlow(LivingEntity target, String sourceKey, int durationTicks, double slowPercent, int mobAmplifier) {
-        if (target == null || durationTicks <= 0 || slowPercent <= 0.0) return;
-        UUID uuid = target.getUniqueId();
-        if (ACTIVE_ROOTS.containsKey(uuid)) return;
+        applySlow(target, EffectSource.debuff(sourceKey, 0, null), durationTicks, slowPercent, mobAmplifier);
+    }
+
+    public static void applySlow(LivingEntity target, EffectSource source, int durationTicks, double slowPercent, int mobAmplifier) {
+        if (target == null || durationTicks <= 0 || !Double.isFinite(slowPercent) || slowPercent <= 0.0) return;
+        if (isImmuneToCC(target)) return; // Chặn chết/invalid, ACTIVE_ROOTS và META_IMMUNE_TO_CC
+
+        EffectSource safeSource = (source != null) ? source : EffectSource.debuff("default", 0, null);
+        // Lọc đồng minh / chủ Pet trước khi kiểm kháng để tránh spam tin nhắn miễn nhiễm lên đồng đội
+        if (safeSource.hostile() && !canApplyHostileEffect(safeSource.caster(), target)) return;
 
         double resistance = getEffectResistance(target, PotionEffectType.SLOWNESS);
         if (resistance >= 100.0) {
@@ -990,22 +1038,24 @@ public class StatusEffectManager {
         RPGCore core = RPGCore.getInstance();
         if (core == null || !core.isEnabled()) return;
 
-        String key = (sourceKey == null || sourceKey.isBlank()) ? "default" : sourceKey;
+        UUID uuid = target.getUniqueId();
+        UUID casterId = resolveCasterId(safeSource.caster());
+        String storageKey = buildStorageKey(safeSource);
 
         if (target instanceof Player p) {
             long now = System.currentTimeMillis();
             long newExpire = now + (finalDuration * 50L);
 
             Map<String, TimedSlow> slows = ACTIVE_SLOWS.computeIfAbsent(uuid, k -> new HashMap<>());
-            TimedSlow existing = slows.get(key);
+            TimedSlow existing = slows.get(storageKey);
             if (existing != null && !existing.isExpired(now)) {
                 if (slowPercent < existing.slowFraction - EPS) return;
                 if (Math.abs(slowPercent - existing.slowFraction) <= EPS && newExpire <= existing.expireAt) return;
             }
             if (existing != null) existing.cancelTask();
 
-            TimedSlow next = new TimedSlow(slowPercent, newExpire);
-            slows.put(key, next);
+            TimedSlow next = new TimedSlow(safeSource.key(), safeSource.skillLevel(), casterId, slowPercent, newExpire);
+            slows.put(storageKey, next);
             syncVisualSlowIcon(p);
             refreshMoveSpeed(p);
 
@@ -1013,10 +1063,8 @@ public class StatusEffectManager {
                 @Override
                 public void run() {
                     Map<String, TimedSlow> map = ACTIVE_SLOWS.get(uuid);
-                    if (map == null || map.get(key) != next) return;
-                    if (System.currentTimeMillis() < next.expireAt) return;
-
-                    map.remove(key);
+                    if (map == null || map.get(storageKey) != next) return;
+                    map.remove(storageKey);
                     if (map.isEmpty()) ACTIVE_SLOWS.remove(uuid);
                     if (p.isOnline()) {
                         syncVisualSlowIcon(p);
@@ -1053,6 +1101,11 @@ public class StatusEffectManager {
         } else if (!rooted) {
             target.removePotionEffect(PotionEffectType.SLOWNESS);
         }
+    }
+
+    public static void clearSlow(LivingEntity target, EffectSource source) {
+        if (target == null || source == null) return;
+        clearSlow(target, buildStorageKey(source));
     }
 
     public static void clearSlow(LivingEntity target, String sourceKey) {
@@ -1630,6 +1683,59 @@ public class StatusEffectManager {
     // =========================================================================
     // HELPERS & CẦU NỐI METADATA LIÊN CLASS (DEPRECATED ISOLATION)
     // =========================================================================
+    private static String resolveOwnerUuidString(LivingEntity caster) {
+        if (caster == null || !caster.hasMetadata(META_SUMMONER_PET)) return null;
+        String raw = LegacyMeta.getString(caster, META_SUMMONER_PET);
+        return (raw != null && !raw.isBlank()) ? raw : null;
+    }
+
+    private static Player resolveOwnerPlayer(LivingEntity caster, String ownerUuidStr) {
+        if (caster instanceof Player p) return p;
+        if (ownerUuidStr == null) return null;
+        try {
+            return Bukkit.getPlayer(UUID.fromString(ownerUuidStr));
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private static UUID resolveCasterId(LivingEntity caster) {
+        if (caster == null) return null;
+        String ownerStr = resolveOwnerUuidString(caster);
+        Player owner = resolveOwnerPlayer(caster, ownerStr);
+        if (owner != null) return owner.getUniqueId();
+        if (ownerStr != null) {
+            try {
+                return UUID.fromString(ownerStr);
+            } catch (IllegalArgumentException ignored) {}
+        }
+        return caster.getUniqueId();
+    }
+
+    private static String buildStorageKey(EffectSource source) {
+        String baseKey = (source != null) ? source.key() : "default";
+        UUID casterId = (source != null) ? resolveCasterId(source.caster()) : null;
+        return (casterId != null) ? (baseKey + ":" + casterId) : baseKey;
+    }
+
+    private static boolean canApplyHostileEffect(LivingEntity caster, LivingEntity target) {
+        if (caster == null) return true;
+        if (caster.getUniqueId().equals(target.getUniqueId())) return false;
+
+        String casterOwnerStr = resolveOwnerUuidString(caster);
+        Player owner = resolveOwnerPlayer(caster, casterOwnerStr);
+        if (owner != null) {
+            return CombatManager.canTarget(owner, target);
+        }
+
+        // Chủ Pet đang offline: vẫn tránh làm chậm chéo giữa các Pet cùng chủ
+        if (casterOwnerStr != null && target.hasMetadata(META_SUMMONER_PET)) {
+            String targetOwnerStr = LegacyMeta.getString(target, META_SUMMONER_PET);
+            if (casterOwnerStr.equals(targetOwnerStr)) return false;
+        }
+        return true;
+    }
+
     private static void clearAntiHeal(LivingEntity target, boolean includeImmune) {
         UUID uuid = target.getUniqueId();
         AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
@@ -1684,6 +1790,12 @@ public class StatusEffectManager {
             return !meta.isEmpty() ? meta.getFirst().asLong() : 0L;
         }
 
+        static String getString(LivingEntity entity, String key) {
+            if (!entity.hasMetadata(key)) return null;
+            List<MetadataValue> meta = entity.getMetadata(key);
+            return !meta.isEmpty() ? meta.getFirst().asString() : null;
+        }
+
         static double getMobEffectResist(LivingEntity entity) {
             List<MetadataValue> meta = entity.getMetadata(META_EFFECT_RESISTANCE);
             return !meta.isEmpty() ? meta.getFirst().asDouble() : 0.0;
@@ -1699,6 +1811,7 @@ public class StatusEffectManager {
             return 0.0;
         }
     }
+
     public static long getAntiHealExpire(LivingEntity target) {
         if (target == null) return 0L;
         AntiHealState state = ACTIVE_ANTI_HEALS.get(target.getUniqueId());
@@ -1738,6 +1851,7 @@ public class StatusEffectManager {
             }
         }
     }
+
     public static boolean hasVisualSlowIcon(Player player) {
         if (player == null) return false;
         UUID uuid = player.getUniqueId();

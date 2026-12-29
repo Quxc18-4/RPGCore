@@ -268,7 +268,11 @@ public class ElementalBurstSkill implements ISkill {
                             CombatManager.applySkillDamage(player, target, finalDmg);
 
                             // Làm chậm 30% trong 3s (Player: -30% speed, Quái: Slowness 2)
-                            StatusEffectManager.applySlow(target, 60, 0.3, 1);
+                            StatusEffectManager.applySlow(
+                                    target,
+                                    StatusEffectManager.EffectSource.debuff(getId(), 0, player),
+                                    60, 0.3, 1
+                            );
                             if (reaction.isReacted) ReactionEngine.triggerReactionImmunity(target);
 
                             hitTargets.add(target.getUniqueId());

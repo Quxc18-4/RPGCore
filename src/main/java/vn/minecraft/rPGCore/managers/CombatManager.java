@@ -324,8 +324,14 @@ public class CombatManager {
                 attacker.playSound(attacker.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.70f, 1.2f);
             }
             // [SET 4] HUNTER: Tăng 15% Tốc chạy trong 3 giây (60 ticks) bằng Stats
+            // [SET 4] HUNTER: Tăng 15% Tốc chạy trong 3 giây (60 ticks) bằng Stats
             if (rpgPlayer.hasSetBonus("hunter", 4)) {
-                StatusEffectManager.applySpeed(attacker, 60, 0.15);
+                StatusEffectManager.applySpeed(
+                        attacker,
+                        StatusEffectManager.EffectSource.buff("set:hunter_4", 0, attacker),
+                        60,
+                        0.15
+                );
             }
         }
 
@@ -1050,7 +1056,13 @@ public class CombatManager {
             target.setFireTicks(60); // Đốt 3s
         }
         if (resonanceSlowChance > 0 && (Math.random() * 100) <= resonanceSlowChance) {
-            StatusEffectManager.applySlow(target, 40, 0.30, 1);
+            StatusEffectManager.applySlow(
+                    target,
+                    StatusEffectManager.EffectSource.debuff("summoner:resonance_slow", skillLevel, owner),
+                    40,
+                    0.30,
+                    1
+            );
         }
 
         // 8. KIỂM TRA & XỬ LÝ DUMMY (Báo DMG + Bất tử Dummy)

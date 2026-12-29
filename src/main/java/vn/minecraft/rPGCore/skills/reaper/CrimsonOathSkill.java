@@ -672,6 +672,8 @@ public class CrimsonOathSkill implements ISkill {
                                            MoonTracker moonTracker) {
         final UUID playerId = player.getUniqueId();
         final World world = impactCenter.getWorld();
+        final StatusEffectManager.EffectSource slowSource =
+                StatusEffectManager.EffectSource.debuff(getId(), level, player);
         if (world == null) {
             abortCastCleanup(player, playerId, castId);
             return;
@@ -758,7 +760,7 @@ public class CrimsonOathSkill implements ISkill {
                 );
                 applyDamageSafely(player, target, weaponDmg + sacrificedHp);
 
-                StatusEffectManager.applySlow(target, 45, slowPct, 1);
+                StatusEffectManager.applySlow(target, slowSource, 45, slowPct, 1);
                 drawBloodSpike(snapToGround(target.getLocation(), 2.0), new Vector(0, 1, 0),
                         4.2, 0.68, false, Math.random() * Math.PI, world);
                 hitAny = true;
@@ -813,7 +815,7 @@ public class CrimsonOathSkill implements ISkill {
                                     player, rpgPlayer, target, dotMulti, 0.0, 0.0, 0.0, false, false
                             );
                             applyDamageSafely(player, target, dotDmg);
-                            StatusEffectManager.applySlow(target, 26, slowPct * 0.75, 0);
+                            StatusEffectManager.applySlow(target, slowSource, 26, slowPct * 0.75, 0);
                             world.spawnParticle(Particle.DUST, target.getLocation().add(0, 0.55, 0), 7, 0.25, 0.3, 0.25, 0, SPIKE_BRIGHT);
                         }
                     }

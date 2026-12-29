@@ -244,7 +244,11 @@ public class DeathReachSkill implements ISkill {
                             LivingEntity victim = (LivingEntity) e;
 
                             // Làm chậm theo chuẩn V2 (Tự động tính Stats MoveSpeed)
-                            StatusEffectManager.applySlow(victim, 25, 0.20, 1);
+                            StatusEffectManager.applySlow(
+                                    victim,
+                                    StatusEffectManager.EffectSource.debuff(getId(), level, reaper),
+                                    25, 0.20, 1
+                            );
 
                             double finalDot = CombatManager.calculateDamage(reaper, rpgReaper, victim, dotMulti, 0.0, false, false);
                             reaper.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));

@@ -43,7 +43,7 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
         if (level >= 3) cost += 8.0;
         if (level >= 6) cost += 8.0;
         if (level >= 9) cost += 8.0;
-        return cost; // Không tốn máu, chỉ tốn Stamina
+        return cost;
     }
 
     @Override
@@ -123,8 +123,11 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
         player.setInvulnerable(true);
         player.setMetadata("Reaper_Untargetable", new FixedMetadataValue(plugin, true));
 
+        final StatusEffectManager.EffectSource speedSource =
+                StatusEffectManager.EffectSource.buff(getId(), level, player);
+
         // Tăng 30% Tốc độ di chuyển chuẩn V2 (Không dùng Potion Speed Vanilla)
-        StatusEffectManager.applySpeed(player, 60, 0.30);
+        StatusEffectManager.applySpeed(player, speedSource, 60, 0.30);
 
         // KÍCH HOẠT BUKKIT VANISH (/v): Ẩn người chơi khỏi tất cả Player khác
         for (Player online : Bukkit.getOnlinePlayers()) {
@@ -133,14 +136,16 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
             }
         }
 
-        startBloodPoolTask(player, rpgPlayer, level);
+        startBloodPoolTask(player, rpgPlayer, level, speedSource);
         return true;
     }
 
-    private void startBloodPoolTask(Player player, RPGPlayer rpgPlayer, int level) {
+    private void startBloodPoolTask(Player player, RPGPlayer rpgPlayer, int level, StatusEffectManager.EffectSource speedSource) {
         long taskId = System.currentTimeMillis();
         player.setMetadata("Reaper_Pool_Task", new FixedMetadataValue(plugin, taskId));
 
+        final StatusEffectManager.EffectSource slowSource =
+                StatusEffectManager.EffectSource.debuff(getId(), level, player);
         double dmgMulti = 0.35 + (level * 0.05); // 40% -> 85% ST Vũ khí mỗi 0.5s
 
         new BukkitRunnable() {
@@ -149,15 +154,19 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
 
             @Override
             public void run() {
-                if (!player.isOnline() || player.isDead() ||
-                        (!player.hasMetadata("Reaper_Pool_Task") || player.getMetadata("Reaper_Pool_Task").get(0).asLong() != taskId)) {
-                    removePoolState(player);
+                boolean missingOrSameTask = !player.hasMetadata("Reaper_Pool_Task")
+                        || player.getMetadata("Reaper_Pool_Task").getFirst().asLong() == taskId;
+
+                if (!player.isOnline() || player.isDead() || !player.hasMetadata("Reaper_Pool_Task") || !missingOrSameTask) {
+                    if (missingOrSameTask) {
+                        removePoolState(player, speedSource);
+                    }
                     this.cancel();
                     return;
                 }
 
                 if (ticks >= maxTicks) {
-                    removePoolState(player);
+                    removePoolState(player, speedSource);
                     player.sendMessage("§8§o(Huyết Độn kết thúc...)");
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_SPLASH, 1.0f, 0.8f);
                     this.cancel();
@@ -192,18 +201,19 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
                     for (Entity e : player.getNearbyEntities(2.5, 1.5, 2.5)) {
                         if (e instanceof LivingEntity victim && !e.equals(player) && CombatManager.canTarget(player, e)) {
                             // Làm chậm 30% trong 1s chuẩn V2
-                            StatusEffectManager.applySlow(victim, 20, 0.30, 1);
+                            StatusEffectManager.applySlow(victim, slowSource, 20, 0.30, 1);
 
                             // Tính toán sát thương
                             double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, victim, dmgMulti, 0.0, false, false);
 
                             // Chống lặp sát thương đệ quy
                             player.setMetadata("Ghost_L_Blocker", new FixedMetadataValue(plugin, true));
-
-                            // Tự động gây sát thương VÀ tự nạp Hút Máu chuẩn hệ thống vào Lifesteal_Pool
-                            CombatManager.applySkillDamage(player, victim, finalDmg);
-
-                            player.removeMetadata("Ghost_L_Blocker", plugin);
+                            try {
+                                // Tự động gây sát thương VÀ tự nạp Hút Máu chuẩn hệ thống vào Lifesteal_Pool
+                                CombatManager.applySkillDamage(player, victim, finalDmg);
+                            } finally {
+                                player.removeMetadata("Ghost_L_Blocker", plugin);
+                            }
                         }
                     }
                 }
@@ -213,10 +223,11 @@ public class BloodPoolSkill extends AbstractEnhancementSkill {
         }.runTaskTimer(plugin, 0L, 1L);
     }
 
-    private void removePoolState(Player player) {
+    private void removePoolState(Player player, StatusEffectManager.EffectSource speedSource) {
         player.setInvulnerable(false);
         player.removeMetadata("Reaper_Untargetable", plugin);
         player.removeMetadata("Reaper_Pool_Task", plugin);
+        StatusEffectManager.clearSpeed(player, speedSource);
 
         // HIỆN LẠI PLAYER (Hủy Bukkit Vanish)
         for (Player online : Bukkit.getOnlinePlayers()) {
