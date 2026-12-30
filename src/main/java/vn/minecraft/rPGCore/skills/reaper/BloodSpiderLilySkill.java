@@ -360,7 +360,11 @@ public class BloodSpiderLilySkill implements ISkill {
             if (!hitByExplosion.add(victim.getUniqueId())) continue;
 
             // Sát thương + Slow + Hất văng đồng tâm ra ngoài bán kính cầu
-            StatusEffectManager.applySlow(victim, 30, 0.35, 1);
+            StatusEffectManager.applySlow(
+                    victim,
+                    StatusEffectManager.EffectSource.debuff(getId(), 1, player),
+                    30, 0.35, 1
+            );
             double physDmg = CombatManager.calculateDamage(player, rpgPlayer, victim, dmgMulti, 0.0, false, false);
             applySkillDamageSafely(player, victim, physDmg + trueDmg);
 
@@ -443,7 +447,7 @@ public class BloodSpiderLilySkill implements ISkill {
         push.multiply(strength).setY(KNOCKBACK_UPWARD_Y);
 
         if (Double.isFinite(push.getX()) && Double.isFinite(push.getY()) && Double.isFinite(push.getZ())) {
-            victim.setVelocity(push);
+            victim.setVelocity(StatusEffectManager.calculateResistedVelocity(victim, push));
         }
     }
 
@@ -542,7 +546,11 @@ public class BloodSpiderLilySkill implements ISkill {
                                 double bladeScale = isSecondBlade ? SECOND_BLADE_DMG_RATIO : 1.0;
 
                                 if (!isSecondBlade) {
-                                    StatusEffectManager.applySlow(victim, 20, 0.25, 1);
+                                    StatusEffectManager.applySlow(
+                                            victim,
+                                            StatusEffectManager.EffectSource.debuff(getId(), 1, player),
+                                            20, 0.25, 1
+                                    );
                                 }
                                 double physDmg = CombatManager.calculateDamage(player, rpgPlayer, victim, bladeDmgMulti, 0.0, false, false);
                                 applySkillDamageSafely(player, victim, (physDmg + bladeTrueDmg) * bladeScale);

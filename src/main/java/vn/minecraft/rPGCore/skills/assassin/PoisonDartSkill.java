@@ -221,7 +221,11 @@ public class PoisonDartSkill implements ISkill, Listener {
                 StatusEffectManager.applyEffect(target, PotionEffectType.NAUSEA, 60, 0);
                 StatusEffectManager.applyEffect(target, PotionEffectType.DARKNESS, 60, 0);
                 // Trói tuyệt đối (Slow 100%)
-                StatusEffectManager.applySlow(target, 60, 1.0, 10);
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff(getId(), level, shooter),
+                        60, 1.0, 10
+                );
                 target.getWorld().playSound(target.getLocation(), org.bukkit.Sound.BLOCK_GLASS_BREAK, 1.0f, 0.5f);
             }
         }
