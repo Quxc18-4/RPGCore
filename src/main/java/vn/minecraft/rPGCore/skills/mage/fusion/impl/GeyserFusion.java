@@ -13,6 +13,7 @@ import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.mage.fusion.IFusion;
 
@@ -150,7 +151,7 @@ public class GeyserFusion implements IFusion {
                         if (entity instanceof LivingEntity && !entity.equals(caster) && CombatManager.canTarget(caster, entity)) {
                             LivingEntity target = (LivingEntity) entity;
 
-                            target.setVelocity(new Vector(0, 1.35, 0));
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 1.35, 0)));
 
                             double finalMultiToApply = dmgMulti;
                             if (target.hasMetadata(hitMetaKey)) {

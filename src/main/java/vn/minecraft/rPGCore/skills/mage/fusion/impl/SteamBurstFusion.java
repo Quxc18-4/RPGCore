@@ -12,6 +12,7 @@ import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.mage.fusion.IFusion;
 
@@ -212,7 +213,7 @@ public class SteamBurstFusion implements IFusion {
                             Vector pushDir = target.getLocation().toVector().subtract(center.toVector());
                             if (pushDir.lengthSquared() == 0) pushDir = new Vector(Math.random() - 0.5, 0.5, Math.random() - 0.5);
                             Vector knockback = pushDir.normalize().multiply(1.5).setY(0.6);
-                            target.setVelocity(knockback);
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, knockback));
                         }
                     }
                 }

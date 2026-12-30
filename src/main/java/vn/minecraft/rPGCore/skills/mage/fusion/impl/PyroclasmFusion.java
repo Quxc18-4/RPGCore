@@ -14,6 +14,7 @@ import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.mage.fusion.IFusion;
 
@@ -120,7 +121,7 @@ public class PyroclasmFusion implements IFusion {
                             double hitDmg = CombatManager.calculateDamage(caster, rpgPlayer, (LivingEntity) entity, totalDmgMulti, 0, true, false); 
                             CombatManager.applySkillDamage(caster, (LivingEntity) entity, hitDmg); 
                             // Thêm hiệu ứng bốc cháy nhẹ
-                            entity.setFireTicks(40);
+                            StatusEffectManager.applyBurn((LivingEntity) entity, 40);
                         }
                     }
                     this.cancel();
