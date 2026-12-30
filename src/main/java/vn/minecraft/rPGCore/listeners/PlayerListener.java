@@ -15,6 +15,7 @@ import org.bukkit.inventory.ItemStack;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.ResourceType;
 import vn.minecraft.rPGCore.classes.impl.SummonerClass;
+import vn.minecraft.rPGCore.compat.CombatPacketHook;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil.ResolvedWeapon;
 import vn.minecraft.rPGCore.jobs.core.JobManager;
@@ -521,7 +522,7 @@ public class PlayerListener implements Listener {
         CombatManager.cleanupPlayer(playerId);
 
         if (core != null && core.isProtocolLibHooked()) {
-            vn.minecraft.rPGCore.managers.CombatPacketHook.cleanupPlayer(playerId);
+            CombatPacketHook.cleanupPlayer(playerId);
         }
 
         if (bossBarManager != null) {
