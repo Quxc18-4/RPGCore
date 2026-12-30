@@ -231,10 +231,11 @@ public class SirensChorus implements ISkill {
                             LivingEntity target = (LivingEntity) e;
 
                             // [PHÂN LUỒNG MỚI]: Player nhận slowRate, Quái nhận Potion (Amplifier 4 = -80%)
+                            StatusEffectManager.EffectSource slowSrc = StatusEffectManager.EffectSource.debuff(getId(), 1, player);
                             if (target instanceof Player) {
-                                StatusEffectManager.applySlow(target, 20, slowRate, 0);
+                                StatusEffectManager.applySlow(target, slowSrc, 20, slowRate, 0);
                             } else {
-                                StatusEffectManager.applySlow(target, 20, 1.0, mobAmp);
+                                StatusEffectManager.applySlow(target, slowSrc, 20, 1.0, mobAmp);
                             }
                         }
                     }
@@ -251,7 +252,7 @@ public class SirensChorus implements ISkill {
                     for (Entity e : groundCenter.getWorld().getNearbyEntities(groundCenter, radius, radius, radius)) {
                         if (e instanceof LivingEntity && CombatManager.canTarget(player, e)) {
                             LivingEntity target = (LivingEntity) e;
-                            target.setVelocity(new Vector(0, 0.75, 0));
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 0.75, 0)));
 
                             // [TRACKING]: Lưu dấu nạn nhân vào danh sách
                             caughtTargets.add(target.getUniqueId());
@@ -271,7 +272,7 @@ public class SirensChorus implements ISkill {
                             triggerDamage(player, rpgPlayer, target, launchMulti, pen);
 
                             // Hiệu ứng Say Nhạc (Tipsy) 1.5s
-                            target.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 40, 1, false, false, false));
+                            StatusEffectManager.applyEffect(target, PotionEffectType.NAUSEA, 40, 1);
                         }
                     }
                 }
@@ -304,7 +305,7 @@ public class SirensChorus implements ISkill {
                         if (e instanceof LivingEntity && e.isValid() && !e.isDead()) {
                             LivingEntity target = (LivingEntity) e;
                             // Ép rơi siêu mạnh xuống đất
-                            target.setVelocity(new Vector(0, -1.5, 0));
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, -1.5, 0)));
                         }
                     }
                 }

@@ -29,7 +29,11 @@ public class GloomMelody implements IMelody {
         for (Entity e : targetLocation.getWorld().getNearbyEntities(targetLocation, radius, radius, radius)) {
             if (e instanceof LivingEntity && CombatManager.canTarget(player, e)) {
                 LivingEntity enemy = (LivingEntity) e;
-                StatusEffectManager.applySlow(enemy, (int) durationTicks, slowPercent, 1);
+                StatusEffectManager.applySlow(
+                        enemy,
+                        StatusEffectManager.EffectSource.debuff("bard_gloom_melody", 1, player),
+                        (int) durationTicks, slowPercent, 1
+                );
                 MelodyUtils.applyTimedBuff(enemy, null, BardClass.META_GLOOM_DEBUFF, durationTicks, false);
                 MelodyUtils.drawTargetFeedback(enemy, Particle.WITCH);
             }

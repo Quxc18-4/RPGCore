@@ -354,7 +354,11 @@ public class BardClass extends RPGClass {
                 if (ticks % 10 == 0) {
                     for (Entity e : center.getWorld().getNearbyEntities(center, radius, 1.5, radius)) {
                         if (e instanceof LivingEntity target && CombatManager.canTarget(player, e)) {
-                            StatusEffectManager.applySlow(target, 20, 1.0, 4);
+                            StatusEffectManager.applySlow(
+                                    target,
+                                    StatusEffectManager.EffectSource.debuff("bard_low_tone_puddle", 1, player),
+                                    20, 1.0, 4
+                            );
                             double dmg = CombatManager.calculateDamage(player, rpgPlayer, target, dmgMulti, 0.0, true, false);
                             applyBardSkillDamage(player, target, dmg);
                         }
@@ -757,7 +761,11 @@ public class BardClass extends RPGClass {
         applyBardSkillDamage(player, primaryTarget, mainDmg);
 
         if (slowPercent > 0) {
-            StatusEffectManager.applySlow(primaryTarget, 40, slowPercent, 1);
+            StatusEffectManager.applySlow(
+                    primaryTarget,
+                    StatusEffectManager.EffectSource.debuff("bard_basic_low_slow", 1, player),
+                    40, slowPercent, 1
+            );
         }
 
         hitLoc.getWorld().playSound(hitLoc, Sound.BLOCK_AMETHYST_BLOCK_HIT, 1.0f, 1.5f);
@@ -772,7 +780,11 @@ public class BardClass extends RPGClass {
                     applyBardSkillDamage(player, secondaryTarget, secDmg);
 
                     if (slowPercent > 0) {
-                        StatusEffectManager.applySlow(secondaryTarget, 40, slowPercent, 1);
+                        StatusEffectManager.applySlow(
+                                secondaryTarget,
+                                StatusEffectManager.EffectSource.debuff("bard_basic_low_slow", 1, player),
+                                40, slowPercent, 1
+                        );
                     }
                 }
             }

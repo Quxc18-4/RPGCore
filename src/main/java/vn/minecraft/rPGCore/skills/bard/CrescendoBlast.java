@@ -147,8 +147,12 @@ public class CrescendoBlast implements ISkill {
             player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
 
             Vector knockback = playerDir.clone().multiply(1.5).setY(0.4);
-            target.setVelocity(knockback);
-            StatusEffectManager.applySlow(target, stunTicks, 1.0, 10);
+            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, knockback));
+            StatusEffectManager.applySlow(
+                    target,
+                    StatusEffectManager.EffectSource.debuff(getId(), level, player),
+                    stunTicks, 1.0, 10
+            );
             player.getWorld().spawnParticle(Particle.SONIC_BOOM, target.getLocation().add(0, 1, 0), 1);
         }
 
