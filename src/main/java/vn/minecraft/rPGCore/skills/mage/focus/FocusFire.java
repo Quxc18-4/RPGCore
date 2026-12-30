@@ -15,6 +15,7 @@ import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.DurabilityManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.ArrayList;
@@ -110,7 +111,7 @@ public class FocusFire implements IFocusAttack {
 
         int count = 0;
         for (LivingEntity target : allTargets) {
-            target.setFireTicks(100); // 100% quái bị bỏng
+            StatusEffectManager.applyBurn(target, 100); // 100% quái bị bỏng
 
             if (count < 10) {
                 ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.FIRE);

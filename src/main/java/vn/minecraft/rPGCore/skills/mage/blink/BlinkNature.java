@@ -83,7 +83,11 @@ public class BlinkNature implements IBlink {
                                 double slowPercent = 0.15 + (skillLevel * 0.05);
                                 // Quái vật: Chuyển đổi % Slow ra Amplifier của Potion (15% = Amp 0, 30% = Amp 1, 45% = Amp 2)
                                 int mobAmplifier = Math.max(0, (int)(slowPercent / 0.15) - 1);
-                                StatusEffectManager.applySlow(target, 30, slowPercent, mobAmplifier);
+                                StatusEffectManager.applySlow(
+                                        target,
+                                        StatusEffectManager.EffectSource.debuff("mage_blink_nature", skillLevel, player),
+                                        30, slowPercent, mobAmplifier
+                                );
                             } else {
                                 // Đồng minh / Bản thân: Hồi 0.5% Máu tối đa
                                 if (!StatusEffectManager.isHealingBlocked(target)) {

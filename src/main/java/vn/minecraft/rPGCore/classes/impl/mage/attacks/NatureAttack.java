@@ -101,7 +101,11 @@ public class NatureAttack implements IMageBasicAttack {
                         target.getWorld().playSound(target.getLocation(), Sound.BLOCK_GRASS_BREAK, 1f, 0.8f);
                         if (random.nextDouble() <= 0.15) {
                             // Trói chân hoàn toàn (Giảm 100% tốc chạy) trong 1 giây (20 ticks)
-                            StatusEffectManager.applySlow(target, 20, 1.0, 10);
+                            StatusEffectManager.applySlow(
+                                    target,
+                                    StatusEffectManager.EffectSource.debuff("mage_nature_attack_root", 1, player),
+                                    20, 1.0, 10
+                            );
                             target.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, target.getLocation().add(0, 1, 0), 30, 0.5, 0.5, 0.5, 0, org.bukkit.Bukkit.createBlockData(Material.OAK_LEAVES));
                         }
 
@@ -147,7 +151,11 @@ public class NatureAttack implements IMageBasicAttack {
                     for (org.bukkit.entity.Entity ent : ground.getWorld().getNearbyEntities(ground, 1.5, 1.5, 1.5)) {
                         if (ent instanceof LivingEntity && CombatManager.canTarget(shooter, ent)) {
                             // Làm chậm vùng (Giảm 30% tốc chạy, Amplifier 1 cho quái) trong 1 giây
-                            StatusEffectManager.applySlow((LivingEntity) ent, 20, 0.3, 1);
+                            StatusEffectManager.applySlow(
+                                    (LivingEntity) ent,
+                                    StatusEffectManager.EffectSource.debuff("mage_nature_sludge_slow", 1, shooter),
+                                    20, 0.3, 1
+                            );
                         }
                     }
                 }
