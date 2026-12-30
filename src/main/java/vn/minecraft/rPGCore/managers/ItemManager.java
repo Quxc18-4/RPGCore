@@ -656,6 +656,20 @@ public class ItemManager {
                 "Khế ước cổ xưa đặt lại 5 chỉ số cơ bản về 0.",
                 "Hoàn trả nguyên vẹn 100% số điểm đã cộng",
                 "mà không bị hao hụt 20% như cách thông thường."));
+
+        // --- HỆ THỐNG Y TẾ (VẾT THƯƠNG SÂU) ---
+        register(new ItemData(
+                "med_bandage", Rarity.UNCOMMON, Category.MISC, 0.0, Material.PAPER,
+                "Băng Gạc Y Tế",
+                "Dùng ngay: Giảm 50% thời gian Vết Thương Sâu (tối thiểu 4 giây)",
+                "Cuộn vải sạch đã khử trùng giúp cầm máu nhanh."
+        ));
+        register(new ItemData(
+                "med_first_aid_kit", Rarity.RARE, Category.MISC, 0.0, Material.SHULKER_SHELL, // đổi Material/CustomModelData tùy pack
+                "Bộ Sơ Cứu",
+                "Dùng ngay: Chữa trị hoàn toàn Vết Thương Sâu",
+                "Bộ dụng cụ dã chiến chuyên xử lý các vết thương nặng."
+        ));
     }
 
     private void register(ItemData data) {

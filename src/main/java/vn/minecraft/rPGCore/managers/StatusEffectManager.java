@@ -328,6 +328,7 @@ public class StatusEffectManager {
         int refreshedCount;
         long pendingImmunityMs;
         long immuneUntil;
+        boolean cleanseable = true;
         BukkitTask endTask;
 
         void cancelTask() {
@@ -1959,5 +1960,89 @@ public class StatusEffectManager {
             }
             p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, targetTicks, 0, false, false, true));
         });
+    }
+    // Thanh tẩy ngẫu nhiên 1 debuff thật (gồm Vanilla DEBUFF, ACTIVE_SLOWS, CustomEffect là debuff)
+    public static String cleanseRandomDebuff(LivingEntity target) {
+        if (target == null) return null;
+        UUID uuid = target.getUniqueId();
+        long now = System.currentTimeMillis();
+        boolean rooted = isRooted(target);
+        boolean hasVisualSlow = (target instanceof Player) && VISUAL_SLOW_ICONS.contains(uuid);
+
+        List<Runnable> candidates = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+
+        for (PotionEffect eff : target.getActivePotionEffects()) {
+            PotionEffectType type = eff.getType();
+            if (hasVisualSlow && PotionEffectType.SLOWNESS.equals(type)) continue;
+            if (rooted && PotionEffectType.SLOWNESS.equals(type)) continue;
+            EffectSpec spec = getEffectSpec(type);
+            if (spec != null && spec.group() == EffectGroup.DEBUFF && spec.cleanseable()) {
+                candidates.add(() -> target.removePotionEffect(type));
+                names.add(spec.displayName());
+            }
+        }
+
+        Map<String, TimedSlow> slows = ACTIVE_SLOWS.get(uuid);
+        if (slows != null && !rooted) {
+            boolean anyActive = slows.values().stream().anyMatch(s -> !s.isExpired(now));
+            if (anyActive) {
+                candidates.add(() -> clearSlow(target));
+                names.add("Làm Chậm");
+            }
+        }
+
+        EnumMap<CustomEffectType, ActiveCustomEffect> customs = ACTIVE_CUSTOM_EFFECTS.get(uuid);
+        if (customs != null) {
+            for (CustomEffectType cType : new ArrayList<>(customs.keySet())) {
+                EffectSpec spec = getEffectSpec(cType.getVanillaType());
+                if (spec == null || !spec.cleanseable()) continue;
+                if (getValidEffect(customs, cType, now) != null) {
+                    candidates.add(() -> removeCustomEffect(target, cType));
+                    names.add(cType.getDisplayName());
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) return null;
+        int pick = java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size());
+        candidates.get(pick).run();
+        return names.get(pick);
+    }
+
+    // Giảm thời gian Vết Thương Sâu (trả về số giây đã giảm; -1 nếu không có VTS có thể giảm)
+    public static double reduceAntiHealDuration(LivingEntity target, double ratio, long flatMs) {
+        if (target == null || !isAntiHealActive(target)) return -1.0;
+        UUID uuid = target.getUniqueId();
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(uuid);
+        if (state == null || !state.cleanseable) return -1.0;
+
+        long now = System.currentTimeMillis();
+        long remaining = Math.max(0L, state.expireAt - now);
+        if (remaining <= 0L) return -1.0;
+
+        long reducedBy = Math.max(flatMs, Math.round(remaining * Math.max(0.0, Math.min(1.0, ratio))));
+        long newExpire = state.expireAt - reducedBy;
+
+        if (newExpire <= now) {
+            clearAntiHeal(target, false);
+            notifyAntiHealRecovered(target, state.pendingImmunityMs);
+            return remaining / 1000.0;
+        }
+
+        state.expireAt = newExpire;
+        scheduleAntiHealEnd(target, state, newExpire, state.pendingImmunityMs);
+        return reducedBy / 1000.0;
+    }
+
+    // Xóa hoàn toàn Vết Thương Sâu (không đụng silent anti-heal)
+    public static boolean clearCleanseableAntiHeal(LivingEntity target) {
+        if (target == null || !isAntiHealActive(target)) return false;
+        AntiHealState state = ACTIVE_ANTI_HEALS.get(target.getUniqueId());
+        if (state == null || !state.cleanseable) return false;
+        long pendingImmune = state.pendingImmunityMs;
+        clearAntiHeal(target, false);
+        notifyAntiHealRecovered(target, pendingImmune);
+        return true;
     }
 }

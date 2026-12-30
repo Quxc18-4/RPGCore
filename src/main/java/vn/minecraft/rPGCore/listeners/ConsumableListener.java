@@ -93,7 +93,7 @@ public class ConsumableListener implements Listener {
 
         boolean consumed = false;
 
-        List<String> instantFoods = Arrays.asList("fat_milk", "spice_honey", "veg_apple", "veg_melon",
+        List<String> instantFoods = Arrays.asList("fat_milk", "med_bandage", "med_first_aid_kit", "spice_honey", "veg_apple", "veg_melon",
                 "veg_melon_uncommon", "veg_melon_rare", "veg_kelp_dried", "potion_digestion",
                 "potion_anti_anorexia", "misc_lunch_bag", "starch_bread", "magic_flame_beetroot", "magic_healing_gland",
                 "magic_golden_melon", "magic_crystal_kelp", "magic_mana_potato", "magic_chaos_glow_berry",
@@ -200,19 +200,36 @@ public class ConsumableListener implements Listener {
             }
 
             else if (itemId.equals("fat_milk")) {
-                PotionEffectType[] debuffs = { PotionEffectType.SLOWNESS, PotionEffectType.MINING_FATIGUE, PotionEffectType.NAUSEA, PotionEffectType.BLINDNESS, PotionEffectType.HUNGER, PotionEffectType.WEAKNESS, PotionEffectType.POISON, PotionEffectType.WITHER, PotionEffectType.DARKNESS, PotionEffectType.UNLUCK, PotionEffectType.BAD_OMEN };
-                List<PotionEffectType> activeDebuffs = new ArrayList<>();
-                for (PotionEffectType type : debuffs) if (player.hasPotionEffect(type)) activeDebuffs.add(type);
-
-                if (!activeDebuffs.isEmpty()) {
-                    player.removePotionEffect(activeDebuffs.get(new Random().nextInt(activeDebuffs.size())));
-                    player.sendMessage("§f§l[!] §aBạn đã uống Sữa. 1 Hiệu ứng xấu đã bị thanh tẩy!");
-                } else player.sendMessage("§f§l[!] §aBạn đã uống Sữa. Cơ thể hoàn toàn khỏe mạnh!");
-
+                String cleansedName = vn.minecraft.rPGCore.managers.StatusEffectManager.cleanseRandomDebuff(player);
+                if (cleansedName != null) {
+                    player.sendMessage("§f§l[!] §aBạn đã uống Sữa. Hiệu ứng xấu §e" + cleansedName + " §ađã bị thanh tẩy!");
+                } else {
+                    player.sendMessage("§f§l[!] §aBạn đã uống Sữa. Cơ thể hoàn toàn khỏe mạnh!");
+                }
                 player.playSound(player.getLocation(), Sound.ENTITY_WANDERING_TRADER_DRINK_MILK, 1f, 1f);
                 if (giveOrDrop(player, new ItemStack(Material.BUCKET))) {
                     player.sendMessage("§e§l[!] §fTúi đồ đầy, xô rỗng đã rơi xuống dưới chân bạn!");
                 }
+                consumed = true;
+            }
+            else if (itemId.equals("med_bandage")) {
+                double reducedSec = vn.minecraft.rPGCore.managers.StatusEffectManager.reduceAntiHealDuration(player, 0.50, 4000L);
+                if (reducedSec < 0.0) {
+                    player.sendMessage("§e§l[!] §fBạn không có Vết Thương Sâu để băng bó!");
+                    return; // Không tiêu hao item
+                }
+                player.sendMessage("§a§l[!] §fBạn đã dùng Băng Gạc, giảm §e" + String.format("%.1f", reducedSec) + "s §fVết Thương Sâu!");
+                player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_LEATHER, 1f, 1.3f);
+                consumed = true;
+            }
+            else if (itemId.equals("med_first_aid_kit")) {
+                boolean cleared = vn.minecraft.rPGCore.managers.StatusEffectManager.clearCleanseableAntiHeal(player);
+                if (!cleared) {
+                    player.sendMessage("§e§l[!] §fBạn không có Vết Thương Sâu!");
+                    return; // Không tiêu hao item
+                }
+                player.sendMessage("§a§l[!] §fBạn đã dùng Bộ Sơ Cứu! Trạng thái §4Vết Thương Sâu §fđã được chữa trị hoàn toàn!");
+                player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.4f);
                 consumed = true;
             }
             else if (itemId.equals("potion_digestion")) {
