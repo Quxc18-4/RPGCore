@@ -15,6 +15,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 
 public class GrandFireSpiritProfile implements IPetProfile {
 
@@ -117,7 +118,7 @@ public class GrandFireSpiritProfile implements IPetProfile {
                         if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
                         if (CombatManager.canTarget(owner, hitTarget)) {
                             SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.50, true);
-                            hitTarget.setFireTicks(80); // Cháy 4 giây
+                            StatusEffectManager.applyBurn(hitTarget, 80);
                         }
                     }
                 }
@@ -223,7 +224,7 @@ public class GrandFireSpiritProfile implements IPetProfile {
                     if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
                     if (CombatManager.canTarget(owner, hitTarget)) {
                         SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.25, true);
-                        hitTarget.setFireTicks(60);
+                        StatusEffectManager.applyBurn(hitTarget, 60);
                         world.spawnParticle(Particle.LAVA, current, 10, 0.3, 0.3, 0.3, 0.1);
                         world.playSound(current, Sound.ITEM_FIRECHARGE_USE, 0.8f, 1.2f);
                         this.cancel();
@@ -276,7 +277,7 @@ public class GrandFireSpiritProfile implements IPetProfile {
                         if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
                         if (CombatManager.canTarget(owner, hitTarget)) {
                             SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 1.60, true);
-                            hitTarget.setFireTicks(100); // Cháy 5s
+                            StatusEffectManager.applyBurn(hitTarget, 100);
                         }
                     }
                     this.cancel();

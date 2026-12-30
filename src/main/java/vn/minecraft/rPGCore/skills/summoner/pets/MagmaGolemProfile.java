@@ -203,7 +203,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                                 SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 1.50, true);
                                 if (hitTarget.isValid() && !hitTarget.isDead()) {
                                     hitTarget.setVelocity(StatusEffectManager.calculateResistedVelocity(hitTarget, knockup));
-                                    hitTarget.setFireTicks(100);
+                                    StatusEffectManager.applyBurn(hitTarget, 100);
                                 }
                             }
                         }
@@ -315,7 +315,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
 
                         applyPetDamageWithLock(owner, pet, target, finalMagmaDmg, true);
                         if (target.isValid() && !target.isDead()) {
-                            target.setFireTicks(60); // Bốc cháy 3s
+                            StatusEffectManager.applyBurn(target, 60);
                         }
                     }
                 }
@@ -369,7 +369,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
                 Vector kn = diff.lengthSquared() > 0.0001 ? diff.normalize().multiply(0.8) : new Vector(0, 0, 0);
                 kn.setY(1.2);
                 aoeTarget.setVelocity(StatusEffectManager.calculateResistedVelocity(aoeTarget, kn));
-                aoeTarget.setFireTicks(100);
+                StatusEffectManager.applyBurn(aoeTarget, 100);
             }
         }
         return 1.0;
@@ -431,7 +431,7 @@ public class MagmaGolemProfile implements IPetProfile, Listener {
             // Truyền hệ số qua dealPetSkillDamage (overload 6 tham số) -> KHÔNG kích hoạt lồng onAttack()
             SummonPetManager.dealPetSkillDamage(owner, pet, target, 1.40, true);
             if (target.isValid() && !target.isDead()) {
-                target.setFireTicks(100);
+                StatusEffectManager.applyBurn(target, 100);
             }
         }
     }

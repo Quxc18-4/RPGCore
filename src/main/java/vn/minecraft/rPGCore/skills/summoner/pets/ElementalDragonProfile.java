@@ -153,14 +153,21 @@ public class ElementalDragonProfile implements IPetProfile {
         if (!target.isValid() || target.isDead()) return;
 
         switch (element) {
-            case FIRE -> target.setFireTicks(Math.max(target.getFireTicks(), fromDive ? 100 : 60));
+            case FIRE -> StatusEffectManager.applyBurn(target, fromDive ? 100 : 60);
             case ICE -> {
-                if (!fromDive) StatusEffectManager.applySlow(target, 40, 0.35, 1);
+                if (!fromDive) {
+                    StatusEffectManager.applySlow(
+                            target,
+                            StatusEffectManager.EffectSource.debuff(PROFILE_ID + "_ice", 1, owner),
+                            40, 0.35, 1
+                    );
+                }
             }
             case WIND -> {
                 Vector push = target.getLocation().toVector().subtract(impactCenter.toVector()).setY(0.22);
                 if (push.lengthSquared() > 1e-4) {
-                    target.setVelocity(target.getVelocity().add(push.normalize().multiply(fromDive ? 0.85 : 0.42)));
+                    Vector force = push.normalize().multiply(fromDive ? 0.85 : 0.42);
+                    target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, force)));
                 }
             }
             case EARTH, SPIRIT, LIGHT -> {

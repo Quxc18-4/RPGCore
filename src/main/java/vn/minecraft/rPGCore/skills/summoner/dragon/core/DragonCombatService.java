@@ -164,12 +164,22 @@ public class DragonCombatService {
             hits.add(target);
 
             if (resonanceBurnChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceBurnChancePct) {
-                target.setFireTicks(Math.max(target.getFireTicks(), 60));
+                StatusEffectManager.applyBurn(target, 60);
             }
             if (resonanceSlowChancePct > 0.0 && (rng.nextDouble() * 100.0) <= resonanceSlowChancePct) {
-                StatusEffectManager.applySlow(target, 40, 0.30, 1);
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff("summoner_resonance", ctx.level(), owner),
+                        40, 0.30, 1
+                );
             }
-            if (fromUltFinisher) StatusEffectManager.applySlow(target, 40, 1.0, 5);
+            if (fromUltFinisher) {
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff("summoner_dragon_ult", ctx.level(), owner),
+                        40, 1.0, 5
+                );
+            }
             profile.applyElementOnTarget(owner, target, center, element, fromUltFinisher);
         }
         if (hitAny || fromUltFinisher) profile.triggerOwnerElementEffect(owner, rpgOwner, ctx.level(), element, fromUltFinisher);
