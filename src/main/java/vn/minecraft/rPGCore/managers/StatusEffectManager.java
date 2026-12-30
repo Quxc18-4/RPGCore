@@ -947,9 +947,9 @@ public class StatusEffectManager {
     // =========================================================================
     // KHỐI 4: LÀM CHẬM, TĂNG TỐC, KHÁNG CC / KÉO ĐẨY & ROOT (CRASH-SAFE)
     // =========================================================================
-    public static void applySpeed(Player p, int durationTicks, double speedPercent) {
-        applySpeed(p, EffectSource.buff("default", 0, null), durationTicks, speedPercent);
-    }
+//    public static void applySpeed(Player p, int durationTicks, double speedPercent) {
+//        applySpeed(p, EffectSource.buff("default", 0, null), durationTicks, speedPercent);
+//    }
 
     public static void applySpeed(Player p, String sourceKey, int durationTicks, double speedPercent) {
         applySpeed(p, EffectSource.buff(sourceKey, 0, null), durationTicks, speedPercent);
@@ -1010,13 +1010,13 @@ public class StatusEffectManager {
         }
     }
 
-    public static void applySlow(LivingEntity target, int durationTicks, double slowPercent, int mobAmplifier) {
-        applySlow(target, EffectSource.debuff("default", 0, null), durationTicks, slowPercent, mobAmplifier);
-    }
+//    public static void applySlow(LivingEntity target, int durationTicks, double slowPercent, int mobAmplifier) {
+//        applySlow(target, EffectSource.debuff("default", 0, null), durationTicks, slowPercent, mobAmplifier);
+//    }
 
-    public static void applySlow(LivingEntity target, String sourceKey, int durationTicks, double slowPercent, int mobAmplifier) {
-        applySlow(target, EffectSource.debuff(sourceKey, 0, null), durationTicks, slowPercent, mobAmplifier);
-    }
+//    public static void applySlow(LivingEntity target, String sourceKey, int durationTicks, double slowPercent, int mobAmplifier) {
+//        applySlow(target, EffectSource.debuff(sourceKey, 0, null), durationTicks, slowPercent, mobAmplifier);
+//    }
 
     public static void applySlow(LivingEntity target, EffectSource source, int durationTicks, double slowPercent, int mobAmplifier) {
         if (target == null || durationTicks <= 0 || !Double.isFinite(slowPercent) || slowPercent <= 0.0) return;
@@ -1124,6 +1124,36 @@ public class StatusEffectManager {
             syncVisualSlowIcon(p);
             if (!ACTIVE_ROOTS.containsKey(uuid)) refreshMoveSpeed(p);
         }
+    }
+
+    /**
+     * Áp dụng Thiêu đốt (Vanilla FireTicks) có tính Kháng hiệu ứng và miễn nhiễm CC.
+     * @param target mục tiêu bị đốt
+     * @param durationTicks thời gian đốt gốc (ticks)
+     * @param stack nếu true sẽ cộng dồn thêm vào fireTicks hiện có; false sẽ lấy max (làm mới)
+     */
+    public static void applyBurn(LivingEntity target, int durationTicks, boolean stack) {
+        if (target == null || durationTicks <= 0 || !target.isValid() || target.isDead()) return;
+        if (target.hasMetadata(META_IMMUNE_TO_CC)) return;
+
+        double resistance = getEffectResistance(target, null);
+        if (resistance >= 100.0) {
+            if (target instanceof Player p) {
+                p.sendMessage("§a§l[MIỄN NHIỄM] §fBạn đã kháng lại hiệu ứng Thiêu đốt!");
+            }
+            return;
+        }
+
+        int finalDuration = (int) Math.round(durationTicks * (1.0 - (resistance / 100.0)));
+        if (finalDuration <= 0) return;
+
+        int current = Math.max(0, target.getFireTicks());
+        int next = stack ? (current + finalDuration) : Math.max(current, finalDuration);
+        target.setFireTicks(next);
+    }
+
+    public static void applyBurn(LivingEntity target, int durationTicks) {
+        applyBurn(target, durationTicks, false);
     }
 
     public static boolean isImmuneToCC(LivingEntity target) {

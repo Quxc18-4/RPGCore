@@ -1053,7 +1053,7 @@ public class CombatManager {
         // Hút máu & HealOnHit đã tách sang applyPetLifeSteal() / applyPetSkillDamage() để dùng Pet_Lifesteal_Pool.
         // ==========================================
         if (resonanceBurnChance > 0 && (Math.random() * 100) <= resonanceBurnChance) {
-            target.setFireTicks(60); // Đốt 3s
+            StatusEffectManager.applyBurn(target, 60); // Đốt 3s
         }
         if (resonanceSlowChance > 0 && (Math.random() * 100) <= resonanceSlowChance) {
             StatusEffectManager.applySlow(
