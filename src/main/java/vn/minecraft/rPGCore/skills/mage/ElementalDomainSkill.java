@@ -557,7 +557,11 @@ public class ElementalDomainSkill implements ISkill {
                             }
                             else if (element == MageElement.NATURE) {
                                 // Tự động xử lý thông minh (-15/30/45% cho Player, Slowness cho Quái)
-                                StatusEffectManager.applySlow(le, 40, natureSlow, phase - 1);
+                                StatusEffectManager.applySlow(
+                                        le,
+                                        StatusEffectManager.EffectSource.debuff(getId(), phase, caster),
+                                        40, natureSlow, phase - 1
+                                );
                             }
                             else if (element == MageElement.LIGHT) {
                                 double dmg = le.getHealth() * lightBurn;

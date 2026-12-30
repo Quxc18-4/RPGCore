@@ -162,7 +162,7 @@ public class MageLevitationSkill implements ISkill {
                         for (org.bukkit.entity.Entity e : player.getNearbyEntities(5, 5, 5)) {
                             if (e instanceof LivingEntity && CombatManager.canTarget(player, e)) {
                                 double gap = player.getLocation().getY() - e.getLocation().getY();
-                                if (gap > 0 && gap <= 5) ((LivingEntity) e).addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 40, 0));
+                                if (gap > 0 && gap <= 5) StatusEffectManager.applyEffect((LivingEntity) e, PotionEffectType.BLINDNESS, 40, 0);
                             }
                         }
                     }

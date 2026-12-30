@@ -345,7 +345,7 @@ public class ElementalSphereSkill implements ISkill {
             if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                 LivingEntity target = (LivingEntity) ent;
                 ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.FIRE);
-                target.setFireTicks(100);
+                StatusEffectManager.applyBurn(target, 100);
 
                 double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, target, domMulti * 1.5 * reaction.damageMultiplier, 0, true, false);
                 CombatManager.applySkillDamage(player, target, finalDmg);
@@ -372,7 +372,7 @@ public class ElementalSphereSkill implements ISkill {
                 for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 4.0, 4.0, 4.0)) {
                     if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                         LivingEntity target = (LivingEntity) ent;
-                        target.setVelocity(new Vector(0, 1.2, 0));
+                        target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 1.2, 0)));
 
                         if (wave == 0) {
                             ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.WATER);
@@ -414,9 +414,12 @@ public class ElementalSphereSkill implements ISkill {
                 if (ticks % 10 == 0) center.getWorld().playSound(center, Sound.ITEM_ELYTRA_FLYING, 0.3f, 1.5f);
 
                 for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 4.0, 4.0, 4.0)) {
-                    if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
-                        Vector pull = center.toVector().subtract(ent.getLocation().toVector()).normalize().multiply(0.12);
-                        ent.setVelocity(ent.getVelocity().add(pull));
+                    if (ent instanceof LivingEntity target && CombatManager.canTarget(player, ent)) {
+                        Vector diff = center.toVector().subtract(target.getLocation().toVector());
+                        if (diff.lengthSquared() > 1e-4) {
+                            Vector pull = diff.normalize().multiply(0.12);
+                            target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, pull)));
+                        }
                     }
                 }
 
@@ -465,7 +468,11 @@ public class ElementalSphereSkill implements ISkill {
             if (ent instanceof LivingEntity && CombatManager.canTarget(player, ent)) {
                 LivingEntity target = (LivingEntity) ent;
                 rootedTargets.add(target);
-                StatusEffectManager.applySlow(target, 70, 1.0, 10); // Root - Giảm 100% tốc độ
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff(getId() + "_nature", 1, player),
+                        70, 1.0, 10
+                );
 
                 ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.NATURE);
                 double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, target, domMulti * reaction.damageMultiplier, 0, true, false);

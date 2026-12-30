@@ -257,10 +257,7 @@ public class ElementalBurstSkill implements ISkill {
                         LivingEntity target = (LivingEntity) ent;
 
                         // Đẩy lùi mạnh theo hướng sóng (Chạy mỗi tick để liên tục xô ngã)
-                        if (!target.hasMetadata("Immune_To_CC")) {
-                            Vector pushVel = forward.clone().multiply(0.8).setY(0.3);
-                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, pushVel));
-                        }
+                        StatusEffectManager.applyEffect(target, PotionEffectType.JUMP_BOOST, 20, 128);
 
                         if (!hitTargets.contains(target.getUniqueId())) {
                             ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.WATER);
