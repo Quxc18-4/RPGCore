@@ -354,7 +354,7 @@ public class WarriorClass extends RPGClass {
                     if (isEmpowered) {
                         Vector trajectory = safeDirectionVector(attacker.getLocation(), target.getLocation(), fallbackForward);
                         trajectory.multiply(2.25).setY(1.54);
-                        target.setVelocity(trajectory);
+                        target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, trajectory));
                         target.getWorld().playSound(target.getLocation(), Sound.ENTITY_IRON_GOLEM_ATTACK, 1.5f, 0.5f);
 
                         new BukkitRunnable() {
@@ -377,7 +377,7 @@ public class WarriorClass extends RPGClass {
                     } else {
                         Vector push = safeDirectionVector(attacker.getLocation(), target.getLocation(), fallbackForward);
                         push.multiply(5.25).setY(0.42);
-                        target.setVelocity(push);
+                        target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, push));
                         target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ZOMBIE_BREAK_WOODEN_DOOR, 1.0f, 0.8f);
                     }
                 }

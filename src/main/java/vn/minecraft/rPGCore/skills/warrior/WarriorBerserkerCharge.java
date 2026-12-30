@@ -183,7 +183,7 @@ public class WarriorBerserkerCharge implements ISkill {
                 // Ép bọn quái bị bắt bay cùng vận tốc với Player
                 for (LivingEntity dragged : draggedEnemies) {
                     if (dragged.isValid() && !dragged.isDead()) {
-                        dragged.setVelocity(direction.clone().multiply(1.2));
+                        dragged.setVelocity(StatusEffectManager.calculateResistedVelocity(dragged, direction.clone().multiply(1.2)));
                         // Gây sát thương ma sát nhỏ (Nhịp 1)
                         if (ticks % 3 == 0) {
                             CombatManager.applySkillDamage(player, dragged, 10.0); // Sát thương fix kéo xệch
@@ -197,7 +197,7 @@ public class WarriorBerserkerCharge implements ISkill {
                 if (ticks >= maxTicks) {
                     // Đẩy quái văng nhẹ về phía trước
                     for (LivingEntity dragged : draggedEnemies) {
-                        if (dragged.isValid()) dragged.setVelocity(direction.clone().multiply(0.8));
+                        if (dragged.isValid()) dragged.setVelocity(StatusEffectManager.calculateResistedVelocity(dragged, direction.clone().multiply(0.8)));
                     }
 
                     // Người chơi nảy bật về sau (Rebound)
@@ -240,8 +240,12 @@ public class WarriorBerserkerCharge implements ISkill {
                 CombatManager.applySkillDamage(player, target, slamDmg);
 
                 // Hiệu ứng Choáng (Stun = Root 100% tốc chạy)
-                StatusEffectManager.applySlow(target, 30, 1.0, 10);
-                target.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 30, 10, false, false, false));
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff(getId(), level, player),
+                        30, 1.0, 10
+                );
+                StatusEffectManager.applyEffect(target, PotionEffectType.WEAKNESS, 30, 10);
                 target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 2, 0), 15, 0.5, 0.2, 0.5, 0.1);
             }
         }
