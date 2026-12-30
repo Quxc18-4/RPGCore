@@ -297,7 +297,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
             owner.sendMessage("§e§l[Linh Lang Vương] §fThi triển §cTrận Đồ Sấm Sét§f!");
             pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1.0f, 1.2f);
 
-            StatusEffectManager.applySlow(target, 40, 1.0, 7);
+            StatusEffectManager.applySlow(target, StatusEffectManager.EffectSource.debuff(getId() + "_thunder", 1, owner), 40, 1.0, 7);
             List<LivingEntity> markedTargets = new ArrayList<>();
 
             for (Entity e : pet.getNearbyEntities(radius, 3, radius)) {
@@ -309,7 +309,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
                         ? diff.normalize().multiply(1.5).setY(0.5)
                         : new Vector(0, 0.5, 0);
                 victim.setVelocity(StatusEffectManager.calculateResistedVelocity(victim, push));
-                StatusEffectManager.applySlow(victim, 40, 1.0, 7);
+                StatusEffectManager.applySlow(victim, StatusEffectManager.EffectSource.debuff(getId() + "_thunder", 1, owner), 40, 1.0, 7);
 
                 if (!victim.equals(target)) {
                     markedTargets.add(victim);
@@ -346,7 +346,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
                                     && CombatManager.canTarget(owner, markedVictim)) {
                                 markedVictim.getWorld().strikeLightningEffect(markedVictim.getLocation());
                                 applyPetDamageWithLock(owner, pet, markedVictim, baseDamage * 3.0, true);
-                                StatusEffectManager.applySlow(markedVictim, 40, 1.0, 7);
+                                StatusEffectManager.applySlow(markedVictim, StatusEffectManager.EffectSource.debuff(getId() + "_thunder", 1, owner), 40, 1.0, 7);
                             }
                         }
                         this.cancel();
@@ -361,7 +361,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
             double radius = 3.0 + (scale * 0.3);
             pet.getWorld().playSound(pet.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.0f, 0.5f);
 
-            StatusEffectManager.applySlow(target, 40, 1.0, 7);
+            StatusEffectManager.applySlow(target, StatusEffectManager.EffectSource.debuff(getId() + "_tail", 1, owner), 40, 1.0, 7);
             Vector targetKnockup = new Vector(0, 0.6 + (scale * 0.2), 0);
             target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, targetKnockup)));
 
@@ -392,7 +392,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
 
                         applyPetDamageWithLock(owner, pet, aoeTarget, baseDamage * 1.4, true);
                         aoeTarget.setVelocity(aoeTarget.getVelocity().add(StatusEffectManager.calculateResistedVelocity(aoeTarget, aoeKnockup)));
-                        StatusEffectManager.applySlow(aoeTarget, 40, 1.0, 7);
+                        StatusEffectManager.applySlow(aoeTarget, StatusEffectManager.EffectSource.debuff(getId() + "_tail", 1, owner), 40, 1.0, 7);
                     }
                 }
             }.runTaskLater(plugin, 2L);
@@ -506,7 +506,7 @@ public class AlphaWolfProfile implements IPetProfile, Listener {
                 if (!CombatManager.canTarget(owner, target)) continue;
 
                 applyPetDamageWithLock(owner, pet, target, explosionDmg, true);
-                StatusEffectManager.applySlow(target, 30, 1.0, 7);
+                StatusEffectManager.applySlow(target, StatusEffectManager.EffectSource.debuff(getId() + "_death", 1, owner), 30, 1.0, 7);
             }
         } finally {
             SummonPetManager.clearPetLifeStealPool(pet);

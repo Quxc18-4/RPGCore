@@ -263,7 +263,11 @@ public class SummonFusionSkill implements ISkill {
                         }
 
                         if (!target.isDead() && target.isValid()) {
-                            StatusEffectManager.applySlow(target, 30, 1.0, 5); // Khống chế cứng 1.5s
+                            StatusEffectManager.applySlow(
+                                    target,
+                                    StatusEffectManager.EffectSource.debuff(getId(), level, player),
+                                    30, 1.0, 5
+                            ); // Khống chế cứng 1.5s
                         }
                     }
                 }

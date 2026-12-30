@@ -443,7 +443,11 @@ public class SpiritElementSkill implements IDragonElementSkill {
         for (LivingEntity le : hit) {
             if (!isTargetableAlive(ctx, w, le)) continue;
             le.setFallDistance(0f);
-            StatusEffectManager.applySlow(le, SLAM_SLOW_TICKS, SLAM_SLOW_PERCENT, 1);
+            StatusEffectManager.applySlow(
+                    le,
+                    StatusEffectManager.EffectSource.debuff("summoner_dragon_spirit", ctx.level(), ctx.owner()),
+                    SLAM_SLOW_TICKS, SLAM_SLOW_PERCENT, 1
+            );
 
             double resist = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
             if (resist > 0.01 && !isCreativeFlying(le) && groundedOut.add(le.getUniqueId())) {

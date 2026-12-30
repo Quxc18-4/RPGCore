@@ -374,7 +374,11 @@ public class EarthElementSkill implements IDragonElementSkill {
                     applyQuakeKnockback(ctx, center, kbRadius, mini);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        StatusEffectManager.applySlow(le, WAVE0_SLOW_TICKS, WAVE0_SLOW_PERCENT, 2);
+                        StatusEffectManager.applySlow(
+                                le,
+                                StatusEffectManager.EffectSource.debuff("summoner_dragon_earth", ctx.level(), ctx.owner()),
+                                WAVE0_SLOW_TICKS, WAVE0_SLOW_PERCENT, 2
+                        );
                     }
                 } else if (wave == 1) {
                     // Dư chấn làm khựng & nảy nhẹ (tôn trọng đủ 3 lớp kháng CC)

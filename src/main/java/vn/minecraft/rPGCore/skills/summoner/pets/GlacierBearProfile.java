@@ -374,7 +374,11 @@ public class GlacierBearProfile implements IPetProfile {
 
             // Slow 2 (mob amp = 1) và -40% tốc chạy (Player). Bỏ qua nếu đang Đông Cứng 200% để không bị ghi đè!
             if (applySlowPulse && !FrostbiteManager.isFrozen(victim)) {
-                StatusEffectManager.applySlow(victim, 40, 0.40, 1);
+                StatusEffectManager.applySlow(
+                        victim,
+                        StatusEffectManager.EffectSource.debuff(getId(), 1, owner),
+                        40, 0.40, 1
+                );
             }
 
             if (applyFrostPulse) {

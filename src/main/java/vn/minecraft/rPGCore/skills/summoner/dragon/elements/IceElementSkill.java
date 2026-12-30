@@ -396,7 +396,11 @@ public class IceElementSkill implements IDragonElementSkill {
                             baseMult, elem, false, hitCounter, maxHits, decay);
                     for (LivingEntity le : hit) {
                         if (!le.isValid() || le.isDead() || !CombatManager.canTarget(ctx.owner(), le)) continue;
-                        StatusEffectManager.applySlow(le, slowTicks, ICE_SLOW_PERCENT, 3);
+                        StatusEffectManager.applySlow(
+                                le,
+                                StatusEffectManager.EffectSource.debuff("summoner_dragon_ice", ctx.level(), ctx.owner()),
+                                slowTicks, ICE_SLOW_PERCENT, 3
+                        );
                     }
                 }
             }

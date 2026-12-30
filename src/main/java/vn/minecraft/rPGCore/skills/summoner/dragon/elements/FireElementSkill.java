@@ -7,8 +7,6 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
@@ -21,6 +19,7 @@ import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig;
 import vn.minecraft.rPGCore.skills.summoner.dragon.config.DragonConfig.ElemKind;
 import vn.minecraft.rPGCore.skills.summoner.dragon.core.DragonContext;
@@ -403,13 +402,10 @@ public class FireElementSkill implements IDragonElementSkill {
             }
 
             double falloff = 1.0 - 0.35 * Math.min(1.0, dist / radius);
-            double resistMult = 1.0;
-            AttributeInstance kbAttr = le.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-            if (kbAttr != null) {
-                resistMult = Math.max(0.15, 1.0 - kbAttr.getValue());
-            }
+            double resistMult = StatusEffectManager.getCcVelocityMultiplier(le, ctx.combat().getKnockbackResist(le));
+            if (resistMult <= 0.01) continue;
             double horiz = baseHoriz * falloff * resistMult;
-            double vert = baseVert * (0.85 + 0.15 * falloff) * Math.max(0.35, resistMult);
+            double vert = baseVert * (0.85 + 0.15 * falloff) * resistMult;
             le.setVelocity(away.multiply(horiz).setY(vert));
         }
     }
