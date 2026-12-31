@@ -37,6 +37,9 @@ public class StatusEffectManager {
     // Stat keys (khớp RPGPlayer.getTotalStatsMap() và CombatManager)
     public static final String STAT_MOVE_SPEED = "Tốc độ di chuyển";
     public static final String STAT_DODGE = "Tỉ lệ né tránh";
+    public static final String STAT_CRIT_RATE = "Tỉ lệ chí mạng";
+    public static final String STAT_TREASURE_HUNTER = "Tỉ lệ rớt đồ";
+    public static final String STAT_ATTACK_SPEED = "Tốc độ đánh";
 
     // Cross-class metadata contracts còn dùng trong Facade
     private static final String META_TRUE_HEAL_PRIORITY = "RPG_True_Heal_Priority";
@@ -90,54 +93,49 @@ public class StatusEffectManager {
     private static final Map<PotionEffectType, EffectSpec> EFFECT_CATALOG = new HashMap<>();
 
     static {
-        // 1. Nhóm BUFF giữ nguyên Vanilla
-        reg(PotionEffectType.HASTE, EffectGroup.BUFF, null, false, "Đào Nhanh");
-        reg(PotionEffectType.INSTANT_HEALTH, EffectGroup.BUFF, null, false, "Hồi Máu Tức Thì");
+        // 1. Nhóm BUFF giữ nguyên Vanilla (11)
         reg(PotionEffectType.JUMP_BOOST, EffectGroup.BUFF, null, false, "Bật Nhảy");
         reg(PotionEffectType.FIRE_RESISTANCE, EffectGroup.BUFF, null, false, "Kháng Lửa");
         reg(PotionEffectType.WATER_BREATHING, EffectGroup.BUFF, null, false, "Thở Dưới Nước");
         reg(PotionEffectType.INVISIBILITY, EffectGroup.BUFF, null, false, "Tàng Hình");
         reg(PotionEffectType.NIGHT_VISION, EffectGroup.BUFF, null, false, "Nhìn Trong Đêm");
-        reg(PotionEffectType.HEALTH_BOOST, EffectGroup.BUFF, null, false, "Tăng Sinh Lực");
         reg(PotionEffectType.ABSORPTION, EffectGroup.BUFF, null, false, "Hấp Thụ");
         reg(PotionEffectType.SATURATION, EffectGroup.BUFF, null, false, "No Đủ");
-        reg(PotionEffectType.LUCK, EffectGroup.BUFF, null, false, "May Mắn");
         reg(PotionEffectType.SLOW_FALLING, EffectGroup.BUFF, null, false, "Rơi Chậm");
         reg(PotionEffectType.CONDUIT_POWER, EffectGroup.BUFF, null, false, "Sức Mạnh Thủy Cung");
         reg(PotionEffectType.DOLPHINS_GRACE, EffectGroup.BUFF, null, false, "Uyển Chuyển");
         reg(PotionEffectType.HERO_OF_THE_VILLAGE, EffectGroup.BUFF, null, false, "Anh Hùng Làng");
 
-        // 2. Nhóm DEBUFF giữ nguyên Vanilla
+        // 2. Nhóm DEBUFF giữ nguyên Vanilla + Kháng hiệu ứng (3)
         reg(PotionEffectType.SLOWNESS, EffectGroup.DEBUFF, null, true, "Làm Chậm");
-        reg(PotionEffectType.MINING_FATIGUE, EffectGroup.DEBUFF, null, true, "Mệt Mỏi");
-        reg(PotionEffectType.INSTANT_DAMAGE, EffectGroup.DEBUFF, null, false, "Sát Thương Tức Thì");
-        reg(PotionEffectType.NAUSEA, EffectGroup.DEBUFF, null, true, "Buồn Nôn");
-        reg(PotionEffectType.BLINDNESS, EffectGroup.DEBUFF, null, true, "Mù Lòa");
         reg(PotionEffectType.HUNGER, EffectGroup.DEBUFF, null, true, "Đói Khát");
-        reg(PotionEffectType.DARKNESS, EffectGroup.DEBUFF, null, true, "Bóng Tối");
-        reg(PotionEffectType.UNLUCK, EffectGroup.DEBUFF, null, true, "Xui Xẻo");
         reg(PotionEffectType.BAD_OMEN, EffectGroup.DEBUFF, null, true, "Điềm Gở");
 
-        // 3. Nhóm RPG_OVERRIDE (11 hiệu ứng giao trọn cho CustomEffectHandler)
+        // 3. Nhóm RPG_OVERRIDE (21 hiệu ứng giao trọn cho CustomEffectHandler)
         // Đợt 1 — 5 debuff
         reg(PotionEffectType.WEAKNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.WEAKNESS, true, "Suy Nhược");
         reg(PotionEffectType.INFESTED, EffectGroup.RPG_OVERRIDE, CustomEffectType.INFESTED, true, "Ký Sinh");
         reg(PotionEffectType.OOZING, EffectGroup.RPG_OVERRIDE, CustomEffectType.OOZING, true, "Nhớt Axit");
         reg(PotionEffectType.WEAVING, EffectGroup.RPG_OVERRIDE, CustomEffectType.WEAVING, true, "Trói Tơ");
         reg(PotionEffectType.WIND_CHARGED, EffectGroup.RPG_OVERRIDE, CustomEffectType.WIND_CHARGED, true, "Tụ Khí Bộc Phá");
-        // Đợt 2 — 4 buff (cleanseable = false) + 2 DoT debuff
+        // Đợt 2 — 4 buff + 2 DoT debuff
         reg(PotionEffectType.RESISTANCE, EffectGroup.RPG_OVERRIDE, CustomEffectType.RESISTANCE, false, "Đề Kháng");
         reg(PotionEffectType.STRENGTH, EffectGroup.RPG_OVERRIDE, CustomEffectType.STRENGTH, false, "Sức Mạnh");
         reg(PotionEffectType.SPEED, EffectGroup.RPG_OVERRIDE, CustomEffectType.SPEED, false, "Tăng Tốc");
         reg(PotionEffectType.REGENERATION, EffectGroup.RPG_OVERRIDE, CustomEffectType.REGENERATION, false, "Hồi Phục");
         reg(PotionEffectType.POISON, EffectGroup.RPG_OVERRIDE, CustomEffectType.POISON, true, "Trúng Độc");
         reg(PotionEffectType.WITHER, EffectGroup.RPG_OVERRIDE, CustomEffectType.WITHER, true, "Héo Úa");
-
-        // 4. Nhóm SPECIAL_VANILLA
-        reg(PotionEffectType.LEVITATION, EffectGroup.SPECIAL_VANILLA, null, false, "Bay Lên");
-        reg(PotionEffectType.GLOWING, EffectGroup.SPECIAL_VANILLA, null, false, "Phát Sáng");
-        reg(PotionEffectType.RAID_OMEN, EffectGroup.SPECIAL_VANILLA, null, false, "Điềm Báo Công Kích");
-        reg(PotionEffectType.TRIAL_OMEN, EffectGroup.SPECIAL_VANILLA, null, false, "Điềm Báo Thử Thách");
+        // Đợt 3 — 3 buff, 5 debuff & 2 instant
+        reg(PotionEffectType.HASTE, EffectGroup.RPG_OVERRIDE, CustomEffectType.HASTE, false, "Đào Nhanh");
+        reg(PotionEffectType.LUCK, EffectGroup.RPG_OVERRIDE, CustomEffectType.LUCK, false, "May Mắn");
+        reg(PotionEffectType.HEALTH_BOOST, EffectGroup.RPG_OVERRIDE, CustomEffectType.HEALTH_BOOST, false, "Tăng Sinh Lực");
+        reg(PotionEffectType.MINING_FATIGUE, EffectGroup.RPG_OVERRIDE, CustomEffectType.MINING_FATIGUE, true, "Mệt Mỏi");
+        reg(PotionEffectType.UNLUCK, EffectGroup.RPG_OVERRIDE, CustomEffectType.UNLUCK, true, "Xui Xẻo");
+        reg(PotionEffectType.BLINDNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.BLINDNESS, true, "Mù Lòa");
+        reg(PotionEffectType.DARKNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.DARKNESS, true, "Bóng Tối");
+        reg(PotionEffectType.NAUSEA, EffectGroup.RPG_OVERRIDE, CustomEffectType.NAUSEA, true, "Buồn Nôn");
+        reg(PotionEffectType.INSTANT_HEALTH, EffectGroup.RPG_OVERRIDE, CustomEffectType.INSTANT_HEALTH, false, "Hồi Máu Tức Thì");
+        reg(PotionEffectType.INSTANT_DAMAGE, EffectGroup.RPG_OVERRIDE, CustomEffectType.INSTANT_DAMAGE, false, "Sát Thương Tức Thì");
     }
 
     private static void reg(
@@ -328,12 +326,16 @@ public class StatusEffectManager {
     }
 
     public static void applyEffect(LivingEntity target, PotionEffectType type, int durationTicks, int amplifier) {
-        if (target == null || type == null || durationTicks == 0 || durationTicks < -1) return;
+        if (target == null || type == null || durationTicks < -1) return;
 
         // Định tuyến thẳng 11 hiệu ứng RPG_OVERRIDE sang CustomEffectHandler (trừ SPEED trên Mob)
         CustomEffectType custom = CustomEffectType.fromVanilla(type);
-        if (custom != null && !(custom == CustomEffectType.SPEED && !(target instanceof Player))) {
-            CustomEffectHandler.applyCustomEffect(target, custom, durationTicks, amplifier, null, true);
+        if (durationTicks == 0 && (custom == null || !custom.isInstant())) return;
+
+        // Định tuyến thẳng 21 hiệu ứng RPG_OVERRIDE sang CustomEffectHandler (giữ Vanilla cho mob với nhóm Player-only)
+        if (custom != null && !CustomEffectHandler.shouldKeepVanillaForEntity(custom, target)) {
+            int safeTicks = custom.isInstant() ? 1 : durationTicks;
+            CustomEffectHandler.applyCustomEffect(target, custom, safeTicks, amplifier, null, true);
             return;
         }
 
@@ -386,6 +388,14 @@ public class StatusEffectManager {
 
     public static boolean hasCustomEffect(LivingEntity target, CustomEffectType type) {
         return CustomEffectHandler.hasEffect(target, type);
+    }
+
+    public static double getHealthBoostFlatBonus(LivingEntity target) {
+        return CustomEffectHandler.getHealthBoostFlatBonus(target);
+    }
+
+    public static double getHealthBoostPercentBonus(LivingEntity target) {
+        return CustomEffectHandler.getHealthBoostPercentBonus(target);
     }
 
     public static boolean hasAnyCustomEffect(LivingEntity target) {
