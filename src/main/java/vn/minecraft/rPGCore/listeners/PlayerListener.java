@@ -427,47 +427,18 @@ public class PlayerListener implements Listener {
                 SummonPetManager.recordDefendTarget(victim, attackerEntity);
             }
 
+            CombatManager.DamageContext ctx = CombatManager.getCurrentDamageContext(victim, attackerEntity);
             double initialDamage = Double.isFinite(event.getDamage()) ? Math.max(0.0, event.getDamage()) : 0.0;
-            double modifiedDamage = (rpgVictim.getCurrentClass() != null)
+            double modifiedDamage = (!ctx.has(CombatManager.DamageFlag.IGNORE_DEFENSE) && rpgVictim.getCurrentClass() != null)
                     ? rpgVictim.getCurrentClass().onTakeDamage(victim, rpgVictim, attackerEntity, initialDamage)
                     : initialDamage;
-            double finalDamage = CombatManager.calculateDamageTaken(victim, rpgVictim, attackerEntity, modifiedDamage);
+            double finalDamage = CombatManager.calculateDamageTaken(victim, rpgVictim, modifiedDamage, ctx);
 
             if (!Double.isFinite(finalDamage) || finalDamage <= 0.0) {
                 event.setCancelled(true);
             } else {
-                if (victim.getAttribute(Attribute.ARMOR) != null) {
-                    victim.getAttribute(Attribute.ARMOR).setBaseValue(0.0);
-                }
-                if (victim.getAttribute(Attribute.ARMOR_TOUGHNESS) != null) {
-                    victim.getAttribute(Attribute.ARMOR_TOUGHNESS).setBaseValue(0.0);
-                }
-
-                if (initialDamage <= 20.0 && !(attackerEntity instanceof Slime)) {
-                    victim.setNoDamageTicks(0);
-                }
-
-                if (core != null) {
-                    final double damageToApply = finalDamage;
-                    new org.bukkit.scheduler.BukkitRunnable() {
-                        @Override
-                        public void run() {
-                            if (!victim.isOnline() || !victim.isValid() || victim.isDead() || victim.hasMetadata("RPG_Death_Save_IFrame")) {
-                                return;
-                            }
-                            victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(core, true));
-                            try {
-                                victim.damage(damageToApply);
-                            } finally {
-                                victim.removeMetadata("RPG_Bypass_Damage", core);
-                            }
-                            if (bossBarManager != null) {
-                                bossBarManager.updateBars(victim, rpgVictim);
-                            }
-                        }
-                    }.runTaskLater(core, 1L);
-                }
-
+                boolean resetIFrame = initialDamage <= 20.0 && !(attackerEntity instanceof Slime);
+                applyProcessedDamageToPlayer(core, victim, rpgVictim, finalDamage, resetIFrame);
                 event.setCancelled(true);
             }
         }
@@ -587,10 +558,12 @@ public class PlayerListener implements Listener {
 
     @EventHandler
     public void onEnvironmentDamage(EntityDamageEvent event) {
+        if (event.getEntity().hasMetadata("RPG_Bypass_Damage")) return;
+
         RPGCore core = getInstance();
+        EntityDamageEvent.DamageCause cause = event.getCause();
+
         if (event.getEntity() instanceof LivingEntity entity) {
-            EntityDamageEvent.DamageCause cause = event.getCause();
-            boolean isCustomDoT = false;
             if (cause == EntityDamageEvent.DamageCause.FIRE || cause == EntityDamageEvent.DamageCause.FIRE_TICK) {
                 long now = System.currentTimeMillis();
                 pruneFireTimers(now);
@@ -601,34 +574,48 @@ public class PlayerListener implements Listener {
                 }
                 lastFireDamageTimers.put(entity.getUniqueId(), now);
                 event.setDamage(50.0);
-                isCustomDoT = true;
-            } else if (cause == EntityDamageEvent.DamageCause.POISON || cause == EntityDamageEvent.DamageCause.WITHER) {
-                org.bukkit.potion.PotionEffectType type = (cause == EntityDamageEvent.DamageCause.POISON)
-                        ? org.bukkit.potion.PotionEffectType.POISON
-                        : org.bukkit.potion.PotionEffectType.WITHER;
-                org.bukkit.potion.PotionEffect effect = entity.getPotionEffect(type);
-                if (effect != null) {
-                    int safeAmp = Math.max(0, Math.min(effect.getAmplifier(), 10));
-                    event.setDamage(50.0 * Math.pow(2, safeAmp));
-                } else {
-                    event.setDamage(50.0);
+                if (core != null) {
+                    new org.bukkit.scheduler.BukkitRunnable() {
+                        @Override
+                        public void run() {
+                            if (entity.isValid() && !entity.isDead()) entity.setNoDamageTicks(0);
+                        }
+                    }.runTaskLater(core, 1L);
                 }
-                isCustomDoT = true;
-            }
-            if (isCustomDoT && core != null) {
-                new org.bukkit.scheduler.BukkitRunnable() {
-                    @Override
-                    public void run() {
-                        if (entity.isValid() && !entity.isDead()) entity.setNoDamageTicks(0);
-                    }
-                }.runTaskLater(core, 1L);
+            } else if (cause == EntityDamageEvent.DamageCause.POISON || cause == EntityDamageEvent.DamageCause.WITHER) {
+                // Đã chuyển trọn sang RPG_OVERRIDE tick 1s trong CustomEffectHandler.
+                // Hủy tick Vanilla còn sót (khi reload hoặc áp trước hook) để tránh nhân đôi sát thương.
+                event.setCancelled(true);
+                return;
             }
         }
+
         if (event.getEntity() instanceof Player player) {
+            if (player.hasMetadata("RPG_Death_Save_IFrame")) {
+                event.setCancelled(true);
+                return;
+            }
+
             RPGPlayer rpgPlayer = playerManager.getRPGPlayer(player.getUniqueId());
             if (rpgPlayer == null) return;
+
+            // Định tuyến DamageCause.CUSTOM khi gọi applyDamageToPlayer() với attacker == null
+            if (cause == EntityDamageEvent.DamageCause.CUSTOM && CombatManager.hasActiveDamageContext(player)) {
+                CombatManager.DamageContext ctx = CombatManager.getCurrentDamageContext(player, null);
+                double raw = Double.isFinite(event.getDamage()) ? Math.max(0.0, event.getDamage()) : 0.0;
+                double mod = (!ctx.has(CombatManager.DamageFlag.IGNORE_DEFENSE) && rpgPlayer.getCurrentClass() != null)
+                        ? rpgPlayer.getCurrentClass().onTakeDamage(player, rpgPlayer, null, raw)
+                        : raw;
+                double finalDmg = CombatManager.calculateDamageTaken(player, rpgPlayer, mod, ctx);
+                event.setCancelled(true);
+                if (Double.isFinite(finalDmg) && finalDmg > 0.0) {
+                    rpgPlayer.setInCombat();
+                    applyProcessedDamageToPlayer(core, player, rpgPlayer, finalDmg, false);
+                }
+                return;
+            }
+
             rpgPlayer.setInCombat();
-            EntityDamageEvent.DamageCause cause = event.getCause();
             double maxHp = rpgPlayer.getTotalMaxHealth();
             double multiplier = (Double.isFinite(maxHp) && maxHp > 0.0) ? (maxHp / 20.0) : 1.0;
 
@@ -641,7 +628,6 @@ public class PlayerListener implements Listener {
                     }
                     return;
                 }
-                // Đặt RPGCore_SafeFall_Distance trong nhánh FALL để không chặn nhầm lửa/chết đuối/đói/dung nham
                 if (player.hasMetadata("RPGCore_SafeFall_Distance")) {
                     List<org.bukkit.metadata.MetadataValue> meta = player.getMetadata("RPGCore_SafeFall_Distance");
                     if (meta != null && !meta.isEmpty()) {
@@ -652,10 +638,25 @@ public class PlayerListener implements Listener {
                         }
                     }
                 }
+
+                double fallDmg = computeReworkedFallDamage(player, rpgPlayer, event);
+                event.setCancelled(true);
+                if (fallDmg <= 0.0) return;
+
+                CombatManager.DamageContext fallCtx = CombatManager.DamageContext.of(
+                        null,
+                        CombatManager.DamageFlag.IGNORE_DEFENSE,
+                        CombatManager.DamageFlag.UNAVOIDABLE,
+                        CombatManager.DamageFlag.NO_THORNS
+                );
+                double finalFall = CombatManager.calculateDamageTaken(player, rpgPlayer, fallDmg, fallCtx);
+                if (Double.isFinite(finalFall) && finalFall > 0.0) {
+                    applyProcessedDamageToPlayer(core, player, rpgPlayer, finalFall, false);
+                }
+                return;
             }
 
-            if (cause == EntityDamageEvent.DamageCause.FALL
-                    || cause == EntityDamageEvent.DamageCause.LAVA
+            if (cause == EntityDamageEvent.DamageCause.LAVA
                     || cause == EntityDamageEvent.DamageCause.DROWNING
                     || cause == EntityDamageEvent.DamageCause.STARVATION
                     || cause == EntityDamageEvent.DamageCause.SUFFOCATION
@@ -674,6 +675,12 @@ public class PlayerListener implements Listener {
                 }.runTaskLater(core, 1L);
             }
         }
+    }
+
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerConsumeMilk(org.bukkit.event.player.PlayerItemConsumeEvent event) {
+        if (event.getItem().getType() != org.bukkit.Material.MILK_BUCKET) return;
+        StatusEffectManager.clearAllCustomOnMilk(event.getPlayer());
     }
 
     // ==========================================
@@ -979,5 +986,98 @@ public class PlayerListener implements Listener {
             }.runTaskLater(core, 40L);
         }
         return prevented;
+    }
+    private void applyProcessedDamageToPlayer(RPGCore core, Player victim, RPGPlayer rpgVictim,
+                                              double finalDamage, boolean resetNoDamageTicks) {
+        if (victim.getAttribute(Attribute.ARMOR) != null) {
+            victim.getAttribute(Attribute.ARMOR).setBaseValue(0.0);
+        }
+        if (victim.getAttribute(Attribute.ARMOR_TOUGHNESS) != null) {
+            victim.getAttribute(Attribute.ARMOR_TOUGHNESS).setBaseValue(0.0);
+        }
+        if (resetNoDamageTicks) {
+            victim.setNoDamageTicks(0);
+        }
+        if (core != null) {
+            final double damageToApply = finalDamage;
+            new org.bukkit.scheduler.BukkitRunnable() {
+                @Override
+                public void run() {
+                    if (!victim.isOnline() || !victim.isValid() || victim.isDead()
+                            || victim.hasMetadata("RPG_Death_Save_IFrame")) {
+                        return;
+                    }
+                    victim.setMetadata("RPG_Bypass_Damage", new org.bukkit.metadata.FixedMetadataValue(core, true));
+                    try {
+                        victim.damage(damageToApply);
+                    } finally {
+                        victim.removeMetadata("RPG_Bypass_Damage", core);
+                    }
+                    if (bossBarManager != null) {
+                        bossBarManager.updateBars(victim, rpgVictim);
+                    }
+                }
+            }.runTaskLater(core, 1L);
+        }
+    }
+
+    private double computeReworkedFallDamage(Player player, RPGPlayer rpgPlayer, EntityDamageEvent event) {
+        double rawFallDist = player.getFallDistance();
+        if (!Double.isFinite(rawFallDist) || rawFallDist <= 0.0) {
+            rawFallDist = event.getDamage() + 3.0;
+        }
+
+        double vanillaSafe = 3.0;
+        org.bukkit.attribute.AttributeInstance safeAttr = player.getAttribute(Attribute.SAFE_FALL_DISTANCE);
+        if (safeAttr != null && Double.isFinite(safeAttr.getValue())) {
+            vanillaSafe = safeAttr.getValue();
+        }
+
+        int ffLevel = 0;
+        ItemStack boots = player.getInventory().getBoots();
+        if (boots != null && boots.hasItemMeta()) {
+            ffLevel = Math.max(0, boots.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.FEATHER_FALLING));
+        }
+
+        int jumpLevel = 0;
+        org.bukkit.potion.PotionEffect jumpEff = player.getPotionEffect(org.bukkit.potion.PotionEffectType.JUMP_BOOST);
+        if (jumpEff != null && jumpEff.getAmplifier() >= 0 && jumpEff.getAmplifier() < 100) {
+            jumpLevel = jumpEff.getAmplifier() + 1;
+        }
+
+        double safeThreshold = Math.max(5.0, vanillaSafe) + (ffLevel * 1.5) + (jumpLevel * 1.0);
+        double effectiveDist = rawFallDist - safeThreshold;
+        if (effectiveDist <= 0.0) return 0.0;
+
+        double maxHp = rpgPlayer.getTotalMaxHealth();
+        if (!Double.isFinite(maxHp) || maxHp <= 0.0) return 0.0;
+
+        double basePct;
+        if (effectiveDist <= 20.0) {
+            basePct = effectiveDist * 0.015;
+        } else if (effectiveDist <= 45.0) {
+            basePct = 0.30 + ((effectiveDist - 20.0) * 0.018);
+        } else {
+            basePct = Math.min(1.20, 0.75 + ((effectiveDist - 45.0) * 0.012));
+        }
+
+        double damage = maxHp * basePct;
+
+        // Giảm thêm theo bùa Feather Falling (8% / cấp, trần 40%)
+        if (ffLevel > 0) {
+            damage *= (1.0 - Math.min(0.40, ffLevel * 0.08));
+        }
+
+        // Giáp giảm sát thương rơi (60% hiệu quả công thức MOBA)
+        Map<String, Double> stats = rpgPlayer.getTotalStatsMap();
+        double armor = (stats != null) ? stats.getOrDefault("Giáp", 0.0) : 0.0;
+        if (!Double.isFinite(armor)) armor = 0.0;
+        double kConst = CombatManager.getPlayerDefenseConstant(player.getLevel());
+        damage *= (kConst / Math.max(10.0, kConst + (armor * 0.60)));
+
+        // RESISTANCE / giảm ST nhận vào toàn cục (Hard Cap 65%)
+        damage *= CombatManager.getIncomingDamageMultiplier(player, null);
+
+        return Double.isFinite(damage) ? Math.max(1.0, damage) : 0.0;
     }
 }
