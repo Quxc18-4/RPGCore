@@ -1,58 +1,106 @@
 package vn.minecraft.rPGCore.compat;
 
-import com.comphenix.protocol.PacketType;
-import com.comphenix.protocol.ProtocolLibrary;
-import com.comphenix.protocol.ProtocolManager;
-import com.comphenix.protocol.events.PacketContainer;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectType;
 import vn.minecraft.rPGCore.RPGCore;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Gửi packet ảo ENTITY_EFFECT / REMOVE_ENTITY_EFFECT riêng cho Player qua ProtocolLib
- * để hiển thị tim xanh (POISON), tim đen (WITHER) và icon góc phải mà không kích hoạt Vanilla logic.
+ * Gửi packet ảo ClientboundUpdateMobEffectPacket / ClientboundRemoveMobEffectPacket riêng cho Player
+ * qua NMS reflection (Paper Mojang-mapped, không suffix version) để hiển thị tim xanh (POISON),
+ * tim đen (WITHER) và icon góc phải mà không kích hoạt Vanilla logic hay đụng WrappedRegistry của ProtocolLib.
  */
 public final class StatusEffectPacketHook {
 
-    private static final byte FLAG_AMBIENT = 0x01;
-    private static final byte FLAG_SHOW_PARTICLES = 0x02;
-    private static final byte FLAG_SHOW_ICON = 0x04;
-
     private static boolean enabled = false;
     private static boolean warnedLayoutError = false;
-    private static ProtocolManager protocolManager;
     private static Logger logger;
+
+    private static Method bukkitToMinecraftHolderMethod;
+    private static Constructor<?> mobEffectInstanceCtor;
+    private static Constructor<?> updatePacketCtor;
+    private static boolean updatePacketHasBlend = true;
+    private static Constructor<?> removePacketCtor;
+    private static Method craftPlayerGetHandleMethod;
+    private static Field connectionField;
+    private static Method sendPacketMethod;
 
     private StatusEffectPacketHook() {}
 
     public static void init(RPGCore core) {
         logger = (core != null) ? core.getLogger() : Bukkit.getLogger();
-        if (!Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {
-            enabled = false;
-            protocolManager = null;
-            return;
-        }
+        warnedLayoutError = false;
+        String stage = "Holder";
         try {
-            protocolManager = ProtocolLibrary.getProtocolManager();
-            enabled = (protocolManager != null);
-            warnedLayoutError = false;
+            Class<?> holderClass = Class.forName("net.minecraft.core.Holder");
+
+            stage = "Packet";
+            Class<?> packetClass = Class.forName("net.minecraft.network.protocol.Packet");
+
+            stage = "MobEffectInstance";
+            Class<?> mobEffectInstanceClass = Class.forName("net.minecraft.world.effect.MobEffectInstance");
+
+            stage = "ClientboundUpdateMobEffectPacket";
+            Class<?> updatePacketClass = Class.forName("net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket");
+
+            stage = "ClientboundRemoveMobEffectPacket";
+            Class<?> removePacketClass = Class.forName("net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket");
+
+            stage = "CraftPotionEffectType.bukkitToMinecraftHolder";
+            Class<?> craftPotionEffectTypeClass = Class.forName("org.bukkit.craftbukkit.potion.CraftPotionEffectType");
+            bukkitToMinecraftHolderMethod = craftPotionEffectTypeClass.getMethod("bukkitToMinecraftHolder", PotionEffectType.class);
+
+            stage = "MobEffectInstance.<init>";
+            mobEffectInstanceCtor = mobEffectInstanceClass.getConstructor(
+                    holderClass, int.class, int.class, boolean.class, boolean.class, boolean.class
+            );
+
+            stage = "ClientboundUpdateMobEffectPacket.<init>";
+            try {
+                // Minecraft 1.20.5 - 1.21.11: (entityId, MobEffectInstance, blend)
+                updatePacketCtor = updatePacketClass.getConstructor(int.class, mobEffectInstanceClass, boolean.class);
+                updatePacketHasBlend = true;
+            } catch (NoSuchMethodException ignored) {
+                updatePacketCtor = updatePacketClass.getConstructor(int.class, mobEffectInstanceClass);
+                updatePacketHasBlend = false;
+            }
+
+            stage = "ClientboundRemoveMobEffectPacket.<init>";
+            removePacketCtor = removePacketClass.getConstructor(int.class, holderClass);
+
+            stage = "CraftPlayer.getHandle";
+            Class<?> craftPlayerClass = Class.forName("org.bukkit.craftbukkit.entity.CraftPlayer");
+            craftPlayerGetHandleMethod = craftPlayerClass.getMethod("getHandle");
+
+            stage = "ServerPlayer.connection";
+            Class<?> serverPlayerClass = Class.forName("net.minecraft.server.level.ServerPlayer");
+            connectionField = serverPlayerClass.getField("connection");
+
+            stage = "connection.send";
+            sendPacketMethod = connectionField.getType().getMethod("send", packetClass);
+
+            enabled = true;
+            logger.info("[StatusEffectPacketHook] Da khoi tao gui packet ENTITY_EFFECT qua NMS reflection.");
         } catch (Throwable t) {
             enabled = false;
-            protocolManager = null;
-            logger.warning("[StatusEffectPacketHook] Khong the khoi tao ProtocolLib: " + t.getMessage());
+            clearRefs();
+            logOnce("init:" + stage, t);
         }
     }
 
     public static void shutdown() {
         enabled = false;
-        protocolManager = null;
+        clearRefs();
     }
 
     public static boolean isEnabled() {
-        return enabled && protocolManager != null;
+        return enabled && sendPacketMethod != null;
     }
 
     /**
@@ -64,52 +112,81 @@ public final class StatusEffectPacketHook {
         int safeAmp = Math.max(0, Math.min(amplifier, 255));
         int safeDur = (durationTicks == -1) ? -1 : Math.max(1, durationTicks);
 
-        byte flags = 0;
-        if (showParticles) flags |= FLAG_SHOW_PARTICLES;
-        if (showIcon) flags |= FLAG_SHOW_ICON;
-
+        String stage = "toHolder";
         try {
-            PacketContainer packet = protocolManager.createPacket(PacketType.Play.Server.ENTITY_EFFECT);
-            packet.getIntegers().write(0, player.getEntityId());
-            packet.getEffectTypes().write(0, type);
+            Object holder = bukkitToMinecraftHolderMethod.invoke(null, type);
+            if (holder == null) return;
 
-            int intCount = packet.getIntegers().size();
-            if (intCount >= 3) {
-                // Paper/Minecraft 1.20.5 - 1.21.11: entityId (0), amplifier VarInt (1), duration VarInt (2), flags byte (0)
-                packet.getIntegers().write(1, safeAmp);
-                packet.getIntegers().write(2, safeDur);
-                packet.getBytes().write(0, flags);
-            } else {
-                // Fallback cho bản ProtocolLib cũ (< 1.20.5): amplifier là byte (0), flags byte (1), duration int (1)
-                packet.getBytes().write(0, (byte) safeAmp);
-                packet.getIntegers().write(1, safeDur);
-                packet.getBytes().write(1, flags);
-            }
+            stage = "newMobEffectInstance";
+            Object effectInstance = mobEffectInstanceCtor.newInstance(
+                    holder, safeDur, safeAmp, false, showParticles, showIcon
+            );
 
-            protocolManager.sendServerPacket(player, packet);
+            stage = "newUpdatePacket";
+            Object packet = updatePacketHasBlend
+                    ? updatePacketCtor.newInstance(player.getEntityId(), effectInstance, false)
+                    : updatePacketCtor.newInstance(player.getEntityId(), effectInstance);
+
+            stage = "sendPacket";
+            sendPacket(player, packet);
         } catch (Throwable t) {
-            logOnce(t);
+            logOnce("sendEffect:" + stage, t);
         }
     }
 
     public static void removeEffect(Player player, PotionEffectType type) {
         if (!isEnabled() || player == null || !player.isOnline() || type == null) return;
+
+        String stage = "toHolder";
         try {
-            PacketContainer packet = protocolManager.createPacket(PacketType.Play.Server.REMOVE_ENTITY_EFFECT);
-            packet.getIntegers().write(0, player.getEntityId());
-            packet.getEffectTypes().write(0, type);
-            protocolManager.sendServerPacket(player, packet);
+            Object holder = bukkitToMinecraftHolderMethod.invoke(null, type);
+            if (holder == null) return;
+
+            stage = "newRemovePacket";
+            Object packet = removePacketCtor.newInstance(player.getEntityId(), holder);
+
+            stage = "sendPacket";
+            sendPacket(player, packet);
         } catch (Throwable t) {
-            logOnce(t);
+            logOnce("removeEffect:" + stage, t);
         }
     }
 
-    private static void logOnce(Throwable t) {
+    private static void sendPacket(Player player, Object packet) throws Exception {
+        Object serverPlayer = craftPlayerGetHandleMethod.invoke(player);
+        if (serverPlayer == null) return;
+        Object connection = connectionField.get(serverPlayer);
+        if (connection == null) return;
+        sendPacketMethod.invoke(connection, packet);
+    }
+
+    private static void clearRefs() {
+        bukkitToMinecraftHolderMethod = null;
+        mobEffectInstanceCtor = null;
+        updatePacketCtor = null;
+        updatePacketHasBlend = true;
+        removePacketCtor = null;
+        craftPlayerGetHandleMethod = null;
+        connectionField = null;
+        sendPacketMethod = null;
+    }
+
+    private static void logOnce(String stage, Throwable t) {
         if (warnedLayoutError) return;
         warnedLayoutError = true;
         if (logger != null) {
-            logger.warning("[StatusEffectPacketHook] Loi gui packet (kiem tra phien ban ProtocolLib cho Paper 1.21.11): "
-                    + t.getClass().getSimpleName() + ": " + t.getMessage());
+            Throwable root = t;
+            int depth = 0;
+            while (root.getCause() != null && root.getCause() != root && depth++ < 8) {
+                root = root.getCause();
+            }
+            logger.log(
+                    Level.WARNING,
+                    "[StatusEffectPacketHook] Loi gui packet tai [" + stage + "] -> "
+                            + t.getClass().getSimpleName()
+                            + " | root=" + root.getClass().getName() + ": " + root.getMessage(),
+                    t
+            );
         }
     }
 }
