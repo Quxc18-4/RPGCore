@@ -14,6 +14,7 @@ import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.DurabilityManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.HashSet;
@@ -75,7 +76,7 @@ public class FireAttack implements IMageBasicAttack {
                             hasDamagedWeapon = true;
                         }
 
-                        if (random.nextDouble() <= 0.25) target.setFireTicks(60);
+                        if (random.nextDouble() <= 0.25) StatusEffectManager.applyBurn(target, 60);
                         target.getWorld().playSound(target.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.2f);
                         target.getWorld().spawnParticle(Particle.EXPLOSION, target.getLocation(), 1, 0, 0, 0, 0);
 

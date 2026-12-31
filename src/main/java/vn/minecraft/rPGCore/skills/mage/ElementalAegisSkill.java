@@ -15,6 +15,7 @@ import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
 
@@ -372,7 +373,7 @@ public class ElementalAegisSkill implements ISkill {
                 double finalDmg = CombatManager.calculateDamage(player, rpgPlayer, target, totalMulti * reaction.damageMultiplier, 0, true, false);
                 CombatManager.applySkillDamage(player, target, finalDmg);
                 Vector push = target.getLocation().toVector().subtract(center.toVector()).normalize().multiply(0.8).setY(0.4);
-                target.setVelocity(target.getVelocity().add(push));
+                target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, push)));
             }
         }
 

@@ -19,6 +19,8 @@ import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.StatusEffectManager;
+import vn.minecraft.rPGCore.managers.effect.CustomEffectHandler;
+import vn.minecraft.rPGCore.managers.effect.EffectModels;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
 
@@ -221,7 +223,11 @@ public class PoisonDartSkill implements ISkill, Listener {
                 StatusEffectManager.applyEffect(target, PotionEffectType.NAUSEA, 60, 0);
                 StatusEffectManager.applyEffect(target, PotionEffectType.DARKNESS, 60, 0);
                 // Trói tuyệt đối (Slow 100%)
-                StatusEffectManager.applySlow(target, 60, 1.0, 10);
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff(getId(), level, shooter),
+                        60, 1.0, 10
+                );
                 target.getWorld().playSound(target.getLocation(), org.bukkit.Sound.BLOCK_GLASS_BREAK, 1.0f, 0.5f);
             }
         }
@@ -254,8 +260,10 @@ public class PoisonDartSkill implements ISkill, Listener {
                             int timeInside = targetTicks.getOrDefault(target.getUniqueId(), 0) + 1;
                             targetTicks.put(target.getUniqueId(), timeInside);
 
-                            if (target.hasPotionEffect(PotionEffectType.POISON)) {
-                                if (target.getPotionEffect(PotionEffectType.POISON).getAmplifier() == 0) {
+                            CustomEffectHandler.ActiveCustomEffect poisonEff =
+                                    CustomEffectHandler.getActiveEffect(target.getUniqueId(), EffectModels.CustomEffectType.POISON);
+                            if (poisonEff != null) {
+                                if (poisonEff.amplifier == 0) {
                                     double evolveChance = Math.min(0.30, timeInside * 0.10);
                                     if (Math.random() <= evolveChance) {
                                         StatusEffectManager.applyEffect(target, PotionEffectType.POISON, 80, 1); // Độc 2 trong 4s

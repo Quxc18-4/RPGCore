@@ -15,7 +15,6 @@ import org.bukkit.metadata.MetadataValue;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.RPGClass;
 import vn.minecraft.rPGCore.equipment.EquipmentTagUtil;
@@ -270,15 +269,6 @@ public class RPGPlayer {
                 + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.ATK_SPEED)
                 + safePotionBonus(potionManager, uuid, "Tốc độ đánh");
 
-        PotionEffect fatigue = bukkitPlayer.getPotionEffect(PotionEffectType.MINING_FATIGUE);
-        if (fatigue != null) {
-            double penaltyPerLvl = (plugin != null && plugin.getConfig() != null)
-                    ? plugin.getConfig().getDouble("attack-speed.mining-fatigue-penalty-per-level", 10.0)
-                    : 10.0;
-            double fatiguePenalty = penaltyPerLvl * (fatigue.getAmplifier() + 1);
-            // [Hook Phase 1]: P074 Phá Mệt Mỏi (Dân Thường) giảm fatiguePenalty tại đây
-            atkSpeed -= fatiguePenalty;
-        }
         map.put("Tốc độ đánh", atkSpeed);
 
         double cdr = currentStats.cooldownReduction + (intel * 0.1) + safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.CDR) + safePotionBonus(potionManager, uuid, "Giảm hồi chiêu");
@@ -764,10 +754,12 @@ public class RPGPlayer {
         double equipHp = currentStats != null ? (currentStats.maxHealth * currentStats.hpMultiplier) : 0.0;
         double foodMaxHp = safeFoodBonus(foodManager, uuid, FoodBuffManager.StatType.MAX_HP);
         double potionFlatHp = safePotionBonus(potionManager, uuid, "Máu tối đa");
+        double healthBoostFlatHp = StatusEffectManager.getHealthBoostFlatBonus(this.bukkitPlayer);
+        double healthBoostPct = StatusEffectManager.getHealthBoostPercentBonus(this.bukkitPlayer);
 
-        double totalMaxHp = baseHp + levelBonus + vitBonus + equipHp + foodMaxHp + potionFlatHp;
+        double totalMaxHp = baseHp + levelBonus + vitBonus + equipHp + foodMaxHp + potionFlatHp + healthBoostFlatHp;
         double classGlobalMultiplier = this.currentClass != null ? this.currentClass.getGlobalMaxHpMultiplier(this) : 0.0;
-        double result = totalMaxHp * (1.0 + classGlobalMultiplier);
+        double result = totalMaxHp * (1.0 + classGlobalMultiplier) * (1.0 + healthBoostPct);
 
         return Double.isFinite(result) ? Math.max(1.0, result) : 20.0;
     }

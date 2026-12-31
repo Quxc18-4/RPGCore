@@ -1,4 +1,4 @@
-package vn.minecraft.rPGCore.managers;
+package vn.minecraft.rPGCore.compat;
 
 import com.comphenix.protocol.PacketType;
 import com.comphenix.protocol.ProtocolLibrary;

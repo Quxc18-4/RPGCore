@@ -13,6 +13,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.AbstractHitCounterSkill;
 
@@ -154,7 +155,9 @@ public class WarriorAuraSkill extends AbstractHitCounterSkill {
                             CombatManager.applySkillDamage(player, target, auraDmg);
                             player.removeMetadata("Ghost_L_Blocker", plugin);
 
-                            if (isEmpowered) target.setVelocity(new Vector(0, 0.5, 0));
+                            if (isEmpowered) {
+                                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 0.5, 0)));
+                            }
 
                             new BukkitRunnable() {
                                 @Override public void run() { target.removeMetadata("Aura_Hit_" + player.getUniqueId(), plugin); }

@@ -15,6 +15,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.ISkill;
 
@@ -285,7 +286,7 @@ public class BloodPrisonSkill implements ISkill {
                                 if (!outVertical) {
                                     pullBack.setY(Math.min(target.getVelocity().getY(), 0.05));
                                 }
-                                target.setVelocity(pullBack);
+                                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, pullBack));
                             }
                         }
                     }

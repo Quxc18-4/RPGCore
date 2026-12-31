@@ -11,6 +11,7 @@ import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.mage.fusion.IFusion;
 
@@ -117,7 +118,7 @@ public class CycloneFusion implements IFusion {
                         LivingEntity target = (LivingEntity) entity;
 
                         Vector dragForce = velocity.clone().multiply(0.85).setY(velocity.getY() + 0.15);
-                        target.setVelocity(dragForce);
+                        target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, dragForce));
 
                         if (ticks % 5 == 0) {
                             target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ILLUSIONER_MIRROR_MOVE, 0.5f, 2.0f);

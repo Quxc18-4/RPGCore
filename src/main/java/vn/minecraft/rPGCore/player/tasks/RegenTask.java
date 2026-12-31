@@ -6,7 +6,6 @@ import org.bukkit.scheduler.BukkitRunnable;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.listeners.FoodListener;
 import vn.minecraft.rPGCore.managers.CombatManager;
-import vn.minecraft.rPGCore.managers.FoodBuffManager;
 import vn.minecraft.rPGCore.player.PlayerManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.summoner.pets.SummonPetManager;
@@ -244,17 +243,7 @@ public class RegenTask extends BukkitRunnable {
             }
 
             // ==========================================
-            // 6. FOOD BUFF
-            // ==========================================
-            double foodRegenBonus = RPGCore.getInstance().getFoodBuffManager().getBonus(uuid, FoodBuffManager.StatType.REGEN);
-            if (foodRegenBonus != 0) {
-                double multiplier = 1.0 + (foodRegenBonus / 100.0);
-                hpRegen *= multiplier;
-                resourceRegen *= multiplier;
-            }
-
-            // ==========================================
-            // 6.5. CƠ CHẾ ĐỘC QUYỀN CỦA NỘ KHÍ (RAGE)
+            // 6. CƠ CHẾ ĐỘC QUYỀN CỦA NỘ KHÍ (RAGE)
             // ==========================================
             if (rpgPlayer.getCurrentClass() != null && rpgPlayer.getCurrentClass().getResourceType() == vn.minecraft.rPGCore.classes.ResourceType.RAGE) {
                 resourceRegen = 0.0;

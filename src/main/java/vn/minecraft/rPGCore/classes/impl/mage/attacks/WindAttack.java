@@ -15,6 +15,7 @@ import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.DurabilityManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.HashSet;
@@ -92,7 +93,9 @@ public class WindAttack implements IMageBasicAttack {
 
                         Vector push = currentLoc.getDirection().normalize().multiply(1.2).setY(0.4);
                         org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                            if (target.isValid()) target.setVelocity(push);
+                            if (target.isValid()) {
+                                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, push));
+                            }
                         }, 1L);
 
                         if (random.nextDouble() <= 0.10 && !player.hasMetadata("Wind_Tornado_CD")) {
@@ -148,10 +151,11 @@ public class WindAttack implements IMageBasicAttack {
                 }
 
                 for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 3.5, 3.5, 3.5)) {
-                    if (ent instanceof LivingEntity && CombatManager.canTarget(shooter, ent)) {
+                    if (ent instanceof LivingEntity target && CombatManager.canTarget(shooter, ent)) {
                         Vector pull = center.toVector().subtract(ent.getLocation().toVector());
                         if (pull.lengthSquared() > 0.0001) {
-                            ent.setVelocity(ent.getVelocity().add(pull.normalize().multiply(0.12)));
+                            Vector pullVec = pull.normalize().multiply(0.12);
+                            target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, pullVec)));
                         }
                     }
                 }

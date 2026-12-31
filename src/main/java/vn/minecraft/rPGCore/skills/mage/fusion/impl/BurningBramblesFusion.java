@@ -100,7 +100,11 @@ public class BurningBramblesFusion implements IFusion {
                         if (touchedVine != null) {
                             // GIAI ĐOẠN 1: LÀM CHẬM 2 GIÂY ĐẦU (tick 0 -> 39)
                             if (ticks < 40) {
-                                StatusEffectManager.applySlow(target, 10, 0.60, 3);
+                                StatusEffectManager.applySlow(
+                                        target,
+                                        StatusEffectManager.EffectSource.debuff("mage_burning_brambles", 1, caster),
+                                        10, 0.60, 3
+                                );
                             }
                             // GIAI ĐOẠN 2: BÙNG CHÁY (TỪ GIÂY THỨ 2 TRỞ ĐI)
                             else {

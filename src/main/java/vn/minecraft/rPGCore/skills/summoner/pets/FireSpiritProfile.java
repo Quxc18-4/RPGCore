@@ -16,6 +16,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 
 public class FireSpiritProfile implements IPetProfile {
 
@@ -110,7 +111,7 @@ public class FireSpiritProfile implements IPetProfile {
                         if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
                         if (CombatManager.canTarget(owner, hitTarget)) {
                             SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.50, true);
-                            hitTarget.setFireTicks(60); // Gây cháy 3 giây
+                            StatusEffectManager.applyBurn(hitTarget, 60);
                         }
                     }
                 }
@@ -190,7 +191,7 @@ public class FireSpiritProfile implements IPetProfile {
                     if (!(e instanceof LivingEntity hitTarget) || hitTarget.isDead() || !hitTarget.isValid()) continue;
                     if (CombatManager.canTarget(owner, hitTarget)) {
                         SummonPetManager.dealPetSkillDamage(owner, pet, hitTarget, 0.33, true);
-                        hitTarget.setFireTicks(60); // Cháy 3s
+                        StatusEffectManager.applyBurn(hitTarget, 60);
                         world.spawnParticle(Particle.LAVA, current, 10, 0.2, 0.2, 0.2, 0.1);
                         world.playSound(current, Sound.ITEM_FIRECHARGE_USE, 0.8f, 1.2f);
                         this.cancel();

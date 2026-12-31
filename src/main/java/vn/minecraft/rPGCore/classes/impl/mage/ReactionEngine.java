@@ -100,7 +100,11 @@ public class ReactionEngine {
                 for (org.bukkit.entity.Entity ent : target.getWorld().getNearbyEntities(target.getLocation(), 4.0, 4.0, 4.0)) {
                     if (ent instanceof LivingEntity && CombatManager.canTarget(caster, ent)) {
                         // Trói chân hoàn toàn đám đông trong 2 giây
-                        StatusEffectManager.applySlow((LivingEntity) ent, 40, 1.0, 10);
+                        StatusEffectManager.applySlow(
+                                (LivingEntity) ent,
+                                StatusEffectManager.EffectSource.debuff("mage_reaction_overload", 1, caster),
+                                40, 1.0, 10
+                        );
                         ent.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, ent.getLocation().add(0, 1, 0), 15, 0.3, 0.3, 0.3, 0.1);
                     }
                 }
@@ -109,7 +113,7 @@ public class ReactionEngine {
             else if (isReaction(existingElement, incomingElement, MageElement.FIRE, MageElement.NATURE)) {
                 result.damageMultiplier = 1.0;
                 result.reactionName = "§6§lTHIÊU RỤI";
-                target.setFireTicks(140); // Vanilla xử lý 7 giây -> PlayerListener của bạn sẽ kéo 75 DMG chuẩn mỗi giây
+                StatusEffectManager.applyBurn(target, 140); // Vanilla xử lý 7 giây -> PlayerListener của bạn sẽ kéo 75 DMG chuẩn mỗi giây
                 target.getWorld().spawnParticle(Particle.FLAME, target.getLocation().add(0, 1, 0), 30, 0.5, 0.5, 0.5, 0.1);
             }
             // Lửa + Tối = Hắc Hỏa (% Máu mất trong 4s)
@@ -127,7 +131,11 @@ public class ReactionEngine {
                 for (org.bukkit.entity.Entity ent : target.getWorld().getNearbyEntities(target.getLocation(), 4.0, 4.0, 4.0)) {
                     if (ent instanceof LivingEntity && CombatManager.canTarget(caster, ent)) {
                         // Trói chân tuyệt đối 3 giây (60 ticks)
-                        StatusEffectManager.applySlow((LivingEntity) ent, 60, 1.0, 10);
+                        StatusEffectManager.applySlow(
+                                (LivingEntity) ent,
+                                StatusEffectManager.EffectSource.debuff("mage_reaction_bloom", 1, caster),
+                                60, 1.0, 10
+                        );
                         ent.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, ent.getLocation().add(0, 1, 0), 10, 0.5, 0.5, 0.5, 0);
                     }
                 }

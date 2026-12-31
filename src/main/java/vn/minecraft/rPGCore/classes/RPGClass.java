@@ -6,6 +6,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import vn.minecraft.rPGCore.RPGCore;
+import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.List;
@@ -93,19 +94,8 @@ public abstract class RPGClass {
 
     public double onMeleeHit(Player attacker, RPGPlayer rpgAttacker, LivingEntity target, double rawDamage) {
         double multiplier = Double.isFinite(rawDamage) ? rawDamage : 1.0;
-        if (attacker == null || target == null) {
-            return Math.max(0.1, multiplier);
-        }
-
-        // Chạy qua tất cả các Buff của Server đang cắm ở CombatManager
-        for (vn.minecraft.rPGCore.managers.CombatManager.ICombatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.combatModifiers) {
-            if (mod == null) continue;
-            double modVal = mod.getOutgoingDamageModifier(attacker, target);
-            if (Double.isFinite(modVal)) {
-                multiplier += modVal;
-            }
-        }
-
+        // getOutgoingDamageModifier() (WEAKNESS/STRENGTH) đã chạy tập trung 1 lần tại
+        // CombatManager.calculateDamage() kèm kẹp [-0.80, +0.80] để tránh nhân đôi.
         return Math.max(0.1, multiplier);
     }
 
@@ -141,6 +131,17 @@ public abstract class RPGClass {
                 damage = Math.max(damage, mobBaseDmg);
             }
 
+            // Áp dụng STRENGTH / WEAKNESS của Mob/Boss (PvP đã áp dụng trong CombatManager)
+            double mobOutgoingMod = 0.0;
+            for (CombatManager.ICombatModifier mod : CombatManager.combatModifiers) {
+                if (mod == null) continue;
+                double modVal = mod.getOutgoingDamageModifier(attacker, victim);
+                if (Double.isFinite(modVal)) {
+                    mobOutgoingMod += modVal;
+                }
+            }
+            damage *= (1.0 + CombatManager.clampOutgoingModifier(mobOutgoingMod));
+
             // ==========================================
             // 2. PHÂN LỌC VẬT LÝ / PHÉP THUẬT & TRỪ GIÁP (CHUẨN MOBA)
             // ==========================================
@@ -151,7 +152,7 @@ public abstract class RPGClass {
                     : 0.0;
 
             // Giảm sát thương theo %, giữ mẫu số >= 10.0 tránh chia 0 / đảo dấu nếu bị trừ giáp âm sâu
-            double kConst = vn.minecraft.rPGCore.managers.CombatManager.getPlayerDefenseConstant(victim.getLevel());
+            double kConst = CombatManager.getPlayerDefenseConstant(victim.getLevel());
             double defenseMultiplier = kConst / Math.max(10.0, kConst + playerDefense);
             damage = damage * defenseMultiplier;
 
@@ -159,18 +160,8 @@ public abstract class RPGClass {
             damage = Math.max(1.0, damage);
         }
 
-        // 3. MÀNG LỌC % MIỄN THƯƠNG (Gom tổng + khóa trần 65% chống bất tử)
-        double totalReduction = 0.0;
-        for (vn.minecraft.rPGCore.managers.CombatManager.ICombatModifier mod : vn.minecraft.rPGCore.managers.CombatManager.combatModifiers) {
-            if (mod == null) continue;
-            double modVal = mod.getIncomingDamageReduction(victim, attacker);
-            if (Double.isFinite(modVal)) {
-                totalReduction += modVal;
-            }
-        }
-        // Không chặn cận dưới 0.0 để giữ nguyên debuff tăng sát thương nhận vào (nếu modifier trả số âm)
-        totalReduction = Math.min(0.65, totalReduction);
-        damage *= (1.0 - totalReduction);
+        // 3. MÀNG LỌC % MIỄN THƯƠNG (dùng chung Hard Cap 65% tại CombatManager)
+        damage *= CombatManager.getIncomingDamageMultiplier(victim, attacker);
 
         return Double.isFinite(damage) ? Math.max(0.0, damage) : 0.0;
     }

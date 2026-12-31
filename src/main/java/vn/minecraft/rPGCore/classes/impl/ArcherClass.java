@@ -405,7 +405,7 @@ public class ArcherClass extends RPGClass implements Listener {
                         }
                         case "arrow_fire" -> {
                             dmgMulti *= 1.2;
-                            target.setFireTicks(100);
+                            StatusEffectManager.applyBurn(target, 100);
                         }
                         case "arrow_lightning" -> {
                             dmgMulti *= 1.5;
@@ -439,7 +439,7 @@ public class ArcherClass extends RPGClass implements Listener {
                                 target.getWorld().strikeLightningEffect(target.getLocation());
                             }
                         }
-                        case "FLAME" -> target.setFireTicks(60);
+                        case "FLAME" -> StatusEffectManager.applyBurn(target, 60);
                         case "POISON" -> StatusEffectManager.applyEffect(target, PotionEffectType.POISON, 60, 1);
                         default -> { }
                     }
@@ -566,7 +566,7 @@ public class ArcherClass extends RPGClass implements Listener {
                     hitLoc.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, hitLoc, 1);
                     hitLoc.getWorld().playSound(hitLoc, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
                     for (Entity e : hitLoc.getWorld().getNearbyEntities(hitLoc, 4.0, 4.0, 4.0)) {
-                        if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
+                        if (e instanceof LivingEntity target && CombatManager.canTarget(shooter, e)) {
                             Vector knockback = e.getLocation().toVector().subtract(hitLoc.toVector());
                             if (knockback.lengthSquared() < 0.0001) {
                                 knockback = new Vector(Math.random() - 0.5, 0, Math.random() - 0.5);
@@ -574,7 +574,8 @@ public class ArcherClass extends RPGClass implements Listener {
                                     knockback = new Vector(1, 0, 0);
                                 }
                             }
-                            e.setVelocity(knockback.normalize().multiply(1.5).setY(0.5));
+                            Vector push = knockback.normalize().multiply(1.5).setY(0.5);
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, push));
                         }
                     }
                 }
@@ -598,14 +599,14 @@ public class ArcherClass extends RPGClass implements Listener {
 
                                 if (shooter.isOnline()) {
                                     for (Entity e : center.getWorld().getNearbyEntities(center, 6.0, 6.0, 6.0)) {
-                                        if (e instanceof LivingEntity && CombatManager.canTarget(shooter, e)) {
+                                        if (e instanceof LivingEntity target && CombatManager.canTarget(shooter, e)) {
                                             Vector pushVec = e.getLocation().toVector().subtract(center.toVector());
                                             if (pushVec.lengthSquared() < 0.0001) {
                                                 pushVec = new Vector(Math.random() - 0.5, 0, Math.random() - 0.5);
                                                 if (pushVec.lengthSquared() < 0.0001) pushVec = new Vector(1, 0, 0);
                                             }
                                             Vector push = pushVec.normalize().multiply(1.8).setY(0.6);
-                                            e.setVelocity(push);
+                                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, push));
                                         }
                                     }
                                 }

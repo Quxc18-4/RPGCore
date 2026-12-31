@@ -14,6 +14,7 @@ import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.managers.CombatManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 import vn.minecraft.rPGCore.skills.mage.fusion.IFusion;
 
@@ -155,7 +156,7 @@ public class AbyssalRiftFusion implements IFusion {
                             double hitDmg = CombatManager.calculateDamage(caster, rpgPlayer, target, dmgMulti, 0, true, false);
                             CombatManager.applySkillDamage(caster, target, hitDmg);
 
-                            target.setVelocity(new Vector(0, 0.4, 0));
+                            target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 0.4, 0)));
                         }
                     }
                 }
@@ -226,8 +227,11 @@ public class AbyssalRiftFusion implements IFusion {
                                     debuffedTargets.add(tid);
 
                                     // Áp dụng Khống chế từ RPGCore
-                                    vn.minecraft.rPGCore.managers.StatusEffectManager.applySlow(target, 20, 0.20, 0);
-
+                                    vn.minecraft.rPGCore.managers.StatusEffectManager.applySlow(
+                                            target,
+                                            vn.minecraft.rPGCore.managers.StatusEffectManager.EffectSource.debuff("mage_abyssal_rift", 1, caster),
+                                            20, 0.20, 0
+                                    );
                                     // Đóng dấu Metadata cho MageClass
                                     target.setMetadata("Abyss_Weakness_Debuff", new FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis() + 1000));
 

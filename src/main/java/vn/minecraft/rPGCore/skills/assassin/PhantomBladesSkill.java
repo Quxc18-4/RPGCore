@@ -244,7 +244,11 @@ public class PhantomBladesSkill implements ISkill {
 
                         if (level >= 10) {
                             // Giảm 20% tốc độ di chuyển trong 3 giây (Amp 1 cho quái)
-                            vn.minecraft.rPGCore.managers.StatusEffectManager.applySlow(target, 60, 0.20, 1);
+                            vn.minecraft.rPGCore.managers.StatusEffectManager.applySlow(
+                                    target,
+                                    vn.minecraft.rPGCore.managers.StatusEffectManager.EffectSource.debuff(getId(), level, player),
+                                    60, 0.20, 1
+                            );
                         }
                     }
                 }

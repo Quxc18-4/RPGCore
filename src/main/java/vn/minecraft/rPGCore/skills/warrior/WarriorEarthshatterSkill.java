@@ -197,11 +197,12 @@ public class WarriorEarthshatterSkill implements ISkill {
                 CombatManager.applySkillDamage(player, target, dmg);
                 player.removeMetadata("Ghost_L_Blocker", RPGCore.getInstance());
 
-                if (isEmpowered) {
-                    // HIỆU ỨNG KHỐNG CHẾ
-                    target.setVelocity(new Vector(0, 0.8, 0)); // Hất tung
-                    StatusEffectManager.applySlow(target, 30, 1.0, 10); // Choáng 1.5s (Trói 100%)
-                }
+                target.setVelocity(StatusEffectManager.calculateResistedVelocity(target, new Vector(0, 0.8, 0))); // Hất tung
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff(getId(), level, player),
+                        30, 1.0, 10
+                ); // Choáng 1.5s (Trói 100%)
             }
         }
     }

@@ -93,7 +93,11 @@ public class FocusNature implements IFocusAttack {
         for (LivingEntity target : allTargets) {
             if (count < 10) {
                 // Root: Giảm 100% tốc chạy. Potion Amplifer 10 (Slowness 11) cho quái.
-                StatusEffectManager.applySlow(target, 40, 1.0, 10);
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff("mage_focus_nature_root", 1, player),
+                        40, 1.0, 10
+                );
 
                 ReactionEngine.ReactionResult reaction = ReactionEngine.processHit(player, target, MageElement.NATURE);
                 double finalDmgMulti = dmgPerTarget * reaction.damageMultiplier;
@@ -106,7 +110,11 @@ public class FocusNature implements IFocusAttack {
                 if (reaction.isReacted) ReactionEngine.triggerReactionImmunity(target);
             } else {
                 // Slow thường: Giảm 30% tốc chạy. Potion Amplifer 1 (Slowness 2) cho quái.
-                StatusEffectManager.applySlow(target, 40, 0.3, 1);
+                StatusEffectManager.applySlow(
+                        target,
+                        StatusEffectManager.EffectSource.debuff("mage_focus_nature_slow", 1, player),
+                        40, 0.3, 1
+                );
             }
             count++;
         }

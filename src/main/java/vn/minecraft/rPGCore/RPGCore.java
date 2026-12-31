@@ -17,8 +17,8 @@ import vn.minecraft.rPGCore.auctionhouse.listeners.AuctionGUIListener;
 import vn.minecraft.rPGCore.auctionhouse.managers.AuctionManager;
 import vn.minecraft.rPGCore.auctionhouse.tasks.AuctionTaxTask;
 import vn.minecraft.rPGCore.classes.ClassManager;
-import vn.minecraft.rPGCore.classes.RPGClass;
 import vn.minecraft.rPGCore.commands.*;
+import vn.minecraft.rPGCore.compat.CombatPacketHook;
 import vn.minecraft.rPGCore.cooking.CookingEngine;
 import vn.minecraft.rPGCore.database.MongoManager;
 import vn.minecraft.rPGCore.jobs.core.JobLeaderboard;
@@ -46,10 +46,6 @@ import vn.minecraft.rPGCore.playercommunication.managers.TradeManager;
 import vn.minecraft.rPGCore.skills.SkillManager;
 import vn.minecraft.rPGCore.skills.bard.BardCoreGUI;
 import vn.minecraft.rPGCore.ui.*;
-
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.Set;
 
 public final class RPGCore extends JavaPlugin {
 

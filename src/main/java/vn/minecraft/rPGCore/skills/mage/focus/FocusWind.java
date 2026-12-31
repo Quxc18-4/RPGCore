@@ -15,6 +15,7 @@ import vn.minecraft.rPGCore.classes.impl.mage.MageElement;
 import vn.minecraft.rPGCore.classes.impl.mage.ReactionEngine;
 import vn.minecraft.rPGCore.managers.CombatManager;
 import vn.minecraft.rPGCore.managers.DurabilityManager;
+import vn.minecraft.rPGCore.managers.StatusEffectManager;
 import vn.minecraft.rPGCore.player.RPGPlayer;
 
 import java.util.ArrayList;
@@ -112,11 +113,12 @@ public class FocusWind implements IFocusAttack {
                 List<LivingEntity> allTargets = new ArrayList<>();
 
                 for (org.bukkit.entity.Entity ent : center.getWorld().getNearbyEntities(center, 4.0, 4.0, 4.0)) {
-                    if (ent instanceof LivingEntity && CombatManager.canTarget(shooter, ent)) {
+                    if (ent instanceof LivingEntity target && CombatManager.canTarget(shooter, ent)) {
                         allTargets.add((LivingEntity) ent);
                         Vector pull = center.toVector().subtract(ent.getLocation().toVector());
                         if (pull.lengthSquared() > 0.0001 && allTargets.size() <= 10) {
-                            ent.setVelocity(ent.getVelocity().add(pull.normalize().multiply(0.15)));
+                            Vector pullVec = pull.normalize().multiply(0.15);
+                            target.setVelocity(target.getVelocity().add(StatusEffectManager.calculateResistedVelocity(target, pullVec)));
                         }
                     }
                 }
@@ -127,8 +129,9 @@ public class FocusWind implements IFocusAttack {
                         center.getWorld().playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 1.0f);
                         center.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, center, 1);
                         for (LivingEntity ent : allTargets) {
-                            Vector push = ent.getLocation().toVector().subtract(center.toVector()).normalize().multiply(1.5).setY(0.5);
-                            ent.setVelocity(push);
+                            Vector diff = ent.getLocation().toVector().subtract(center.toVector());
+                            Vector push = (diff.lengthSquared() > 1e-4 ? diff.normalize().multiply(1.5) : new Vector(0, 0, 0)).setY(0.5);
+                            ent.setVelocity(StatusEffectManager.calculateResistedVelocity(ent, push));
                         }
                         this.cancel();
                         return;

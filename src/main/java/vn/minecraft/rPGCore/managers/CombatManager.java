@@ -41,6 +41,10 @@ public class CombatManager {
         NO_THORNS       // Không kích hoạt phản sát thương (chống vòng lặp ping-pong)
     }
 
+    public static final double MIN_OUTGOING_MOD = -0.80;
+    public static final double MAX_OUTGOING_MOD = 0.80;
+    public static final double MAX_INCOMING_REDUCTION = 0.65;
+
     public record DamageContext(LivingEntity attacker, EnumSet<DamageFlag> flags) {
         public DamageContext {
             flags = (flags == null) ? EnumSet.noneOf(DamageFlag.class) : EnumSet.copyOf(flags);
@@ -423,7 +427,12 @@ public class CombatManager {
             double modVal = modifier.getOutgoingDamageModifier(attacker, target);
             if (Double.isFinite(modVal)) totalOutgoingMod += modVal;
         }
-        safeDmgMulti *= Math.max(0.10, 1.0 + totalOutgoingMod);
+        safeDmgMulti *= (1.0 + clampOutgoingModifier(totalOutgoingMod));
+
+        // Hook RESISTANCE & giảm ST nhận vào cho Mob/Boss (Player đã xử lý ở RPGClass.onTakeDamage)
+        if (!(target instanceof Player)) {
+            safeDmgMulti *= getIncomingDamageMultiplier(target, attacker);
+        }
 
         // TÍNH SÁT THƯƠNG CUỐI CÙNG (Cộng lại phần True Damage đã bóc ra lúc nãy)
         double rawFinal = (reducedDamage + trueDamagePortion) * safeDmgMulti;
@@ -467,9 +476,9 @@ public class CombatManager {
     }
 
     // Overload tương thích ngược: tự động lấy DamageContext đang active (nếu có)
-    public static double calculateDamageTaken(Player victim, RPGPlayer rpgVictim, LivingEntity attacker, double incomingDamage) {
-        return calculateDamageTaken(victim, rpgVictim, incomingDamage, getCurrentDamageContext(victim, attacker));
-    }
+//    public static double calculateDamageTaken(Player victim, RPGPlayer rpgVictim, LivingEntity attacker, double incomingDamage) {
+//        return calculateDamageTaken(victim, rpgVictim, incomingDamage, getCurrentDamageContext(victim, attacker));
+//    }
 
     public static double calculateDamageTaken(Player victim, RPGPlayer rpgVictim, double incomingDamage, DamageContext ctx) {
         if (victim == null || rpgVictim == null) {
@@ -814,9 +823,9 @@ public class CombatManager {
      * Cửa gây sát thương riêng cho đòn đánh/kỹ năng của thú triệu hồi:
      * không gọi applyLifeSteal vật lý cứng của chủ, mà định tuyến vào Pet_Lifesteal_Pool -> tràn sang Lifesteal_Pool chủ.
      */
-    public static void applyPetSkillDamage(Player owner, LivingEntity pet, LivingEntity target, double finalDamage) {
-        applyPetSkillDamage(owner, pet, target, finalDamage, true, true);
-    }
+//    public static void applyPetSkillDamage(Player owner, LivingEntity pet, LivingEntity target, double finalDamage) {
+//        applyPetSkillDamage(owner, pet, target, finalDamage, true, true);
+//    }
 
     public static void applyPetSkillDamage(Player owner, LivingEntity pet, LivingEntity target,
                                            double finalDamage, boolean applySkillPenalty, boolean triggerLifeSteal) {
@@ -976,7 +985,12 @@ public class CombatManager {
             double modVal = modifier.getOutgoingDamageModifier(livingPet, target);
             if (Double.isFinite(modVal)) petOutgoingMod += modVal;
         }
-        rpgMultiplier *= Math.max(0.10, 1.0 + petOutgoingMod);
+        rpgMultiplier *= (1.0 + clampOutgoingModifier(petOutgoingMod));
+
+        // Hook RESISTANCE & giảm ST nhận vào cho Mob/Boss khi bị thú đánh
+        if (!(target instanceof Player)) {
+            rpgMultiplier *= getIncomingDamageMultiplier(target, livingPet);
+        }
 
         double rawDamage = finalBasePetDamage * skillMultiplier * rpgMultiplier * swarmPenalty;
 
@@ -1053,7 +1067,7 @@ public class CombatManager {
         // Hút máu & HealOnHit đã tách sang applyPetLifeSteal() / applyPetSkillDamage() để dùng Pet_Lifesteal_Pool.
         // ==========================================
         if (resonanceBurnChance > 0 && (Math.random() * 100) <= resonanceBurnChance) {
-            target.setFireTicks(60); // Đốt 3s
+            StatusEffectManager.applyBurn(target, 60); // Đốt 3s
         }
         if (resonanceSlowChance > 0 && (Math.random() * 100) <= resonanceSlowChance) {
             StatusEffectManager.applySlow(
@@ -1248,5 +1262,35 @@ public class CombatManager {
         if (modifier != null && !statModifiers.contains(modifier)) {
             statModifiers.add(modifier);
         }
+    }
+
+    /** Kẹp tổng hệ số sát thương gây ra về [-0.80, +0.80] (nhân thực tế [0.20, 1.80]). */
+    public static double clampOutgoingModifier(double totalOutgoingMod) {
+        if (!Double.isFinite(totalOutgoingMod)) return 0.0;
+        return Math.max(MIN_OUTGOING_MOD, Math.min(MAX_OUTGOING_MOD, totalOutgoingMod));
+    }
+
+    /**
+     * Tính hệ số nhân sát thương nhận vào từ mọi ICombatModifier (gồm RESISTANCE).
+     * Không chặn cận dưới 0.0 để giữ debuff tăng ST nhận vào; khóa trần giảm ST 65%.
+     */
+    public static double getIncomingDamageMultiplier(LivingEntity victim, LivingEntity attacker) {
+        if (victim == null) return 1.0;
+        double totalReduction = 0.0;
+        for (ICombatModifier modifier : combatModifiers) {
+            if (modifier == null) continue;
+            double modVal = modifier.getIncomingDamageReduction(victim, attacker);
+            if (Double.isFinite(modVal)) {
+                totalReduction += modVal;
+            }
+        }
+        totalReduction = Math.min(MAX_INCOMING_REDUCTION, totalReduction);
+        return Math.max(0.0, 1.0 - totalReduction);
+    }
+
+    public static boolean hasActiveDamageContext(Player victim) {
+        if (victim == null) return false;
+        Deque<DamageContext> stack = activeDamageContexts.get(victim.getUniqueId());
+        return stack != null && !stack.isEmpty();
     }
 }
