@@ -175,8 +175,11 @@ public final class MovementEffectHandler {
             if (slows.isEmpty()) ACTIVE_SLOWS.remove(uuid);
             if (totalSlow > 0.0) {
                 totalSlow = Math.min(MAX_TOTAL_SLOW_PCT, totalSlow);
-                stats.put(StatusEffectManager.STAT_MOVE_SPEED,
-                        stats.getOrDefault(StatusEffectManager.STAT_MOVE_SPEED, 0.0) - totalSlow);
+                double currentBonus = stats.getOrDefault(StatusEffectManager.STAT_MOVE_SPEED, 0.0);
+                if (!Double.isFinite(currentBonus)) currentBonus = 0.0;
+                double totalSpeedFactor = Math.max(0.0, 1.0 + (currentBonus / 100.0));
+                double slowedBonus = (totalSpeedFactor * (1.0 - (totalSlow / 100.0)) - 1.0) * 100.0;
+                stats.put(StatusEffectManager.STAT_MOVE_SPEED, slowedBonus);
             }
         }
     }
