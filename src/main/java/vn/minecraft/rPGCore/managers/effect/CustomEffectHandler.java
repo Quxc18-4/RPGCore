@@ -12,16 +12,18 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.metadata.MetadataValue;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import vn.minecraft.rPGCore.RPGCore;
@@ -43,12 +45,58 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class CustomEffectHandler implements Listener {
 
     // ==========================================
-    // THAM SỐ CÂN BẰNG ĐỢT 1, 2 & 3 (DỄ CHỈNH KHI TEST)
+    // KEYS & METADATA CONTRACTS
     // ==========================================
     public static final String SPEED_SOURCE_KEY = "effect_speed";
     private static final String OOZING_SLOW_KEY = "effect:oozing";
     private static final String WEAVING_SLOW_KEY = "effect:weaving";
 
+    private static final String META_ABSORPTION_SHIELD = "RPG_Absorption_Shield";
+    private static final String META_DEATH_SAVE_IFRAME = "RPG_Death_Save_IFrame";
+    private static final String META_IS_BOSS = "isBoss";
+    private static final String META_SUMMONER_PET = "Summoner_Pet";
+
+    // ==========================================
+    // THAM SỐ CÂN BẰNG ĐỢT 1, 2 & 3 (DỄ CHỈNH KHI TEST / LÀM ALCHEMIST)
+    // ==========================================
+    // Đợt 1: WEAKNESS / INFESTED / OOZING / WEAVING / WIND_CHARGED
+    private static final double WEAKNESS_PER_TIER = 0.10;
+    private static final double WEAKNESS_CAP = 0.80;
+
+    private static final double OOZING_ARMOR_PER_TIER = 0.10;
+    private static final double OOZING_ARMOR_CAP = 0.50;
+    private static final double OOZING_SLOW_BASE = 0.10;
+    private static final double OOZING_SLOW_PER_AMP = 0.05;
+    private static final double OOZING_SLOW_CAP = 0.35;
+    private static final int OOZING_SLOW_MOB_AMP_CAP = 1;
+
+    private static final double WEAVING_DODGE_PER_TIER = 10.0;
+    private static final double WEAVING_DODGE_CAP = 50.0;
+    private static final double WEAVING_SLOW_BASE = 0.20;
+    private static final double WEAVING_SLOW_PER_AMP = 0.05;
+    private static final double WEAVING_SLOW_CAP = 0.45;
+    private static final int WEAVING_SLOW_MOB_AMP_CAP = 2;
+
+    private static final double INFESTED_DOT_MIN = 5.0;
+    private static final double INFESTED_DOT_CAP_PER_TIER = 80.0;
+    private static final double INFESTED_DOT_PCT_BASE = 0.01;
+    private static final double INFESTED_DOT_PCT_PER_AMP = 0.005;
+
+    private static final double INFESTED_EXPLODE_MIN = 20.0;
+    private static final double INFESTED_EXPLODE_CAP_PER_TIER = 180.0;
+    private static final double INFESTED_EXPLODE_PCT_BASE = 0.04;
+    private static final double INFESTED_EXPLODE_PCT_PER_AMP = 0.02;
+    private static final double INFESTED_EXPLODE_RADIUS_XZ = 3.5;
+    private static final double INFESTED_EXPLODE_RADIUS_Y = 2.5;
+
+    private static final double WIND_STRENGTH_BASE = 0.35;
+    private static final double WIND_STRENGTH_PER_AMP = 0.10;
+    private static final double WIND_STRENGTH_CAP = 0.85;
+    private static final double WIND_RADIUS_XZ = 4.0;
+    private static final double WIND_RADIUS_Y = 2.5;
+    private static final double WIND_PUSH_Y = 0.18;
+
+    // Đợt 2: RESISTANCE / STRENGTH / SPEED / REGENERATION / POISON / WITHER
     private static final double RESISTANCE_PER_TIER = 0.05;
     private static final double RESISTANCE_CAP = 0.50;
 
@@ -94,7 +142,7 @@ public final class CustomEffectHandler implements Listener {
     private static final double HASTE_MINING_PER_TIER = 0.20;
     private static final double HASTE_MINING_CAP = 1.00;
 
-    private static double fatigueAtkSpdPerTier = 10.0;
+    private static volatile double fatigueAtkSpdPerTier = 10.0; // Nạp từ config trong init()
     private static final double FATIGUE_ATK_SPD_CAP = 50.0;
     private static final double FATIGUE_MINING_PER_TIER = 0.20;
     private static final double FATIGUE_MINING_CAP = 0.75;
@@ -156,7 +204,7 @@ public final class CustomEffectHandler implements Listener {
     private static NamespacedKey keyUnluckAttr;
 
     // ==========================================
-    // TRẠNG THÁI NỘI BỘ
+    // TRẠNG THÁI NỘI BỘ & MODIFIERS
     // ==========================================
     public static final class ActiveCustomEffect {
         public final CustomEffectType type;
@@ -191,10 +239,11 @@ public final class CustomEffectHandler implements Listener {
     }
 
     private static final Map<UUID, Map<CustomEffectType, ActiveCustomEffect>> ACTIVE_CUSTOM_EFFECTS = new ConcurrentHashMap<>();
+    private static final CustomEffectHandler LISTENER = new CustomEffectHandler();
     private static BukkitTask tickTask;
     private static long tickCounter = 0L;
     private static boolean initialized = false;
-    private static final CustomEffectHandler LISTENER = new CustomEffectHandler();
+    private static volatile Boolean mythicAvailable;
 
     private static final CombatManager.ICombatModifier COMBAT_MODIFIER = new CombatManager.ICombatModifier() {
         @Override
@@ -202,17 +251,18 @@ public final class CustomEffectHandler implements Listener {
             if (attacker == null) return 0.0;
             UUID id = attacker.getUniqueId();
             double mod = 0.0;
+
             ActiveCustomEffect weak = getActiveEffect(id, CustomEffectType.WEAKNESS);
             if (weak != null) {
-                mod -= Math.min(0.80, 0.10 * weak.tier());
+                mod -= scaledTier(weak.tier(), WEAKNESS_PER_TIER, WEAKNESS_CAP);
             }
             ActiveCustomEffect str = getActiveEffect(id, CustomEffectType.STRENGTH);
             if (str != null) {
-                mod += Math.min(STRENGTH_CAP, STRENGTH_PER_TIER * str.tier());
+                mod += scaledTier(str.tier(), STRENGTH_PER_TIER, STRENGTH_CAP);
             }
             ActiveCustomEffect blind = getActiveEffect(id, CustomEffectType.BLINDNESS);
             if (blind != null) {
-                mod -= Math.min(BLIND_DMG_CAP, BLIND_DMG_BASE + (BLIND_DMG_PER_AMP * blind.amplifier));
+                mod -= scaledAmp(blind.amplifier, BLIND_DMG_BASE, BLIND_DMG_PER_AMP, BLIND_DMG_CAP);
             }
             return mod;
         }
@@ -221,8 +271,7 @@ public final class CustomEffectHandler implements Listener {
         public double getIncomingDamageReduction(LivingEntity victim, LivingEntity attacker) {
             if (victim == null) return 0.0;
             ActiveCustomEffect res = getActiveEffect(victim.getUniqueId(), CustomEffectType.RESISTANCE);
-            if (res == null) return 0.0;
-            return Math.min(RESISTANCE_CAP, RESISTANCE_PER_TIER * res.tier());
+            return (res != null) ? scaledTier(res.tier(), RESISTANCE_PER_TIER, RESISTANCE_CAP) : 0.0;
         }
 
         @Override
@@ -230,8 +279,7 @@ public final class CustomEffectHandler implements Listener {
             // Player đã được giảm trực tiếp qua STAT_MODIFIER (tránh trừ kép ở PvP/Pet)
             if (target == null || target instanceof Player) return 0.0;
             ActiveCustomEffect oozing = getActiveEffect(target.getUniqueId(), CustomEffectType.OOZING);
-            if (oozing == null) return 0.0;
-            return Math.min(0.50, 0.10 * oozing.tier());
+            return (oozing != null) ? getOozingArmorReduction(oozing) : 0.0;
         }
     };
 
@@ -239,91 +287,61 @@ public final class CustomEffectHandler implements Listener {
         if (player == null || stats == null) return;
         UUID id = player.getUniqueId();
 
+        ActiveCustomEffect weaving = getActiveEffect(id, CustomEffectType.WEAVING);
+        ActiveCustomEffect darkness = getActiveEffect(id, CustomEffectType.DARKNESS);
+        ActiveCustomEffect nausea = getActiveEffect(id, CustomEffectType.NAUSEA);
+        ActiveCustomEffect regen = getActiveEffect(id, CustomEffectType.REGENERATION);
+        ActiveCustomEffect oozing = getActiveEffect(id, CustomEffectType.OOZING);
+        ActiveCustomEffect luck = getActiveEffect(id, CustomEffectType.LUCK);
+        ActiveCustomEffect unluck = getActiveEffect(id, CustomEffectType.UNLUCK);
+        ActiveCustomEffect blind = getActiveEffect(id, CustomEffectType.BLINDNESS);
+        ActiveCustomEffect haste = getActiveEffect(id, CustomEffectType.HASTE);
+        ActiveCustomEffect fatigue = getActiveEffect(id, CustomEffectType.MINING_FATIGUE);
+
         // 1. Tỉ lệ né tránh (WEAVING, DARKNESS, NAUSEA)
         double dodgeDelta = 0.0;
-        ActiveCustomEffect weaving = getActiveEffect(id, CustomEffectType.WEAVING);
-        if (weaving != null) {
-            dodgeDelta -= Math.min(50.0, 10.0 * weaving.tier());
-        }
-        ActiveCustomEffect darkness = getActiveEffect(id, CustomEffectType.DARKNESS);
-        if (darkness != null) {
-            dodgeDelta -= Math.min(DARK_DODGE_CAP, DARK_DODGE_PER_TIER * darkness.tier());
-        }
-        ActiveCustomEffect nausea = getActiveEffect(id, CustomEffectType.NAUSEA);
-        if (nausea != null) {
-            dodgeDelta -= Math.min(NAUSEA_DODGE_CAP, NAUSEA_DODGE_PER_TIER * nausea.tier());
-        }
-        if (dodgeDelta != 0.0) {
-            addStatDelta(stats, StatusEffectManager.STAT_DODGE, dodgeDelta);
-        }
+        if (weaving != null) dodgeDelta -= scaledTier(weaving.tier(), WEAVING_DODGE_PER_TIER, WEAVING_DODGE_CAP);
+        if (darkness != null) dodgeDelta -= scaledTier(darkness.tier(), DARK_DODGE_PER_TIER, DARK_DODGE_CAP);
+        if (nausea != null) dodgeDelta -= scaledTier(nausea.tier(), NAUSEA_DODGE_PER_TIER, NAUSEA_DODGE_CAP);
+        if (dodgeDelta != 0.0) addStatDelta(stats, StatusEffectManager.STAT_DODGE, dodgeDelta);
 
         // 2. Tỉ lệ hồi phục (REGENERATION)
-        ActiveCustomEffect regen = getActiveEffect(id, CustomEffectType.REGENERATION);
         if (regen != null) {
-            addStatDelta(stats, "Tỉ lệ hồi phục", REGEN_STAT_PER_TIER * regen.tier());
+            addStatDelta(stats, StatusEffectManager.STAT_REGEN, REGEN_STAT_PER_TIER * regen.tier());
         }
 
         // 3. Giáp (OOZING)
-        ActiveCustomEffect oozing = getActiveEffect(id, CustomEffectType.OOZING);
         if (oozing != null) {
-            double curArmor = stats.getOrDefault("Giáp", 0.0);
+            double curArmor = stats.getOrDefault(StatusEffectManager.STAT_ARMOR, 0.0);
             if (Double.isFinite(curArmor) && curArmor > 0.0) {
-                double reducePct = Math.min(0.50, 0.10 * oozing.tier());
-                stats.put("Giáp", curArmor * (1.0 - reducePct));
+                stats.put(StatusEffectManager.STAT_ARMOR, curArmor * (1.0 - getOozingArmorReduction(oozing)));
             }
         }
 
         // 4. Tỉ lệ chí mạng (LUCK, UNLUCK, BLINDNESS, DARKNESS, NAUSEA)
         double critDelta = 0.0;
-        ActiveCustomEffect luck = getActiveEffect(id, CustomEffectType.LUCK);
-        if (luck != null) {
-            critDelta += Math.min(LUCK_CRIT_CAP, LUCK_CRIT_PER_TIER * luck.tier());
-        }
-        ActiveCustomEffect unluck = getActiveEffect(id, CustomEffectType.UNLUCK);
-        if (unluck != null) {
-            critDelta -= Math.min(UNLUCK_CRIT_CAP, UNLUCK_CRIT_PER_TIER * unluck.tier());
-        }
-        ActiveCustomEffect blind = getActiveEffect(id, CustomEffectType.BLINDNESS);
-        if (blind != null) {
-            critDelta -= Math.min(BLIND_CRIT_CAP, BLIND_CRIT_BASE + (BLIND_CRIT_PER_AMP * blind.amplifier));
-        }
-        if (darkness != null) {
-            critDelta -= Math.min(DARK_CRIT_CAP, DARK_CRIT_PER_TIER * darkness.tier());
-        }
-        if (nausea != null) {
-            critDelta -= Math.min(NAUSEA_CRIT_CAP, NAUSEA_CRIT_PER_TIER * nausea.tier());
-        }
-        if (critDelta != 0.0) {
-            addStatDelta(stats, StatusEffectManager.STAT_CRIT_RATE, critDelta);
-        }
+        if (luck != null) critDelta += scaledTier(luck.tier(), LUCK_CRIT_PER_TIER, LUCK_CRIT_CAP);
+        if (unluck != null) critDelta -= scaledTier(unluck.tier(), UNLUCK_CRIT_PER_TIER, UNLUCK_CRIT_CAP);
+        if (blind != null) critDelta -= scaledAmp(blind.amplifier, BLIND_CRIT_BASE, BLIND_CRIT_PER_AMP, BLIND_CRIT_CAP);
+        if (darkness != null) critDelta -= scaledTier(darkness.tier(), DARK_CRIT_PER_TIER, DARK_CRIT_CAP);
+        if (nausea != null) critDelta -= scaledTier(nausea.tier(), NAUSEA_CRIT_PER_TIER, NAUSEA_CRIT_CAP);
+        if (critDelta != 0.0) addStatDelta(stats, StatusEffectManager.STAT_CRIT_RATE, critDelta);
 
         // 5. Tỉ lệ rớt đồ (LUCK, UNLUCK)
         double treasureDelta = 0.0;
-        if (luck != null) {
-            treasureDelta += Math.min(LUCK_TREASURE_CAP, LUCK_TREASURE_PER_TIER * luck.tier());
-        }
-        if (unluck != null) {
-            treasureDelta -= Math.min(UNLUCK_TREASURE_CAP, UNLUCK_TREASURE_PER_TIER * unluck.tier());
-        }
-        if (treasureDelta != 0.0) {
-            addStatDelta(stats, StatusEffectManager.STAT_TREASURE_HUNTER, treasureDelta);
-        }
+        if (luck != null) treasureDelta += scaledTier(luck.tier(), LUCK_TREASURE_PER_TIER, LUCK_TREASURE_CAP);
+        if (unluck != null) treasureDelta -= scaledTier(unluck.tier(), UNLUCK_TREASURE_PER_TIER, UNLUCK_TREASURE_CAP);
+        if (treasureDelta != 0.0) addStatDelta(stats, StatusEffectManager.STAT_TREASURE_HUNTER, treasureDelta);
 
         // 6. Tốc độ đánh (HASTE, MINING_FATIGUE)
         double atkSpdDelta = 0.0;
-        ActiveCustomEffect haste = getActiveEffect(id, CustomEffectType.HASTE);
-        if (haste != null) {
-            atkSpdDelta += Math.min(HASTE_ATK_SPD_CAP, HASTE_ATK_SPD_PER_TIER * haste.tier());
-        }
-        ActiveCustomEffect fatigue = getActiveEffect(id, CustomEffectType.MINING_FATIGUE);
+        if (haste != null) atkSpdDelta += scaledTier(haste.tier(), HASTE_ATK_SPD_PER_TIER, HASTE_ATK_SPD_CAP);
         if (fatigue != null) {
-            double fatiguePenalty = Math.min(FATIGUE_ATK_SPD_CAP, fatigueAtkSpdPerTier * fatigue.tier());
+            double fatiguePenalty = scaledTier(fatigue.tier(), fatigueAtkSpdPerTier, FATIGUE_ATK_SPD_CAP);
             // [Hook Phase 1]: P074 Phá Mệt Mỏi (Dân Thường) giảm fatiguePenalty tại đây
             atkSpdDelta -= fatiguePenalty;
         }
-        if (atkSpdDelta != 0.0) {
-            addStatDelta(stats, StatusEffectManager.STAT_ATTACK_SPEED, atkSpdDelta);
-        }
+        if (atkSpdDelta != 0.0) addStatDelta(stats, StatusEffectManager.STAT_ATTACK_SPEED, atkSpdDelta);
     };
 
     private CustomEffectHandler() {}
@@ -352,12 +370,7 @@ public final class CustomEffectHandler implements Listener {
             tickTask.cancel();
         }
         tickCounter = 0L;
-        tickTask = new BukkitRunnable() {
-            @Override
-            public void run() {
-                tickAll();
-            }
-        }.runTaskTimer(core, 20L, 20L);
+        tickTask = Bukkit.getScheduler().runTaskTimer(core, CustomEffectHandler::tickAll, 20L, 20L);
     }
 
     public static void shutdown() {
@@ -372,7 +385,11 @@ public final class CustomEffectHandler implements Listener {
         }
         ACTIVE_CUSTOM_EFFECTS.clear();
         StatusEffectPacketHook.shutdown();
-        initialized = false;
+        if (initialized) {
+            HandlerList.unregisterAll(LISTENER);
+            initialized = false;
+        }
+        mythicAvailable = null;
     }
 
     public static boolean shouldKeepVanillaForEntity(CustomEffectType type, LivingEntity target) {
@@ -407,23 +424,19 @@ public final class CustomEffectHandler implements Listener {
         Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(uuid);
         if (map == null || map.isEmpty()) return null;
         ActiveCustomEffect eff = map.get(type);
-        if (eff == null) return null;
-        if (eff.isExpired(System.currentTimeMillis())) {
-            return null;
-        }
-        return eff;
+        return (eff == null || eff.isExpired(System.currentTimeMillis())) ? null : eff;
     }
 
     public static double getHealthBoostFlatBonus(LivingEntity target) {
         if (!(target instanceof Player)) return 0.0;
         ActiveCustomEffect eff = getActiveEffect(target.getUniqueId(), CustomEffectType.HEALTH_BOOST);
-        return (eff != null) ? Math.min(HEALTH_BOOST_FLAT_CAP, HEALTH_BOOST_FLAT_PER_TIER * eff.tier()) : 0.0;
+        return (eff != null) ? scaledTier(eff.tier(), HEALTH_BOOST_FLAT_PER_TIER, HEALTH_BOOST_FLAT_CAP) : 0.0;
     }
 
     public static double getHealthBoostPercentBonus(LivingEntity target) {
         if (!(target instanceof Player)) return 0.0;
         ActiveCustomEffect eff = getActiveEffect(target.getUniqueId(), CustomEffectType.HEALTH_BOOST);
-        return (eff != null) ? Math.min(HEALTH_BOOST_PCT_CAP, HEALTH_BOOST_PCT_PER_TIER * eff.tier()) : 0.0;
+        return (eff != null) ? scaledTier(eff.tier(), HEALTH_BOOST_PCT_PER_TIER, HEALTH_BOOST_PCT_CAP) : 0.0;
     }
 
     public static int countDebuffs(LivingEntity entity) {
@@ -442,7 +455,7 @@ public final class CustomEffectHandler implements Listener {
 
     /**
      * Áp dụng hiệu ứng custom.
-     * @param applyResistance true khi đi từ EntityPotionEffectEvent; false nếu caller đã giảm kháng 1 lần rồi (chống giảm kép).
+     * @param applyResistance true khi đi từ EntityPotionEffectEvent; false nếu caller đã giảm kháng 1 lần (chống giảm kép).
      */
     public static boolean applyCustomEffect(LivingEntity target, CustomEffectType type,
                                             int durationTicks, int amplifier,
@@ -452,20 +465,18 @@ public final class CustomEffectHandler implements Listener {
 
         int safeAmp = Math.max(0, amplifier);
         if (type.isInstant()) {
-            if (type == CustomEffectType.INSTANT_HEALTH) {
-                return applyInstantHealth(target, safeAmp, caster);
-            }
-            if (type == CustomEffectType.INSTANT_DAMAGE) {
-                return applyInstantDamage(target, safeAmp, caster);
-            }
-            return false;
+            return switch (type) {
+                case INSTANT_HEALTH -> applyInstantHealth(target, safeAmp, caster);
+                case INSTANT_DAMAGE -> applyInstantDamage(target, safeAmp, caster);
+                default -> false;
+            };
         }
 
         boolean infinite = (durationTicks == -1);
         if (!infinite && durationTicks <= 0) return false;
 
         if (type == CustomEffectType.POISON || type == CustomEffectType.WITHER) {
-            safeAmp = Math.min(safeAmp, MAX_DOT_AMP);
+            safeAmp = Math.clamp(safeAmp, 0, MAX_DOT_AMP);
         }
 
         int finalTicks = durationTicks;
@@ -499,9 +510,9 @@ public final class CustomEffectHandler implements Listener {
             if (safeAmp == prev.amplifier) {
                 long mergedExpire = (prev.isInfinite() || infinite) ? Long.MAX_VALUE : Math.max(prev.expireAtMs, expireAt);
                 UUID mergedCaster = (casterUuid != null) ? casterUuid : prev.casterUuid;
-                map.put(type, new ActiveCustomEffect(type, safeAmp, mergedExpire, mergedCaster));
-                int mergedTicks = (mergedExpire == Long.MAX_VALUE) ? -1 : (int) Math.min(Integer.MAX_VALUE, ((mergedExpire - now) + 49L) / 50L);
-                applyImmediateSideEffects(target, type, safeAmp, mergedTicks, resolveLiving(mergedCaster));
+                ActiveCustomEffect merged = new ActiveCustomEffect(type, safeAmp, mergedExpire, mergedCaster);
+                map.put(type, merged);
+                applyImmediateSideEffects(target, type, safeAmp, merged.remainingTicks(now), resolveLiving(mergedCaster));
                 return true;
             }
         }
@@ -513,34 +524,41 @@ public final class CustomEffectHandler implements Listener {
 
     public static void removeEffect(LivingEntity target, CustomEffectType type) {
         if (target == null || type == null) return;
-        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
-        if (map != null) {
-            ActiveCustomEffect removed = map.remove(type);
-            if (map.isEmpty()) ACTIVE_CUSTOM_EFFECTS.remove(target.getUniqueId());
-            if (removed != null) {
-                clearSideEffects(target, type);
-            }
+        UUID uuid = target.getUniqueId();
+        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(uuid);
+        if (map == null) return;
+
+        ActiveCustomEffect removed = map.remove(type);
+        if (map.isEmpty()) ACTIVE_CUSTOM_EFFECTS.remove(uuid, map);
+        if (removed != null) {
+            clearSideEffects(target, type);
         }
     }
 
     /** Chỉ thanh tẩy DEBUFF (giữ lại buff). */
     public static int cleanseNegativeEffects(LivingEntity target) {
         if (target == null) return 0;
-        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(target.getUniqueId());
+        UUID uuid = target.getUniqueId();
+        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(uuid);
         if (map == null || map.isEmpty()) return 0;
+
+        long now = System.currentTimeMillis();
         int removedCount = 0;
         for (CustomEffectType type : new ArrayList<>(map.keySet())) {
-            if (!type.isBuff()) {
-                map.remove(type);
+            if (type.isBuff()) continue;
+            ActiveCustomEffect removed = map.remove(type);
+            if (removed != null) {
                 clearSideEffects(target, type);
-                removedCount++;
+                if (!removed.isExpired(now)) {
+                    removedCount++;
+                }
             }
         }
-        if (map.isEmpty()) ACTIVE_CUSTOM_EFFECTS.remove(target.getUniqueId());
+        if (map.isEmpty()) ACTIVE_CUSTOM_EFFECTS.remove(uuid, map);
         return removedCount;
     }
 
-    /** Gọi khi uống sữa (MILK_BUCKET / Cause.MILK), quit, hoặc shutdown: xóa SẠCH cả buff lẫn debuff + transient attr. */
+    /** Gọi khi uống sữa (MILK_BUCKET / Cause.MILK), quit, hoặc shutdown: xóa sạch buff, debuff và transient attr. */
     public static void clearAllOnMilk(LivingEntity target) {
         if (target == null) return;
         Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.remove(target.getUniqueId());
@@ -560,46 +578,67 @@ public final class CustomEffectHandler implements Listener {
         clearAllOnMilk(target);
     }
 
+    public static Map<CustomEffectType, ActiveCustomEffect> getSnapshot(UUID uuid) {
+        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(uuid);
+        if (map == null || map.isEmpty()) return Map.of();
+
+        long now = System.currentTimeMillis();
+        EnumMap<CustomEffectType, ActiveCustomEffect> copy = new EnumMap<>(CustomEffectType.class);
+        for (var entry : map.entrySet()) {
+            if (!entry.getValue().isExpired(now)) {
+                copy.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return copy;
+    }
+
+    public static boolean isBuffType(CustomEffectType type) {
+        return type != null && type.isBuff();
+    }
+
+    public static CustomEffectType fromPotionType(PotionEffectType type) {
+        return CustomEffectType.fromVanilla(type);
+    }
+
+    public static PotionEffectType toPotionType(CustomEffectType type) {
+        return (type == null) ? null : type.getVanillaType();
+    }
+
     // ==========================================
     // LISTENER: CHẶN VANILLA, NỔ INFESTED, DỌN KHI CHẾT
     // ==========================================
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPotionEffect(EntityPotionEffectEvent event) {
         if (!(event.getEntity() instanceof LivingEntity target)) return;
+        if (MovementEffectHandler.isVanillaBypassActive(target.getUniqueId())) return;
 
-        if (MovementEffectHandler.isVanillaBypassActive(target.getUniqueId())) {
-            return;
-        }
+        EntityPotionEffectEvent.Action action = event.getAction();
         if (event.getCause() == EntityPotionEffectEvent.Cause.MILK) {
-            if (event.getAction() == EntityPotionEffectEvent.Action.CLEARED
-                    || event.getAction() == EntityPotionEffectEvent.Action.REMOVED) {
+            if (action == EntityPotionEffectEvent.Action.CLEARED
+                    || action == EntityPotionEffectEvent.Action.REMOVED) {
                 clearAllOnMilk(target);
             }
             return;
         }
 
-        EntityPotionEffectEvent.Action action = event.getAction();
-        if (action != EntityPotionEffectEvent.Action.ADDED && action != EntityPotionEffectEvent.Action.CHANGED) {
+        if (action != EntityPotionEffectEvent.Action.ADDED
+                && action != EntityPotionEffectEvent.Action.CHANGED) {
             return;
         }
 
         PotionEffect newEff = event.getNewEffect();
         if (newEff == null) return;
         CustomEffectType customType = CustomEffectType.fromVanilla(newEff.getType());
-        if (customType == null || shouldKeepVanillaForEntity(customType, target)) {
-            return;
-        }
+        if (customType == null || shouldKeepVanillaForEntity(customType, target)) return;
 
         event.setCancelled(true);
-        LivingEntity caster = resolveEventCaster(target);
-        applyCustomEffect(target, customType, newEff.getDuration(), newEff.getAmplifier(), caster, true);
+        applyCustomEffect(target, customType, newEff.getDuration(), newEff.getAmplifier(), resolveEventCaster(target), true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityDeath(EntityDeathEvent event) {
         LivingEntity dead = event.getEntity();
-        UUID id = dead.getUniqueId();
-        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.remove(id);
+        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.remove(dead.getUniqueId());
 
         if (dead instanceof Player p) {
             if (map != null && !map.isEmpty()) {
@@ -625,24 +664,20 @@ public final class CustomEffectHandler implements Listener {
         long now = System.currentTimeMillis();
         boolean windPulseTick = (tickCounter % 2L == 0L);
 
-        for (Map.Entry<UUID, Map<CustomEffectType, ActiveCustomEffect>> entry : new ArrayList<>(ACTIVE_CUSTOM_EFFECTS.entrySet())) {
+        for (var entry : new ArrayList<>(ACTIVE_CUSTOM_EFFECTS.entrySet())) {
             UUID uuid = entry.getKey();
-            Entity ent = Bukkit.getEntity(uuid);
-            if (!(ent instanceof LivingEntity target) || !target.isValid() || target.isDead()) {
-                ACTIVE_CUSTOM_EFFECTS.remove(uuid);
-                continue;
-            }
-
             Map<CustomEffectType, ActiveCustomEffect> map = entry.getValue();
-            if (map == null || map.isEmpty()) {
-                ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+            Entity ent = Bukkit.getEntity(uuid);
+            if (!(ent instanceof LivingEntity target) || !target.isValid() || target.isDead() || map == null || map.isEmpty()) {
+                ACTIVE_CUSTOM_EFFECTS.remove(uuid, map);
                 continue;
             }
 
             for (ActiveCustomEffect eff : new ArrayList<>(map.values())) {
                 if (eff.isExpired(now)) {
-                    map.remove(eff.type);
-                    clearSideEffects(target, eff.type);
+                    if (map.remove(eff.type, eff)) {
+                        clearSideEffects(target, eff.type);
+                    }
                     continue;
                 }
 
@@ -651,45 +686,42 @@ public final class CustomEffectHandler implements Listener {
                     case POISON -> tickPoison(target, eff);
                     case WITHER -> tickWither(target, eff);
                     case REGENERATION -> {
-                        if (!(target instanceof Player)) {
-                            tickMobRegen(target, eff);
-                        }
+                        if (!(target instanceof Player)) tickMobRegen(target, eff);
                     }
                     case WIND_CHARGED -> {
-                        if (windPulseTick) {
-                            tickWindCharged(target, eff);
-                        }
+                        if (windPulseTick) tickWindCharged(target, eff);
                     }
-                    default -> { /* Các effect còn lại chạy qua hook/stat/attribute */ }
+                    default -> { /* Các hiệu ứng còn lại chạy qua hook/stat/attribute */ }
                 }
 
-                if (!target.isValid() || target.isDead()) break;
+                if (!target.isValid() || target.isDead()) {
+                    ACTIVE_CUSTOM_EFFECTS.remove(uuid, map);
+                    break;
+                }
             }
 
             if (map.isEmpty()) {
-                ACTIVE_CUSTOM_EFFECTS.remove(uuid);
+                ACTIVE_CUSTOM_EFFECTS.remove(uuid, map);
             }
         }
     }
 
     private static void tickInfested(LivingEntity target, ActiveCustomEffect eff) {
-        double maxHp = getMaxHp(target);
-        double dmg = Math.max(5.0, Math.min(80.0 * eff.tier(), maxHp * (0.01 + 0.005 * eff.amplifier)));
+        double dmg = computeInfestedDamage(target, eff, false);
         StatusEffectManager.applyTrueDamage(target, dmg, resolveLiving(eff.casterUuid), false);
     }
 
     private static void triggerInfestedExplosion(LivingEntity dead, ActiveCustomEffect eff) {
         Location center = dead.getLocation();
         if (center.getWorld() == null) return;
-        double maxHp = getMaxHp(dead);
-        double dmg = Math.max(20.0, Math.min(180.0 * eff.tier(), maxHp * (0.04 + 0.02 * eff.amplifier)));
+        double dmg = computeInfestedDamage(dead, eff, true);
         LivingEntity caster = resolveLiving(eff.casterUuid);
         Player filterOwner = resolveOwnerPlayer(caster);
 
         center.getWorld().spawnParticle(Particle.SPORE_BLOSSOM_AIR, center.clone().add(0, 0.8, 0), 20, 1.5, 1.0, 1.5, 0.05);
         center.getWorld().playSound(center, Sound.ENTITY_SILVERFISH_DEATH, 1.0f, 0.7f);
 
-        for (Entity nearby : new ArrayList<>(center.getWorld().getNearbyEntities(center, 3.5, 2.5, 3.5))) {
+        for (Entity nearby : new ArrayList<>(center.getWorld().getNearbyEntities(center, INFESTED_EXPLODE_RADIUS_XZ, INFESTED_EXPLODE_RADIUS_Y, INFESTED_EXPLODE_RADIUS_XZ))) {
             if (!(nearby instanceof LivingEntity victim) || victim.equals(dead) || !victim.isValid() || victim.isDead()) continue;
             if (filterOwner != null && !CombatManager.canTarget(filterOwner, victim)) continue;
             StatusEffectManager.applyTrueDamage(victim, dmg, caster, false);
@@ -697,14 +729,13 @@ public final class CustomEffectHandler implements Listener {
     }
 
     private static void tickPoison(LivingEntity target, ActiveCustomEffect eff) {
-        if (target instanceof Player p && p.hasMetadata("RPG_Death_Save_IFrame")) return;
+        if (target instanceof Player p && p.hasMetadata(META_DEATH_SAVE_IFRAME)) return;
 
         double curHp = target.getHealth();
         double maxAllowed = Math.max(0.0, curHp - 1.0);
         if (maxAllowed <= 0.0) return;
 
-        double rawDmg = computeDotDamage(target, eff, true);
-        double dmg = Math.min(rawDmg, maxAllowed);
+        double dmg = Math.min(computeDotDamage(target, eff, true), maxAllowed);
         if (!Double.isFinite(dmg) || dmg <= 0.0) return;
 
         if (target instanceof Player p) {
@@ -730,88 +761,8 @@ public final class CustomEffectHandler implements Listener {
     private static void tickWither(LivingEntity target, ActiveCustomEffect eff) {
         double dmg = computeDotDamage(target, eff, false);
         if (!Double.isFinite(dmg) || dmg <= 0.0) return;
-        if (target instanceof Player p) {
-            markPlayerCombat(p);
-        }
+        if (target instanceof Player p) markPlayerCombat(p);
         StatusEffectManager.applyTrueDamage(target, dmg, resolveLiving(eff.casterUuid), false);
-    }
-
-    private static boolean applyInstantHealth(LivingEntity target, int amp, LivingEntity caster) {
-        if (isUndead(target)) {
-            double dmg = computeInstantDamage(target, amp);
-            if (!Double.isFinite(dmg) || dmg <= 0.0) return false;
-            StatusEffectManager.applyTrueDamage(target, dmg, caster, false);
-            return true;
-        }
-        if (StatusEffectManager.isHealingBlocked(target)) {
-            if (target instanceof Player p) {
-                p.sendMessage("§c[Vết Thương Sâu] §fBạn không thể hồi máu tức thì lúc này!");
-            }
-            return false;
-        }
-        double maxHp = getMaxHp(target);
-        double curHp = target.getHealth();
-        if (curHp >= maxHp) return false;
-        double heal = computeInstantHeal(maxHp, amp);
-        target.setHealth(Math.min(maxHp, curHp + heal));
-        target.getWorld().spawnParticle(Particle.HEART, target.getLocation().add(0, 1.5, 0), 4, 0.4, 0.3, 0.4, 0.0);
-        return true;
-    }
-
-    private static boolean applyInstantDamage(LivingEntity target, int amp, LivingEntity caster) {
-        if (isUndead(target)) {
-            if (StatusEffectManager.isHealingBlocked(target)) return false;
-            double maxHp = getMaxHp(target);
-            double curHp = target.getHealth();
-            if (curHp >= maxHp) return false;
-            target.setHealth(Math.min(maxHp, curHp + computeInstantHeal(maxHp, amp)));
-            return true;
-        }
-        double dmg = computeInstantDamage(target, amp);
-        if (!Double.isFinite(dmg) || dmg <= 0.0) return false;
-        if (target instanceof Player p) {
-            markPlayerCombat(p);
-        }
-        StatusEffectManager.applyTrueDamage(target, dmg, caster, false);
-        return true;
-    }
-
-    private static double computeInstantHeal(double maxHp, int amp) {
-        int safeAmp = Math.max(0, amp);
-        double flat = INSTANT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, INSTANT_MAX_EXP));
-        double pctRate = Math.min(INSTANT_HEAL_PCT_CAP, INSTANT_HEAL_PCT_BASE + (INSTANT_HEAL_PCT_PER_AMP * safeAmp));
-        return Math.max(4.0, flat + (maxHp * pctRate));
-    }
-
-    private static double computeInstantDamage(LivingEntity target, int amp) {
-        int safeAmp = Math.max(0, amp);
-        int tier = safeAmp + 1;
-        double maxHp = getMaxHp(target);
-        double flat = INSTANT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, INSTANT_MAX_EXP));
-        double pctRate = Math.min(INSTANT_DMG_PCT_CAP, INSTANT_DMG_PCT_BASE + (INSTANT_DMG_PCT_PER_AMP * safeAmp));
-        double pctDmg = maxHp * pctRate;
-        if (isBossEntity(target)) {
-            pctDmg = Math.min(pctDmg, INSTANT_DMG_BOSS_CAP_PER_TIER * tier);
-        }
-        return flat + pctDmg;
-    }
-
-    private static double computeDotDamage(LivingEntity target, ActiveCustomEffect eff, boolean isPoison) {
-        int safeAmp = Math.max(0, Math.min(eff.amplifier, MAX_DOT_AMP));
-        int tier = safeAmp + 1;
-        double maxHp = getMaxHp(target);
-
-        double flat = DOT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, MAX_FLAT_EXPONENT));
-        double pctRate = isPoison
-                ? Math.min(POISON_PCT_CAP, POISON_PCT_BASE + (POISON_PCT_PER_AMP * safeAmp))
-                : Math.min(WITHER_PCT_CAP, WITHER_PCT_BASE + (WITHER_PCT_PER_AMP * safeAmp));
-        double pctDmg = maxHp * pctRate;
-
-        if (isBossEntity(target)) {
-            double capPerTier = isPoison ? POISON_BOSS_PCT_CAP_PER_TIER : WITHER_BOSS_PCT_CAP_PER_TIER;
-            pctDmg = Math.min(pctDmg, capPerTier * tier);
-        }
-        return flat + pctDmg;
     }
 
     private static void tickMobRegen(LivingEntity mob, ActiveCustomEffect eff) {
@@ -819,7 +770,7 @@ public final class CustomEffectHandler implements Listener {
         double maxHp = getMaxHp(mob);
         double curHp = mob.getHealth();
         if (curHp >= maxHp) return;
-        double heal = Math.max(1.0, Math.min(MOB_REGEN_CAP_PER_TIER * eff.tier(), maxHp * MOB_REGEN_PCT_PER_TIER * eff.tier()));
+        double heal = Math.max(1.0, scaledTier(eff.tier(), maxHp * MOB_REGEN_PCT_PER_TIER, MOB_REGEN_CAP_PER_TIER * eff.tier()));
         mob.setHealth(Math.min(maxHp, curHp + heal));
     }
 
@@ -828,14 +779,14 @@ public final class CustomEffectHandler implements Listener {
         if (center.getWorld() == null) return;
 
         boolean pushOut = ((tickCounter / 2L) % 2L == 0L);
-        double strength = Math.min(0.85, 0.35 + (0.10 * eff.amplifier));
+        double strength = scaledAmp(eff.amplifier, WIND_STRENGTH_BASE, WIND_STRENGTH_PER_AMP, WIND_STRENGTH_CAP);
         LivingEntity caster = resolveLiving(eff.casterUuid);
         Player filterOwner = resolveOwnerPlayer(caster);
 
         center.getWorld().spawnParticle(Particle.GUST, center.clone().add(0, 1.0, 0), 4, 0.6, 0.4, 0.6, 0.05);
         center.getWorld().playSound(center, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.6f, pushOut ? 1.2f : 0.8f);
 
-        for (Entity nearby : new ArrayList<>(center.getWorld().getNearbyEntities(center, 4.0, 2.5, 4.0))) {
+        for (Entity nearby : new ArrayList<>(center.getWorld().getNearbyEntities(center, WIND_RADIUS_XZ, WIND_RADIUS_Y, WIND_RADIUS_XZ))) {
             if (!(nearby instanceof LivingEntity victim) || victim.equals(centerEntity) || !victim.isValid() || victim.isDead()) {
                 continue;
             }
@@ -843,7 +794,7 @@ public final class CustomEffectHandler implements Listener {
 
             Vector dir = victim.getLocation().toVector().subtract(center.toVector());
             if (!pushOut) dir.multiply(-1.0);
-            dir.setY(0.18);
+            dir.setY(WIND_PUSH_Y);
             if (dir.lengthSquared() < 1e-4) continue;
             dir.normalize().multiply(strength);
 
@@ -855,6 +806,85 @@ public final class CustomEffectHandler implements Listener {
     }
 
     // ==========================================
+    // INSTANT EFFECTS & CÔNG THỨC SÁT THƯƠNG / HỒI PHỤC
+    // ==========================================
+    private static boolean applyInstantHealth(LivingEntity target, int amp, LivingEntity caster) {
+        if (isUndead(target)) {
+            double dmg = computeInstantDamage(target, amp);
+            if (!Double.isFinite(dmg) || dmg <= 0.0) return false;
+            StatusEffectManager.applyTrueDamage(target, dmg, caster, false);
+            return true;
+        }
+        return healEntity(target, amp, true, true);
+    }
+
+    private static boolean applyInstantDamage(LivingEntity target, int amp, LivingEntity caster) {
+        if (isUndead(target)) {
+            return healEntity(target, amp, false, false);
+        }
+        double dmg = computeInstantDamage(target, amp);
+        if (!Double.isFinite(dmg) || dmg <= 0.0) return false;
+        if (target instanceof Player p) markPlayerCombat(p);
+        StatusEffectManager.applyTrueDamage(target, dmg, caster, false);
+        return true;
+    }
+
+    private static boolean healEntity(LivingEntity target, int amp, boolean spawnHeart, boolean notifyBlocked) {
+        if (StatusEffectManager.isHealingBlocked(target)) {
+            if (notifyBlocked && target instanceof Player p) {
+                p.sendMessage("§c[Vết Thương Sâu] §fBạn không thể hồi máu tức thì lúc này!");
+            }
+            return false;
+        }
+        double maxHp = getMaxHp(target);
+        double curHp = target.getHealth();
+        if (curHp >= maxHp) return false;
+        target.setHealth(Math.min(maxHp, curHp + computeInstantHeal(maxHp, amp)));
+        if (spawnHeart) {
+            target.getWorld().spawnParticle(Particle.HEART, target.getLocation().add(0, 1.5, 0), 4, 0.4, 0.3, 0.4, 0.0);
+        }
+        return true;
+    }
+
+    private static double computeInfestedDamage(LivingEntity target, ActiveCustomEffect eff, boolean isExplosion) {
+        double maxHp = getMaxHp(target);
+        double minDmg = isExplosion ? INFESTED_EXPLODE_MIN : INFESTED_DOT_MIN;
+        double capPerTier = isExplosion ? INFESTED_EXPLODE_CAP_PER_TIER : INFESTED_DOT_CAP_PER_TIER;
+        double pctRate = isExplosion
+                ? (INFESTED_EXPLODE_PCT_BASE + INFESTED_EXPLODE_PCT_PER_AMP * eff.amplifier)
+                : (INFESTED_DOT_PCT_BASE + INFESTED_DOT_PCT_PER_AMP * eff.amplifier);
+        return Math.max(minDmg, Math.min(capPerTier * eff.tier(), maxHp * pctRate));
+    }
+
+    private static double computeInstantHeal(double maxHp, int amp) {
+        int safeAmp = Math.max(0, amp);
+        double flat = INSTANT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, INSTANT_MAX_EXP));
+        double pctRate = scaledAmp(safeAmp, INSTANT_HEAL_PCT_BASE, INSTANT_HEAL_PCT_PER_AMP, INSTANT_HEAL_PCT_CAP);
+        return Math.max(4.0, flat + (maxHp * pctRate));
+    }
+
+    private static double computeInstantDamage(LivingEntity target, int amp) {
+        int safeAmp = Math.max(0, amp);
+        int tier = safeAmp + 1;
+        double flat = INSTANT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, INSTANT_MAX_EXP));
+        double pctRate = scaledAmp(safeAmp, INSTANT_DMG_PCT_BASE, INSTANT_DMG_PCT_PER_AMP, INSTANT_DMG_PCT_CAP);
+        double pctDmg = capBossPctDamage(target, getMaxHp(target) * pctRate, INSTANT_DMG_BOSS_CAP_PER_TIER, tier);
+        return flat + pctDmg;
+    }
+
+    private static double computeDotDamage(LivingEntity target, ActiveCustomEffect eff, boolean isPoison) {
+        int safeAmp = Math.clamp(eff.amplifier, 0, MAX_DOT_AMP);
+        int tier = safeAmp + 1;
+        double flat = DOT_FLAT_BASE * Math.pow(2.0, Math.min(safeAmp, MAX_FLAT_EXPONENT));
+        double pctRate = isPoison
+                ? scaledAmp(safeAmp, POISON_PCT_BASE, POISON_PCT_PER_AMP, POISON_PCT_CAP)
+                : scaledAmp(safeAmp, WITHER_PCT_BASE, WITHER_PCT_PER_AMP, WITHER_PCT_CAP);
+        double capPerTier = isPoison ? POISON_BOSS_PCT_CAP_PER_TIER : WITHER_BOSS_PCT_CAP_PER_TIER;
+        double pctDmg = capBossPctDamage(target, getMaxHp(target) * pctRate, capPerTier, tier);
+        return flat + pctDmg;
+    }
+
+    // ==========================================
     // HIỆU ỨNG PHỤ, ATTRIBUTE & PACKET ĐỒNG BỘ
     // ==========================================
     private static void applyImmediateSideEffects(LivingEntity target, CustomEffectType type,
@@ -863,79 +893,66 @@ public final class CustomEffectHandler implements Listener {
         switch (type) {
             case SPEED -> {
                 if (target instanceof Player p) {
-                    double bonus = Math.min(SPEED_CAP, SPEED_PER_TIER * tier);
                     StatusEffectManager.applySpeed(
                             p,
                             StatusEffectManager.EffectSource.buff(SPEED_SOURCE_KEY, tier, caster),
                             durationTicks,
-                            bonus
+                            scaledTier(tier, SPEED_PER_TIER, SPEED_CAP)
                     );
                 }
             }
-            case OOZING -> {
-                double slowPct = Math.min(0.35, 0.10 + (0.05 * amp));
-                StatusEffectManager.applySlow(
-                        target,
-                        StatusEffectManager.EffectSource.debuff(OOZING_SLOW_KEY, tier, caster),
-                        durationTicks,
-                        slowPct,
-                        Math.min(1, amp),
-                        false
-                );
-            }
-            case WEAVING -> {
-                double slowPct = Math.min(0.45, 0.20 + (0.05 * amp));
-                StatusEffectManager.applySlow(
-                        target,
-                        StatusEffectManager.EffectSource.debuff(WEAVING_SLOW_KEY, tier, caster),
-                        durationTicks,
-                        slowPct,
-                        Math.min(2, 1 + amp),
-                        false
-                );
-            }
+            case OOZING -> StatusEffectManager.applySlow(
+                    target,
+                    StatusEffectManager.EffectSource.debuff(OOZING_SLOW_KEY, tier, caster),
+                    durationTicks,
+                    scaledAmp(amp, OOZING_SLOW_BASE, OOZING_SLOW_PER_AMP, OOZING_SLOW_CAP),
+                    Math.min(OOZING_SLOW_MOB_AMP_CAP, amp),
+                    false
+            );
+            case WEAVING -> StatusEffectManager.applySlow(
+                    target,
+                    StatusEffectManager.EffectSource.debuff(WEAVING_SLOW_KEY, tier, caster),
+                    durationTicks,
+                    scaledAmp(amp, WEAVING_SLOW_BASE, WEAVING_SLOW_PER_AMP, WEAVING_SLOW_CAP),
+                    Math.min(WEAVING_SLOW_MOB_AMP_CAP, 1 + amp),
+                    false
+            );
             case HASTE -> {
                 if (target instanceof Player p) {
-                    double miningBonus = Math.min(HASTE_MINING_CAP, HASTE_MINING_PER_TIER * tier);
-                    setTransientAttr(p, Attribute.BLOCK_BREAK_SPEED, keyHasteMining, miningBonus, AttributeModifier.Operation.ADD_SCALAR);
+                    setTransientAttr(p, Attribute.BLOCK_BREAK_SPEED, keyHasteMining,
+                            scaledTier(tier, HASTE_MINING_PER_TIER, HASTE_MINING_CAP),
+                            AttributeModifier.Operation.ADD_SCALAR);
                     refreshPlayerAttackSpeed(p);
                 }
             }
             case MINING_FATIGUE -> {
                 if (target instanceof Player p) {
-                    double miningPenalty = -Math.min(FATIGUE_MINING_CAP, FATIGUE_MINING_PER_TIER * tier);
-                    setTransientAttr(p, Attribute.BLOCK_BREAK_SPEED, keyFatigueMining, miningPenalty, AttributeModifier.Operation.ADD_SCALAR);
+                    setTransientAttr(p, Attribute.BLOCK_BREAK_SPEED, keyFatigueMining,
+                            -scaledTier(tier, FATIGUE_MINING_PER_TIER, FATIGUE_MINING_CAP),
+                            AttributeModifier.Operation.ADD_SCALAR);
                     refreshPlayerAttackSpeed(p);
                 }
             }
             case LUCK -> {
                 if (target instanceof Player p) {
-                    double luckBonus = Math.min(LUCK_VANILLA_CAP, tier);
-                    setTransientAttr(p, Attribute.LUCK, keyLuckAttr, luckBonus, AttributeModifier.Operation.ADD_NUMBER);
+                    setTransientAttr(p, Attribute.LUCK, keyLuckAttr,
+                            Math.min(LUCK_VANILLA_CAP, tier),
+                            AttributeModifier.Operation.ADD_NUMBER);
                 }
             }
             case UNLUCK -> {
                 if (target instanceof Player p) {
-                    double unluckPenalty = -Math.min(UNLUCK_VANILLA_CAP, tier);
-                    setTransientAttr(p, Attribute.LUCK, keyUnluckAttr, unluckPenalty, AttributeModifier.Operation.ADD_NUMBER);
+                    setTransientAttr(p, Attribute.LUCK, keyUnluckAttr,
+                            -Math.min(UNLUCK_VANILLA_CAP, tier),
+                            AttributeModifier.Operation.ADD_NUMBER);
                 }
             }
             case HEALTH_BOOST -> {
-                if (target instanceof Player p) {
-                    refreshPlayerMaxHealth(p);
-                }
+                if (target instanceof Player p) refreshPlayerMaxHealth(p);
             }
             default -> { }
         }
-
-        // Bỏ qua packet với instant effect và HASTE/MINING_FATIGUE (tránh client nhân đôi tốc đào với BLOCK_BREAK_SPEED)
-        if (target instanceof Player p && !type.isInstant()
-                && type != CustomEffectType.HASTE && type != CustomEffectType.MINING_FATIGUE) {
-            PotionEffectType pt = type.getVanillaType();
-            if (pt != null) {
-                StatusEffectPacketHook.sendEffect(p, pt, amp, durationTicks, false, true);
-            }
-        }
+        syncEffectPacket(target, type, amp, durationTicks);
     }
 
     private static void clearSideEffects(LivingEntity target, CustomEffectType type) {
@@ -968,13 +985,27 @@ public final class CustomEffectHandler implements Listener {
             }
             default -> { }
         }
+        removeEffectPacket(target, type);
+    }
 
-        if (target instanceof Player p && !type.isInstant()
-                && type != CustomEffectType.HASTE && type != CustomEffectType.MINING_FATIGUE) {
-            PotionEffectType pt = type.getVanillaType();
-            if (pt != null) {
-                StatusEffectPacketHook.removeEffect(p, pt);
-            }
+    // Bỏ qua packet với instant effect và HASTE/MINING_FATIGUE (tránh client nhân đôi tốc đào với BLOCK_BREAK_SPEED)
+    private static boolean shouldSyncPacket(CustomEffectType type) {
+        return !type.isInstant() && type != CustomEffectType.HASTE && type != CustomEffectType.MINING_FATIGUE;
+    }
+
+    private static void syncEffectPacket(LivingEntity target, CustomEffectType type, int amp, int durationTicks) {
+        if (!(target instanceof Player p) || !shouldSyncPacket(type)) return;
+        PotionEffectType pt = type.getVanillaType();
+        if (pt != null) {
+            StatusEffectPacketHook.sendEffect(p, pt, amp, durationTicks, false, true);
+        }
+    }
+
+    private static void removeEffectPacket(LivingEntity target, CustomEffectType type) {
+        if (!(target instanceof Player p) || !shouldSyncPacket(type)) return;
+        PotionEffectType pt = type.getVanillaType();
+        if (pt != null) {
+            StatusEffectPacketHook.removeEffect(p, pt);
         }
     }
 
@@ -1000,8 +1031,7 @@ public final class CustomEffectHandler implements Listener {
     private static void clearTransientAttr(LivingEntity target, Attribute attribute, NamespacedKey key) {
         if (target == null || attribute == null || key == null) return;
         AttributeInstance inst = target.getAttribute(attribute);
-        if (inst == null) return;
-        removeModifierByKey(inst, key);
+        if (inst != null) removeModifierByKey(inst, key);
     }
 
     private static void removeModifierByKey(AttributeInstance inst, NamespacedKey key) {
@@ -1013,28 +1043,48 @@ public final class CustomEffectHandler implements Listener {
     }
 
     private static void refreshPlayerMaxHealth(Player p) {
-        RPGCore core = RPGCore.getInstance();
-        if (core == null || core.getPlayerManager() == null) return;
-        RPGPlayer rpg = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-        if (rpg != null) {
-            rpg.updateMaxStats();
-        }
+        RPGPlayer rpg = getRpgPlayer(p);
+        if (rpg != null) rpg.updateMaxStats();
         if (!p.isDead() && p.isValid()) {
             double maxHp = getMaxHp(p);
-            if (p.getHealth() > maxHp) {
-                p.setHealth(maxHp);
-            }
+            if (p.getHealth() > maxHp) p.setHealth(maxHp);
         }
     }
 
     private static void refreshPlayerAttackSpeed(Player p) {
         if (p == null || !p.isOnline()) return;
+        RPGPlayer rpg = getRpgPlayer(p);
+        if (rpg != null) rpg.updateAttackSpeed();
+    }
+
+    private static void markPlayerCombat(Player p) {
+        RPGPlayer rpg = getRpgPlayer(p);
+        if (rpg != null) rpg.setInCombat();
+    }
+
+    private static RPGPlayer getRpgPlayer(Player p) {
         RPGCore core = RPGCore.getInstance();
-        if (core == null || core.getPlayerManager() == null) return;
-        RPGPlayer rpg = core.getPlayerManager().getRPGPlayer(p.getUniqueId());
-        if (rpg != null) {
-            rpg.updateAttackSpeed();
-        }
+        if (core == null || core.getPlayerManager() == null) return null;
+        return core.getPlayerManager().getRPGPlayer(p.getUniqueId());
+    }
+
+    // ==========================================
+    // HELPER NỘI BỘ
+    // ==========================================
+    private static double scaledTier(int tier, double perTier, double cap) {
+        return Math.min(cap, perTier * tier);
+    }
+
+    private static double scaledAmp(int amp, double base, double perAmp, double cap) {
+        return Math.min(cap, base + (perAmp * amp));
+    }
+
+    private static double getOozingArmorReduction(ActiveCustomEffect oozing) {
+        return scaledTier(oozing.tier(), OOZING_ARMOR_PER_TIER, OOZING_ARMOR_CAP);
+    }
+
+    private static double capBossPctDamage(LivingEntity target, double pctDmg, double capPerTier, int tier) {
+        return isBossEntity(target) ? Math.min(pctDmg, capPerTier * tier) : pctDmg;
     }
 
     private static void addStatDelta(Map<String, Double> stats, String key, double delta) {
@@ -1044,41 +1094,32 @@ public final class CustomEffectHandler implements Listener {
         }
     }
 
-    // ==========================================
-    // HELPER NỘI BỘ
-    // ==========================================
     private static double absorbWithVirtualShield(Player victim, double damage) {
         RPGCore core = RPGCore.getInstance();
-        if (core == null || !victim.hasMetadata("RPG_Absorption_Shield")
-                || victim.getMetadata("RPG_Absorption_Shield").isEmpty()) {
-            return damage;
-        }
-        double currentShield = victim.getMetadata("RPG_Absorption_Shield").getFirst().asDouble();
+        if (core == null || !victim.hasMetadata(META_ABSORPTION_SHIELD)) return damage;
+        List<MetadataValue> meta = victim.getMetadata(META_ABSORPTION_SHIELD);
+        if (meta.isEmpty()) return damage;
+
+        double currentShield = meta.getFirst().asDouble();
         if (!Double.isFinite(currentShield) || currentShield <= 0.0) {
-            victim.removeMetadata("RPG_Absorption_Shield", core);
+            victim.removeMetadata(META_ABSORPTION_SHIELD, core);
             CombatManager.syncLightShieldAfterReduction(victim, 0.0, 0.0);
             return damage;
         }
+
         double absorbed = Math.min(currentShield, damage);
         double remainingShield = currentShield - absorbed;
         if (remainingShield > 0.0) {
-            victim.setMetadata("RPG_Absorption_Shield", new FixedMetadataValue(core, remainingShield));
+            victim.setMetadata(META_ABSORPTION_SHIELD, new FixedMetadataValue(core, remainingShield));
             CombatManager.syncLightShieldAfterReduction(victim, absorbed, remainingShield);
         } else {
-            victim.removeMetadata("RPG_Absorption_Shield", core);
+            victim.removeMetadata(META_ABSORPTION_SHIELD, core);
             CombatManager.syncLightShieldAfterReduction(victim, absorbed, 0.0);
             victim.setAbsorptionAmount(0.0);
             victim.removePotionEffect(PotionEffectType.ABSORPTION);
             victim.playSound(victim.getLocation(), Sound.ITEM_SHIELD_BREAK, 1.0f, 1.2f);
         }
         return damage - absorbed;
-    }
-
-    private static void markPlayerCombat(Player player) {
-        RPGCore core = RPGCore.getInstance();
-        if (core == null || core.getPlayerManager() == null) return;
-        RPGPlayer rpg = core.getPlayerManager().getRPGPlayer(player.getUniqueId());
-        if (rpg != null) rpg.setInCombat();
     }
 
     private static double getMaxHp(LivingEntity entity) {
@@ -1091,9 +1132,18 @@ public final class CustomEffectHandler implements Listener {
     }
 
     private static boolean isBossEntity(LivingEntity target) {
-        if (target.hasMetadata("isBoss")) return true;
+        if (target.hasMetadata(META_IS_BOSS)) return true;
+        Boolean available = mythicAvailable;
+        if (Boolean.FALSE.equals(available)) return false;
         try {
-            return io.lumine.mythic.bukkit.MythicBukkit.inst().getMobManager().isActiveMob(target.getUniqueId());
+            boolean active = io.lumine.mythic.bukkit.MythicBukkit.inst()
+                    .getMobManager()
+                    .isActiveMob(target.getUniqueId());
+            mythicAvailable = Boolean.TRUE;
+            return active;
+        } catch (NoClassDefFoundError err) {
+            mythicAvailable = Boolean.FALSE;
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
@@ -1108,45 +1158,24 @@ public final class CustomEffectHandler implements Listener {
     private static Player resolveOwnerPlayer(LivingEntity caster) {
         if (caster == null) return null;
         if (caster instanceof Player p) return p;
-        if (caster.hasMetadata("Summoner_Pet")) {
-            List<MetadataValue> meta = caster.getMetadata("Summoner_Pet");
-            if (meta != null && !meta.isEmpty()) {
-                try {
-                    return Bukkit.getPlayer(UUID.fromString(meta.getFirst().asString()));
-                } catch (IllegalArgumentException ignored) {}
-            }
+        if (!caster.hasMetadata(META_SUMMONER_PET)) return null;
+
+        List<MetadataValue> meta = caster.getMetadata(META_SUMMONER_PET);
+        if (meta.isEmpty()) return null;
+        try {
+            return Bukkit.getPlayer(UUID.fromString(meta.getFirst().asString()));
+        } catch (IllegalArgumentException ignored) {
+            return null;
         }
-        return null;
     }
 
     private static LivingEntity resolveEventCaster(LivingEntity target) {
-        if (target.getLastDamageCause() instanceof org.bukkit.event.entity.EntityDamageByEntityEvent ede) {
+        if (target.getLastDamageCause() instanceof EntityDamageByEntityEvent ede) {
             if (ede.getDamager() instanceof LivingEntity le) return le;
-            if (ede.getDamager() instanceof org.bukkit.entity.Projectile proj
-                    && proj.getShooter() instanceof LivingEntity le) {
+            if (ede.getDamager() instanceof Projectile proj && proj.getShooter() instanceof LivingEntity le) {
                 return le;
             }
         }
         return null;
-    }
-
-    public static boolean isBuffType(CustomEffectType type) {
-        return type != null && type.isBuff();
-    }
-
-    public static CustomEffectType fromPotionType(PotionEffectType type) {
-        return CustomEffectType.fromVanilla(type);
-    }
-
-    public static PotionEffectType toPotionType(CustomEffectType type) {
-        return type == null ? null : type.getVanillaType();
-    }
-
-    public static Map<CustomEffectType, ActiveCustomEffect> getSnapshot(UUID uuid) {
-        Map<CustomEffectType, ActiveCustomEffect> map = ACTIVE_CUSTOM_EFFECTS.get(uuid);
-        if (map == null || map.isEmpty()) return Map.of();
-        EnumMap<CustomEffectType, ActiveCustomEffect> copy = new EnumMap<>(CustomEffectType.class);
-        copy.putAll(map);
-        return copy;
     }
 }

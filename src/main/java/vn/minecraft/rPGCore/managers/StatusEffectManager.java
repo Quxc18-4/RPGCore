@@ -2,12 +2,11 @@ package vn.minecraft.rPGCore.managers;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
@@ -31,6 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class StatusEffectManager {
 
@@ -40,6 +40,9 @@ public class StatusEffectManager {
     public static final String STAT_CRIT_RATE = "Tỉ lệ chí mạng";
     public static final String STAT_TREASURE_HUNTER = "Tỉ lệ rớt đồ";
     public static final String STAT_ATTACK_SPEED = "Tốc độ đánh";
+    public static final String STAT_REGEN = "Tỉ lệ hồi phục";
+    public static final String STAT_ARMOR = "Giáp";
+    public static final String STAT_EFFECT_RESIST = "Kháng hiệu ứng";
 
     // Cross-class metadata contracts còn dùng trong Facade
     private static final String META_TRUE_HEAL_PRIORITY = "RPG_True_Heal_Priority";
@@ -48,6 +51,7 @@ public class StatusEffectManager {
     private static final String META_EFFECT_RESISTANCE = "Effect_Resistance";
 
     private static final String SLOW_KEY_MOB_VANILLA = "mob:slowness";
+    private static final double VANILLA_SLOW_PER_TIER = 0.15;
 
     // =========================================================================
     // KHỐI 1: PHÂN NHÓM TOÀN BỘ EFFECT MINECRAFT & QUY ĐỔI VANILLA -> RPG
@@ -89,6 +93,8 @@ public class StatusEffectManager {
         BLOCKED_IMMUNE,
         BLOCKED_MAX_REFRESH
     }
+
+    private record CleanseCandidate(String name, Runnable action) {}
 
     private static final Map<PotionEffectType, EffectSpec> EFFECT_CATALOG = new HashMap<>();
 
@@ -182,9 +188,9 @@ public class StatusEffectManager {
         if (target == null) return 0;
         UUID uuid = target.getUniqueId();
         long now = System.currentTimeMillis();
-        int count = 0;
         boolean hasVisualSlow = (target instanceof Player p) && MovementEffectHandler.hasVisualSlowIcon(p);
 
+        int count = 0;
         for (PotionEffect effect : target.getActivePotionEffects()) {
             if (hasVisualSlow && PotionEffectType.SLOWNESS.equals(effect.getType())) continue;
             if (getEffectGroup(effect.getType()) == EffectGroup.DEBUFF) count++;
@@ -197,7 +203,7 @@ public class StatusEffectManager {
 
     // =========================================================================
     // KHỐI 2: LISTENER VÒNG ĐỜI & HOOK MOVEMENT
-    // (11 hiệu ứng RPG_OVERRIDE do CustomEffectHandler đăng ký riêng)
+    // (21 hiệu ứng RPG_OVERRIDE do CustomEffectHandler đăng ký riêng)
     // =========================================================================
     private static final class TrueDamageProbe {
         boolean fired;
@@ -220,37 +226,40 @@ public class StatusEffectManager {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onVanillaPotionEffect(EntityPotionEffectEvent event) {
             if (!(event.getEntity() instanceof LivingEntity target)) return;
-            UUID uuid = target.getUniqueId();
-            if (MovementEffectHandler.isVanillaBypassActive(uuid)) return;
+            if (MovementEffectHandler.isVanillaBypassActive(target.getUniqueId())) return;
 
-            if (event.getCause() == EntityPotionEffectEvent.Cause.MILK
-                    && (event.getAction() == EntityPotionEffectEvent.Action.CLEARED
-                    || event.getAction() == EntityPotionEffectEvent.Action.REMOVED)) {
-                MovementEffectHandler.removeVisualSlowIcon(uuid);
-                if (target instanceof Player p) {
-                    MovementEffectHandler.clearSlowStateOnly(p);
+            EntityPotionEffectEvent.Action action = event.getAction();
+            if (event.getCause() == EntityPotionEffectEvent.Cause.MILK) {
+                if (action == EntityPotionEffectEvent.Action.CLEARED
+                        || action == EntityPotionEffectEvent.Action.REMOVED) {
+                    clearMovementSlowOnMilk(target);
                 }
                 return;
             }
 
-            if (event.getAction() != EntityPotionEffectEvent.Action.ADDED
-                    && event.getAction() != EntityPotionEffectEvent.Action.CHANGED) {
+            if (action != EntityPotionEffectEvent.Action.ADDED
+                    && action != EntityPotionEffectEvent.Action.CHANGED) {
                 return;
             }
 
             PotionEffect next = event.getNewEffect();
             if (next == null) return;
 
-            // SLOWNESS trên Player đi qua MovementEffectHandler; 11 hiệu ứng RPG_OVERRIDE do CustomEffectHandler xử lý
+            // SLOWNESS trên Player đi qua MovementEffectHandler; 21 hiệu ứng RPG_OVERRIDE do CustomEffectHandler xử lý
             if (target instanceof Player p && PotionEffectType.SLOWNESS.equals(next.getType())) {
                 event.setCancelled(true);
                 if (MovementEffectHandler.isRooted(p)) return;
 
                 int rawDuration = next.getDuration();
-                if (rawDuration == 0) return;
-                int safeDuration = (rawDuration == -1) ? -1 : rawDuration;
-                double slowFraction = 0.15 * (next.getAmplifier() + 1);
-                applySlow(p, EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null), safeDuration, slowFraction, next.getAmplifier());
+                if (rawDuration == 0 || rawDuration < -1) return;
+
+                applySlow(
+                        p,
+                        EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null),
+                        rawDuration,
+                        vanillaSlowFraction(next.getAmplifier()),
+                        next.getAmplifier()
+                );
             }
         }
 
@@ -288,7 +297,10 @@ public class StatusEffectManager {
         MovementEffectHandler.shutdown();
         AntiHealHandler.shutdown();
         TRUE_DAMAGE_PROBES.clear();
-        lifecycleRegistered = false;
+        if (lifecycleRegistered) {
+            HandlerList.unregisterAll(LIFECYCLE_LISTENER);
+            lifecycleRegistered = false;
+        }
     }
 
     private static boolean ensureLifecycle(RPGCore core) {
@@ -311,7 +323,7 @@ public class StatusEffectManager {
             RPGPlayer rpgPlayer = (core != null && core.getPlayerManager() != null)
                     ? core.getPlayerManager().getRPGPlayer(player.getUniqueId()) : null;
             if (rpgPlayer != null) {
-                resistance = rpgPlayer.getTotalStatsMap().getOrDefault("Kháng hiệu ứng", 0.0);
+                resistance = rpgPlayer.getTotalStatsMap().getOrDefault(STAT_EFFECT_RESIST, 0.0);
                 resistance += LegacyMeta.getResonanceEffectResist(player);
 
                 if (rpgPlayer.hasSetBonus("swift", 4) && PotionEffectType.SLOWNESS.equals(type)) {
@@ -322,17 +334,16 @@ public class StatusEffectManager {
             resistance = LegacyMeta.getMobEffectResist(target);
         }
 
-        return Math.max(0.0, Math.min(100.0, resistance));
+        return Math.clamp(resistance, 0.0, 100.0);
     }
 
     public static void applyEffect(LivingEntity target, PotionEffectType type, int durationTicks, int amplifier) {
         if (target == null || type == null || durationTicks < -1) return;
 
-        // Định tuyến thẳng 11 hiệu ứng RPG_OVERRIDE sang CustomEffectHandler (trừ SPEED trên Mob)
         CustomEffectType custom = CustomEffectType.fromVanilla(type);
         if (durationTicks == 0 && (custom == null || !custom.isInstant())) return;
 
-        // Định tuyến thẳng 21 hiệu ứng RPG_OVERRIDE sang CustomEffectHandler (giữ Vanilla cho mob với nhóm Player-only)
+        // Định tuyến 21 hiệu ứng RPG_OVERRIDE sang CustomEffectHandler (giữ Vanilla cho mob với nhóm Player-only)
         if (custom != null && !CustomEffectHandler.shouldKeepVanillaForEntity(custom, target)) {
             int safeTicks = custom.isInstant() ? 1 : durationTicks;
             CustomEffectHandler.applyCustomEffect(target, custom, safeTicks, amplifier, null, true);
@@ -340,18 +351,18 @@ public class StatusEffectManager {
         }
 
         if (target instanceof Player && PotionEffectType.SLOWNESS.equals(type)) {
-            double slowFraction = 0.15 * (Math.max(0, amplifier) + 1);
-            applySlow(target, EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null), durationTicks, slowFraction, amplifier);
+            applySlow(
+                    target,
+                    EffectSource.debuff(SLOW_KEY_MOB_VANILLA, 0, null),
+                    durationTicks,
+                    vanillaSlowFraction(amplifier),
+                    amplifier
+            );
             return;
         }
 
         double resistance = isBuff(type) ? 0.0 : getEffectResistance(target, type);
-        if (resistance >= 100.0) {
-            if (target instanceof Player && PotionEffectType.SLOWNESS.equals(type)) {
-                target.sendMessage("§a§l[SWIFT] §fBạn đã miễn nhiễm với hiệu ứng!");
-            }
-            return;
-        }
+        if (resistance >= 100.0) return;
 
         int finalDuration = (durationTicks == -1)
                 ? -1
@@ -424,10 +435,7 @@ public class StatusEffectManager {
     public static void clearAllCustomOnMilk(LivingEntity target) {
         CustomEffectHandler.clearAllOnMilk(target);
         if (target != null) {
-            MovementEffectHandler.removeVisualSlowIcon(target.getUniqueId());
-            if (target instanceof Player p) {
-                MovementEffectHandler.clearSlowStateOnly(p);
-            }
+            clearMovementSlowOnMilk(target);
         }
     }
 
@@ -568,25 +576,8 @@ public class StatusEffectManager {
 
         if (target instanceof Player victim) {
             if (!victim.isOnline() || LightSpiritProfile.isTotemInvulnerable(victim)) return;
-            CombatManager.DamageContext ctx = ignoreShield
-                    ? CombatManager.DamageContext.of(attacker,
-                    CombatManager.DamageFlag.IGNORE_DEFENSE,
-                    CombatManager.DamageFlag.UNAVOIDABLE,
-                    CombatManager.DamageFlag.IGNORE_SHIELD,
-                    CombatManager.DamageFlag.NO_THORNS)
-                    : CombatManager.DamageContext.of(attacker,
-                    CombatManager.DamageFlag.IGNORE_DEFENSE,
-                    CombatManager.DamageFlag.UNAVOIDABLE,
-                    CombatManager.DamageFlag.NO_THORNS);
-
-            Player atkPlayer = (attacker instanceof Player p) ? p : null;
-            boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata(META_SKILL_DAMAGE_LOCK);
-            if (atkPlayer != null && !hadLock) LegacyMeta.set(atkPlayer, core, META_SKILL_DAMAGE_LOCK, true);
-            try {
-                CombatManager.applyDamageToPlayer(victim, amount, ctx);
-            } finally {
-                if (atkPlayer != null && !hadLock) atkPlayer.removeMetadata(META_SKILL_DAMAGE_LOCK, core);
-            }
+            CombatManager.DamageContext ctx = buildTrueDamageContext(attacker, ignoreShield);
+            withSkillDamageLock(attacker, core, () -> CombatManager.applyDamageToPlayer(victim, amount, ctx));
             return;
         }
 
@@ -599,20 +590,19 @@ public class StatusEffectManager {
         int maxNoDmg = target.getMaximumNoDamageTicks();
         double beforeHp = target.getHealth();
 
-        Player atkPlayer = (attacker instanceof Player p) ? p : null;
-        boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata(META_SKILL_DAMAGE_LOCK);
-        if (atkPlayer != null && !hadLock) LegacyMeta.set(atkPlayer, core, META_SKILL_DAMAGE_LOCK, true);
-
-        try {
-            target.setNoDamageTicks(0);
-            if (attacker != null) target.damage(0.0001, attacker);
-            else target.damage(0.0001);
-        } finally {
-            if (prevProbe != null) TRUE_DAMAGE_PROBES.put(targetId, prevProbe);
-            else TRUE_DAMAGE_PROBES.remove(targetId);
-            if (atkPlayer != null && !hadLock) atkPlayer.removeMetadata(META_SKILL_DAMAGE_LOCK, core);
-            if (!target.isDead() && target.getNoDamageTicks() <= maxNoDmg) target.setNoDamageTicks(prevNoDmg);
-        }
+        withSkillDamageLock(attacker, core, () -> {
+            try {
+                target.setNoDamageTicks(0);
+                if (attacker != null) target.damage(0.0001, attacker);
+                else target.damage(0.0001);
+            } finally {
+                if (prevProbe != null) TRUE_DAMAGE_PROBES.put(targetId, prevProbe);
+                else TRUE_DAMAGE_PROBES.remove(targetId);
+                if (!target.isDead() && target.getNoDamageTicks() <= maxNoDmg) {
+                    target.setNoDamageTicks(prevNoDmg);
+                }
+            }
+        });
 
         if (probe.fired && !probe.cancelled && !target.isDead() && target.isValid()) {
             target.setHealth(Math.min(target.getHealth(), Math.max(0.0, beforeHp - amount)));
@@ -696,7 +686,7 @@ public class StatusEffectManager {
             }
         }
 
-        // Chỉ gỡ DEBUFF custom (giữ nguyên RESISTANCE, STRENGTH, SPEED, REGENERATION)
+        // Chỉ gỡ DEBUFF custom (giữ nguyên toàn bộ buff custom)
         CustomEffectHandler.cleanseNegativeEffects(target);
         target.setFireTicks(0);
         clearSlow(target);
@@ -710,23 +700,19 @@ public class StatusEffectManager {
         boolean rooted = isRooted(target);
         boolean hasVisualSlow = (target instanceof Player p) && MovementEffectHandler.hasVisualSlowIcon(p);
 
-        List<Runnable> candidates = new ArrayList<>();
-        List<String> names = new ArrayList<>();
+        List<CleanseCandidate> candidates = new ArrayList<>();
 
         for (PotionEffect eff : target.getActivePotionEffects()) {
             PotionEffectType type = eff.getType();
-            if (hasVisualSlow && PotionEffectType.SLOWNESS.equals(type)) continue;
-            if (rooted && PotionEffectType.SLOWNESS.equals(type)) continue;
+            if ((hasVisualSlow || rooted) && PotionEffectType.SLOWNESS.equals(type)) continue;
             EffectSpec spec = getEffectSpec(type);
             if (spec != null && spec.group() == EffectGroup.DEBUFF && spec.cleanseable()) {
-                candidates.add(() -> target.removePotionEffect(type));
-                names.add(spec.displayName());
+                candidates.add(new CleanseCandidate(spec.displayName(), () -> target.removePotionEffect(type)));
             }
         }
 
         if (!rooted && MovementEffectHandler.hasActiveSlow(uuid, now)) {
-            candidates.add(() -> clearSlow(target));
-            names.add("Làm Chậm");
+            candidates.add(new CleanseCandidate("Làm Chậm", () -> clearSlow(target)));
         }
 
         Map<CustomEffectType, CustomEffectHandler.ActiveCustomEffect> customs = CustomEffectHandler.getSnapshot(uuid);
@@ -735,14 +721,16 @@ public class StatusEffectManager {
             if (cType.isBuff() || entry.getValue().isExpired(now)) continue;
             EffectSpec spec = getEffectSpec(cType.getVanillaType());
             if (spec == null || !spec.cleanseable()) continue;
-            candidates.add(() -> CustomEffectHandler.removeEffect(target, cType));
-            names.add(cType.getDisplayName());
+            candidates.add(new CleanseCandidate(
+                    cType.getDisplayName(),
+                    () -> CustomEffectHandler.removeEffect(target, cType)
+            ));
         }
 
         if (candidates.isEmpty()) return null;
-        int pick = java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size());
-        candidates.get(pick).run();
-        return names.get(pick);
+        CleanseCandidate chosen = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+        chosen.action().run();
+        return chosen.name();
     }
 
     public static void cleanupPlayer(Player player) {
@@ -756,9 +744,48 @@ public class StatusEffectManager {
     // =========================================================================
     // HELPERS & CẦU NỐI METADATA LIÊN CLASS (DEPRECATED ISOLATION)
     // =========================================================================
-    private static double getMaxHealth(LivingEntity entity) {
-        AttributeInstance maxHp = entity.getAttribute(Attribute.MAX_HEALTH);
-        return (maxHp != null && Double.isFinite(maxHp.getValue())) ? maxHp.getValue() : 20.0;
+    private static double vanillaSlowFraction(int amplifier) {
+        return VANILLA_SLOW_PER_TIER * (Math.max(0, amplifier) + 1);
+    }
+
+    private static void clearMovementSlowOnMilk(LivingEntity target) {
+        MovementEffectHandler.removeVisualSlowIcon(target.getUniqueId());
+        if (target instanceof Player p) {
+            MovementEffectHandler.clearSlowStateOnly(p);
+        }
+    }
+
+    private static CombatManager.DamageContext buildTrueDamageContext(LivingEntity attacker, boolean ignoreShield) {
+        if (ignoreShield) {
+            return CombatManager.DamageContext.of(
+                    attacker,
+                    CombatManager.DamageFlag.IGNORE_DEFENSE,
+                    CombatManager.DamageFlag.UNAVOIDABLE,
+                    CombatManager.DamageFlag.IGNORE_SHIELD,
+                    CombatManager.DamageFlag.NO_THORNS
+            );
+        }
+        return CombatManager.DamageContext.of(
+                attacker,
+                CombatManager.DamageFlag.IGNORE_DEFENSE,
+                CombatManager.DamageFlag.UNAVOIDABLE,
+                CombatManager.DamageFlag.NO_THORNS
+        );
+    }
+
+    private static void withSkillDamageLock(LivingEntity attacker, RPGCore core, Runnable action) {
+        Player atkPlayer = (attacker instanceof Player p) ? p : null;
+        boolean hadLock = (atkPlayer != null) && atkPlayer.hasMetadata(META_SKILL_DAMAGE_LOCK);
+        if (atkPlayer != null && !hadLock) {
+            LegacyMeta.set(atkPlayer, core, META_SKILL_DAMAGE_LOCK, true);
+        }
+        try {
+            action.run();
+        } finally {
+            if (atkPlayer != null && !hadLock) {
+                atkPlayer.removeMetadata(META_SKILL_DAMAGE_LOCK, core);
+            }
+        }
     }
 
     @SuppressWarnings("deprecation")
