@@ -49,6 +49,8 @@ public class PotionListener implements Listener {
     private final AlchemistBuffManager buffManager;
     private final NamespacedKey UUID_KEY;
     private final NamespacedKey RUINED_KEY;
+    private final NamespacedKey THERMAL_KEY;
+    private final NamespacedKey NO_RETURN_KEY;
 
     public PotionListener(JavaPlugin plugin, BrewingManager brewingManager) {
         this.brewingManager = brewingManager;
@@ -56,6 +58,8 @@ public class PotionListener implements Listener {
         this.buffManager = ((RPGCore) plugin).getAlchemistBuffManager();
         this.UUID_KEY = new NamespacedKey(plugin, "potion_uuid");
         this.RUINED_KEY = new NamespacedKey(plugin, "potion_ruined");
+        this.THERMAL_KEY = new NamespacedKey(plugin, "potion_thermal");
+        this.NO_RETURN_KEY = new NamespacedKey(plugin, "potion_no_return");
     }
 
     @EventHandler
@@ -68,10 +72,12 @@ public class PotionListener implements Listener {
 
         Player player = event.getPlayer();
         UUID playerUuid = player.getUniqueId();
+        boolean pdcNoReturn = meta.getPersistentDataContainer().getOrDefault(NO_RETURN_KEY, PersistentDataType.INTEGER, 0) == 1;
+        boolean pdcThermal = meta.getPersistentDataContainer().getOrDefault(THERMAL_KEY, PersistentDataType.INTEGER, 0) == 1;
 
-        // Thuốc hỏng không chạm DB; vỏ bình sứ (nếu có) đã được BrewingManager hoàn trả ngay lúc nấu
+        // Thuốc hỏng đọc trực tiếp từ PDC (không chạm DB): nếu đựng trong bình sứ thì uống xong trả lại bình sứ rỗng
         if (meta.getPersistentDataContainer().getOrDefault(RUINED_KEY, PersistentDataType.INTEGER, 0) == 1) {
-            event.setReplacement(new ItemStack(Material.GLASS_BOTTLE));
+            event.setReplacement(buildBottleReplacement(pdcThermal, pdcNoReturn));
             player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 200, 1));
             player.sendMessage("§cỌe... Mùi vị kinh tởm quá!");
             return;
@@ -99,22 +105,17 @@ public class PotionListener implements Listener {
         if (data.potionEffects == null) data.potionEffects = new ArrayList<>();
         if (data.customStats == null) data.customStats = new HashMap<>();
 
-        boolean isThermalFlask = data.specialEffects.contains("THERMAL_FLASK");
-        ItemStack replacement = new ItemStack(Material.GLASS_BOTTLE);
-        if (isThermalFlask) {
-            ItemStack thermalFlask = RPGCore.getInstance().getItemManager().buildItem("alch_thermal_flask_water_empty", 1);
-            if (thermalFlask != null) {
-                replacement = thermalFlask;
-            }
-        }
-
-        event.setReplacement(replacement);
+        boolean isThermalFlask = data.isThermalFlask || pdcThermal || data.specialEffects.contains("THERMAL_FLASK");
+        boolean noReturn = data.noBottleReturn || pdcNoReturn;
 
         if (data.isRuined) {
+            event.setReplacement(buildBottleReplacement(isThermalFlask, noReturn));
             player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 200, 1));
             player.sendMessage("§cỌe... Đau bụng quá!");
             return;
         }
+
+        event.setReplacement(buildBottleReplacement(isThermalFlask, noReturn));
 
         boolean isCleanse = data.specialEffects.contains("CLEANSE") || data.specialEffects.contains("THANH_TẨY");
         double effectMultiplier = isCleanse ? 1.0 : toxManager.getEffectivePotionMultiplier(playerUuid);
@@ -128,6 +129,9 @@ public class PotionListener implements Listener {
             }
 
             toxManager.addToxicity(playerUuid, data.toxicityPoints, isThermalFlask);
+            if (player.isDead() || !player.isOnline()) {
+                return;
+            }
 
             if (data.isManaPotion) {
                 toxManager.addManaSickness(playerUuid);
@@ -135,12 +139,15 @@ public class PotionListener implements Listener {
             }
         }
 
-        // 1. Hình phạt Huyết Tế (chặn nếu là thuốc hỏng)
+        // 1. Hình phạt Huyết Tế
         if (data.flavorTags.contains("§4[Huyết Tế]")) {
             double ripHp = player.getHealth() * 0.9;
             if (ripHp > 0.0) {
                 vn.minecraft.rPGCore.managers.StatusEffectManager.applyTrueDamage(player, ripHp);
                 vn.minecraft.rPGCore.managers.StatusEffectManager.applyAntiHeal(player, 300);
+            }
+            if (player.isDead() || !player.isOnline()) {
+                return;
             }
         }
 
@@ -152,7 +159,7 @@ public class PotionListener implements Listener {
             player.sendMessage("§a[+] Đã hấp thụ Dược lực thành công.");
         }
 
-        // 3. Truyền dược lực cho đồng minh (loại trừ bản thân/người chết, dùng hệ số độc riêng của từng người)
+        // 3. Truyền dược lực cho đồng minh
         if (data.flavorTags.contains("§a[Lan Tỏa Đồng Minh]")) {
             double radius = 5.0;
             for (Entity entity : player.getNearbyEntities(radius, radius, radius)) {
@@ -171,12 +178,22 @@ public class PotionListener implements Listener {
         }
     }
 
+    private ItemStack buildBottleReplacement(boolean isThermalFlask, boolean noReturn) {
+        if (isThermalFlask && !noReturn) {
+            ItemStack thermalFlask = RPGCore.getInstance().getItemManager().buildItem("alch_thermal_flask_water_empty", 1);
+            return (thermalFlask != null) ? thermalFlask : new ItemStack(Material.GLASS_BOTTLE);
+        }
+        if (noReturn) {
+            return new ItemStack(Material.AIR);
+        }
+        return new ItemStack(Material.GLASS_BOTTLE);
+    }
+
     private void applyDose(Player target, PotionData data, double effectMultiplier, boolean isCleanse) {
         UUID targetUuid = target.getUniqueId();
         RPGPlayer rpgTarget = RPGCore.getInstance().getPlayerManager().getRPGPlayer(targetUuid);
         if (rpgTarget == null) return;
 
-        // CLEANSE luôn được phép chạy kể cả khi độc tính >= 100
         if (isCleanse) {
             vn.minecraft.rPGCore.managers.StatusEffectManager.cleanseNegativeEffects(target);
             toxManager.clearToxicity(targetUuid);
@@ -186,7 +203,6 @@ public class PotionListener implements Listener {
             return;
         }
 
-        // Hồi máu tức thì
         Double rawHeal = data.customStats.get("Hồi máu tức thì (%)");
         if (rawHeal != null && Double.isFinite(rawHeal) && rawHeal > 0.0) {
             double healPercent = (rawHeal * effectMultiplier) / 100.0;
@@ -194,7 +210,6 @@ public class PotionListener implements Listener {
             target.getWorld().spawnParticle(Particle.HEART, target.getLocation().add(0, 2, 0), 5);
         }
 
-        // Hồi mana tức thì
         Double rawMana = data.customStats.get("Hồi năng lượng tức thì (%)");
         if (rawMana != null && Double.isFinite(rawMana) && rawMana > 0.0) {
             double manaPercent = (rawMana * effectMultiplier) / 100.0;
@@ -203,16 +218,28 @@ public class PotionListener implements Listener {
             target.playSound(target.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 1f, 1f);
         }
 
-        // Buff chỉ số theo thời gian
+        // Chỉ gom các customStats kéo dài hợp lệ (bỏ qua "tức thì", null, 0, NaN/Infinity)
+        Map<String, Double> buffStatsToApply = new HashMap<>();
         for (Map.Entry<String, Double> entry : data.customStats.entrySet()) {
             String statKey = entry.getKey();
             Double rawVal = entry.getValue();
-            if (statKey.contains("tức thì") || rawVal == null || !Double.isFinite(rawVal)) continue;
+            if (statKey == null || statKey.isEmpty()) continue;
+            if (statKey.toLowerCase(Locale.ROOT).contains("tức thì")) continue;
+            if (rawVal == null || !Double.isFinite(rawVal)) continue;
+
             double finalVal = rawVal * effectMultiplier;
-            buffManager.applyBuff(targetUuid, statKey, finalVal, data.durationMinutes);
+            if (finalVal == 0.0 || !Double.isFinite(finalVal)) continue;
+            buffStatsToApply.put(statKey, finalVal);
         }
 
-        // Áp dụng PotionEffect (chuẩn 1.21.11 + giới hạn thời lượng/bậc an toàn với RPG_OVERRIDE)
+        // Phương án 1: chỉ thay thế toàn bộ bộ customStats cũ khi lọ mới có ít nhất 1 buff stat kéo dài hợp lệ
+        if (data.durationMinutes > 0 && !buffStatsToApply.isEmpty()) {
+            boolean replaced = buffManager.replaceBuffs(targetUuid, buffStatsToApply, data.durationMinutes);
+            if (replaced) {
+                target.sendMessage("§e[!] §7Chỉ số dược phẩm cũ đã được thay thế bởi bình mới.");
+            }
+        }
+
         int baseTicks = Math.max(20, data.durationMinutes * 60 * 20);
         for (String eff : data.potionEffects) {
             if (eff == null || eff.isBlank()) continue;
@@ -243,20 +270,50 @@ public class PotionListener implements Listener {
                     || type.equals(PotionEffectType.NAUSEA)) {
                 durationTicks = Math.min(baseTicks, 20 * 10);
                 amplifier = 0;
-            } else {
+            } else if (type.equals(PotionEffectType.SLOWNESS)
+                    || type.equals(PotionEffectType.WEAKNESS)
+                    || type.equals(PotionEffectType.MINING_FATIGUE)) {
                 durationTicks = Math.max(20, (int) Math.round(baseTicks * effectMultiplier));
                 amplifier = Math.min(amplifier, 2);
+            } else {
+                durationTicks = Math.max(20, (int) Math.round(baseTicks * effectMultiplier));
+                amplifier = Math.min(amplifier, 3);
             }
 
-            target.addPotionEffect(new PotionEffect(type, durationTicks, amplifier, false, false, true));
+            applyPotionEffectSmart(target, type, durationTicks, amplifier);
         }
 
-        // Special Effects (TODO Đợt 4: bổ sung EXECUTE_POISON / RESURRECTION và chuyển Alchemist_Immortal khỏi FixedMetadataValue)
         for (String spec : data.specialEffects) {
             if ("BẤT_TỬ".equals(spec) || "IMMORTAL".equals(spec)) {
                 target.setMetadata("Alchemist_Immortal", new org.bukkit.metadata.FixedMetadataValue(RPGCore.getInstance(), System.currentTimeMillis() + 10_000L));
             }
         }
+    }
+
+    private void applyPotionEffectSmart(Player target, PotionEffectType type, int newDurationTicks, int newAmplifier) {
+        PotionEffect existing = target.getPotionEffect(type);
+        if (existing != null) {
+            if (type.equals(PotionEffectType.JUMP_BOOST) && existing.getAmplifier() >= 250) {
+                return;
+            }
+            if (existing.getDuration() == -1) {
+                return;
+            }
+
+            int oldAmp = existing.getAmplifier();
+            if (newAmplifier > oldAmp) {
+                target.removePotionEffect(type);
+                target.addPotionEffect(new PotionEffect(type, newDurationTicks, newAmplifier, false, false, true));
+            } else if (newAmplifier == oldAmp) {
+                if (newDurationTicks > existing.getDuration()) {
+                    target.removePotionEffect(type);
+                    target.addPotionEffect(new PotionEffect(type, newDurationTicks, newAmplifier, false, false, true));
+                }
+            }
+            return;
+        }
+
+        target.addPotionEffect(new PotionEffect(type, newDurationTicks, newAmplifier, false, false, true));
     }
 
     private void consumeHandItem(Player player, EquipmentSlot hand) {

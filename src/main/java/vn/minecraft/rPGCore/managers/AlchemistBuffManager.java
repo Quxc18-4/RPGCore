@@ -49,8 +49,46 @@ public class AlchemistBuffManager {
 
         long expiry = System.currentTimeMillis() + (durationSeconds * 1000L);
         Map<String, ActivePotionBuff> map = playerBuffs.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>());
-        // [CƠ CHẾ GHI ĐÈ]: Thuốc mới sẽ ghi đè hoàn toàn thuốc cũ cùng loại
+        // Ghi đè đơn lẻ theo cùng key stat (dùng cho trường hợp gọi lẻ)
         map.put(statName, new ActivePotionBuff(amount, expiry));
+    }
+
+    /**
+     * Thay thế nguyên tử toàn bộ bộ customStats hiện có bằng bộ buff mới.
+     * Nếu newBuffs rỗng hoặc không còn chỉ số hợp lệ, KHÔNG xóa buff cũ.
+     * @return true nếu có ít nhất 1 buff cũ còn hạn vừa bị thay thế.
+     */
+    public boolean replaceBuffs(UUID uuid, Map<String, Double> newBuffs, int durationMinutes) {
+        if (durationMinutes <= 0) return false;
+        return replaceBuffsSeconds(uuid, newBuffs, durationMinutes * 60);
+    }
+
+    public boolean replaceBuffsSeconds(UUID uuid, Map<String, Double> newBuffs, int durationSeconds) {
+        if (uuid == null || newBuffs == null || newBuffs.isEmpty() || durationSeconds <= 0) return false;
+
+        long now = System.currentTimeMillis();
+        long expiry = now + (durationSeconds * 1000L);
+        Map<String, ActivePotionBuff> nextMap = new ConcurrentHashMap<>();
+
+        for (Map.Entry<String, Double> entry : newBuffs.entrySet()) {
+            String statName = entry.getKey();
+            Double amount = entry.getValue();
+            if (statName == null || statName.isEmpty() || amount == null) continue;
+            if (amount == 0.0 || !Double.isFinite(amount)) continue;
+            nextMap.put(statName, new ActivePotionBuff(amount, expiry));
+        }
+
+        if (nextMap.isEmpty()) return false;
+
+        Map<String, ActivePotionBuff> previous = playerBuffs.put(uuid, nextMap);
+        if (previous == null || previous.isEmpty()) return false;
+
+        for (ActivePotionBuff oldBuff : previous.values()) {
+            if (now < oldBuff.expiryTime) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public double getBonus(UUID uuid, String statName) {
