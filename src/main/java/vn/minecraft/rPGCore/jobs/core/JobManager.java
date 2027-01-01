@@ -13,6 +13,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import vn.minecraft.rPGCore.RPGCore;
+import vn.minecraft.rPGCore.brewing.BrewingEngine;
 import vn.minecraft.rPGCore.brewing.PotionData;
 import vn.minecraft.rPGCore.database.MongoManager;
 import vn.minecraft.rPGCore.jobs.quests.QuestAction;
@@ -419,14 +420,20 @@ public class JobManager {
                     }
                 }
             }
-            boolean isPerfect = result.flavorTags != null && result.flavorTags.contains("§a[Cân Bằng Hoàn Hảo]");
+            boolean isPerfect = result.flavorTags != null && result.flavorTags.stream()
+                    .anyMatch(t -> t != null && t.contains("Cân Bằng Hoàn Hảo"));
+            boolean isRefined = result.isEnhanced
+                    || BrewingEngine.hasReachedMaxRebrew(result)
+                    || (result.flavorTags != null && result.flavorTags.stream()
+                    .anyMatch(t -> t != null && t.contains("Tinh Chiết")))
+                    || (result.name != null && result.name.contains("Tinh Chiết"));
             double flavorBonus = 1.0;
             if (isPerfect) flavorBonus += 0.15;
-            if (result.isEnhanced) flavorBonus += 0.15;
+            if (isRefined) flavorBonus += 0.15;
             finalExp *= flavorBonus;
 
             JobQuestManager.handleAction(player, QuestAction.BREW_SUCCESS, 1);
-            if (isPerfect || result.isEnhanced) {
+            if (isPerfect || isRefined) {
                 JobQuestManager.handleAction(player, QuestAction.BREW_PERFECT, 1);
             }
         }
