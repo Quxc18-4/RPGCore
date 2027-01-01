@@ -11,10 +11,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,6 +26,11 @@ public class BrewingEngine {
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile("\\d+(\\.\\d+)?");
     private static final double BINDER_MISSING_PENALTY = 10.0;
+
+    // Mỗi bình chỉ được bồi thảo dược tái nấu tối đa 1 lần (không khóa ghép nhị phân 2 bình)
+    public static final int MAX_REBREW_ENHANCES = 1;
+    public static final String EFFECT_POINTS_META_PREFIX = "_eff_pts:";
+    public static final String REBREW_COUNT_META_KEY = "_rebrew_count";
 
     // Chuẩn hóa alias cũ sang hằng số PaperMC 1.21.11 (đối soát StatusEffect Doc v1.3)
     private static final Map<String, String> EFFECT_ALIASES = Map.of(
@@ -37,7 +45,7 @@ public class BrewingEngine {
             "DAMAGE_RESISTANCE", "RESISTANCE"
     );
 
-    // Trần cấp tối đa khi tiến hóa thuốc (tránh mất cân bằng PvP/Boss với nhóm RPG_OVERRIDE)
+    // Trần cấp tối đa khi tiến hóa nhị phân (tránh mất cân bằng PvP/Boss với nhóm RPG_OVERRIDE)
     private static final Map<String, Integer> MAX_EFFECT_LEVELS = Map.ofEntries(
             Map.entry("JUMP_BOOST", 4),
             Map.entry("SLOWNESS", 3),
@@ -53,6 +61,11 @@ public class BrewingEngine {
             Map.entry("WATER_BREATHING", 1),
             Map.entry("NIGHT_VISION", 1),
             Map.entry("SLOW_FALLING", 1)
+    );
+
+    // Các hiệu ứng Thần Dược không cho phép ghép nhị phân
+    private static final Set<String> NON_FUSABLE_SPECIALS = Set.of(
+            "IMMORTAL", "BẤT_TỬ", "CLEANSE", "THANH_TẨY", "EXECUTE_POISON", "RESURRECTION"
     );
 
     // ==========================================
@@ -124,7 +137,278 @@ public class BrewingEngine {
     }
 
     // ==========================================
-    // OVERLOAD TƯƠNG THÍCH NGƯỢC (cho BrewingManager_5 trước Đợt 2)
+    // HỖ TRỢ TIẾN HÓA NHỊ PHÂN CỘNG DỒN (1->I, 2-3->II, 4-7->III, >=8->IV)
+    // ==========================================
+    public static int getMaxEffectLevel(String rawKey) {
+        String normalized = normalizeEffectKey(rawKey);
+        if (normalized == null) return 3;
+        return MAX_EFFECT_LEVELS.getOrDefault(normalized, 3);
+    }
+
+    /**
+     * Ngưỡng điểm cần để đạt targetLevel: I=1, II=2, III=4, IV=8.
+     */
+    public static int getRequiredPointsForLevel(int targetLevel) {
+        int safeLevel = Math.max(1, targetLevel);
+        if (safeLevel >= 30) return Integer.MAX_VALUE;
+        return 1 << (safeLevel - 1);
+    }
+
+    @Deprecated
+    public static int getRequiredHerbsForNextLevel(int currentLevel) {
+        return getRequiredPointsForLevel(currentLevel);
+    }
+
+    /**
+     * Quy đổi tổng điểm thảo dược cộng dồn sang bậc hiệu ứng (kẹp trần maxLevel):
+     * 1 -> I | 2-3 -> II | 4-7 -> III | >=8 -> IV.
+     */
+    public static int calculateLevelFromPoints(int totalPoints, int maxLevel) {
+        int safeMax = Math.max(1, maxLevel);
+        if (totalPoints <= 0) return 1;
+        int lvl = 32 - Integer.numberOfLeadingZeros(totalPoints);
+        return Math.max(1, Math.min(safeMax, lvl));
+    }
+
+    /**
+     * Trọng số điểm tiến hóa cho mỗi thảo dược (sau này có thể gán 2/4 điểm cho thảo dược hiếm).
+     */
+    public static int getHerbEffectPoints(ItemData item) {
+        return 1;
+    }
+
+    public static int getRebrewCount(PotionData data) {
+        if (data == null || data.sourceHerbMeta == null) return 0;
+        String raw = data.sourceHerbMeta.get(REBREW_COUNT_META_KEY);
+        if (raw == null || raw.isBlank()) return 0;
+        try {
+            return Math.max(0, Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    public static boolean hasReachedMaxRebrew(PotionData data) {
+        return getRebrewCount(data) >= MAX_REBREW_ENHANCES;
+    }
+
+    /**
+     * Ánh xạ dùng chung giữa BrewingEngine và preview GUI của BrewingManager.
+     */
+    public static Set<String> extractHerbEffectKeys(ItemData item) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (item == null || item.id == null) return keys;
+        String id = item.id.toLowerCase(Locale.ROOT);
+        String effect = item.effect != null ? item.effect.toLowerCase(Locale.ROOT) : "";
+
+        if (effect.contains("nhảy cao")) keys.add("JUMP_BOOST");
+        if (effect.contains("kháng lửa")) keys.add("FIRE_RESISTANCE");
+        if (effect.contains("tàng hình")) keys.add("INVISIBILITY");
+        if (effect.contains("thở dưới nước")) keys.add("WATER_BREATHING");
+        if ("herb_toxic_toadstool".equals(id)) keys.add("POISON");
+        if ("herb_wither_weed".equals(id)) keys.add("SLOWNESS");
+        if ("herb_glow_bloom".equals(id)) keys.add("NIGHT_VISION");
+        if ("herb_feather_leaf".equals(id)) keys.add("SLOW_FALLING");
+        return keys;
+    }
+
+    public static boolean isPotionThermal(PotionData data) {
+        if (data == null) return false;
+        if (data.isThermalFlask) return true;
+        return data.specialEffects != null && data.specialEffects.contains("THERMAL_FLASK");
+    }
+
+    public Map<String, Integer> extractEffectLevels(PotionData data) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (data == null || data.potionEffects == null) return map;
+        for (String eff : data.potionEffects) {
+            if (eff == null || eff.isBlank()) continue;
+            String[] parts = eff.split(":");
+            String key = normalizeEffectKey(parts[0]);
+            if (key == null) continue;
+            int lvl = 1;
+            if (parts.length > 1) {
+                try {
+                    lvl = Math.max(1, Integer.parseInt(parts[1].trim()));
+                } catch (NumberFormatException ignored) {
+                    lvl = 1;
+                }
+            }
+            map.put(key, Math.max(map.getOrDefault(key, 0), lvl));
+        }
+        return map;
+    }
+
+    /**
+     * Đọc điểm tiến hóa cộng dồn hiện có trên bình thuốc (tự fallback 2^(L-1) với bình cũ).
+     */
+    public int extractEffectPoints(PotionData data, String rawKey) {
+        String key = normalizeEffectKey(rawKey);
+        if (key == null || data == null) return 0;
+        int lvl = extractEffectLevels(data).getOrDefault(key, 0);
+        int floorFromLevel = lvl > 0 ? getRequiredPointsForLevel(lvl) : 0;
+        int stored = 0;
+        if (data.sourceHerbMeta != null) {
+            String raw = data.sourceHerbMeta.get(EFFECT_POINTS_META_PREFIX + key);
+            if (raw != null && !raw.isBlank()) {
+                try {
+                    stored = Math.max(0, Integer.parseInt(raw.trim()));
+                } catch (NumberFormatException ignored) {
+                    stored = 0;
+                }
+            }
+        }
+        return Math.max(floorFromLevel, stored);
+    }
+
+    /**
+     * Kiểm tra điều kiện ghép tiến hóa nhị phân (trả về null nếu hợp lệ, chuỗi lỗi nếu không).
+     */
+    public String validateFusion(PotionData base, PotionData catalyst) {
+        if (base == null || catalyst == null) {
+            return "§cDữ liệu một trong hai bình thuốc không tồn tại!";
+        }
+        if (base.isRuined || catalyst.isRuined) {
+            return "§cKhông thể ghép Dược Phẩm Phế Thải!";
+        }
+        if (hasNonFusableSpecial(base) || hasNonFusableSpecial(catalyst)) {
+            return "§cKhông thể ghép tiến hóa Thần Dược Thất Truyền!";
+        }
+
+        Map<String, Integer> baseEffects = extractEffectLevels(base);
+        Map<String, Integer> catEffects = extractEffectLevels(catalyst);
+
+        if (baseEffects.isEmpty() || catEffects.isEmpty()) {
+            return "§cHiện chỉ hỗ trợ ghép tiến hóa các bình có Hiệu Ứng Thể Chất (VD: Nhảy Cao I + I → II)!";
+        }
+        if (!baseEffects.keySet().equals(catEffects.keySet())) {
+            return "§cHai bình thuốc phải có cùng loại Hiệu Ứng Thể Chất để ghép!";
+        }
+
+        boolean canUpgradeAny = false;
+        for (Map.Entry<String, Integer> entry : baseEffects.entrySet()) {
+            String key = entry.getKey();
+            int baseLvl = entry.getValue();
+            int catLvl = catEffects.getOrDefault(key, 0);
+            if (baseLvl != catLvl) {
+                return "§cHai bình thuốc phải cùng bậc hiệu ứng để ghép (VD: II + II → III)!";
+            }
+            if (baseLvl < getMaxEffectLevel(key)) {
+                canUpgradeAny = true;
+            }
+        }
+
+        if (!canUpgradeAny) {
+            return "§cHiệu ứng trong bình đã đạt cấp tối đa, không thể tiến hóa thêm!";
+        }
+        return null;
+    }
+
+    public double getFusionSuccessRate(PotionData base, PotionData catalyst, Player alchemist) {
+        if (validateFusion(base, catalyst) != null) return 0.0;
+
+        Map<String, Integer> baseEffects = extractEffectLevels(base);
+        int highestUpgradableLvl = 1;
+        for (Map.Entry<String, Integer> entry : baseEffects.entrySet()) {
+            int lvl = entry.getValue();
+            if (lvl < getMaxEffectLevel(entry.getKey()) && lvl > highestUpgradableLvl) {
+                highestUpgradableLvl = lvl;
+            }
+        }
+
+        int targetLevel = highestUpgradableLvl + 1;
+        double rate;
+        if (targetLevel <= 2) rate = 95.0;
+        else if (targetLevel == 3) rate = 85.0;
+        else rate = 70.0;
+
+        if (isAlchemistJob(alchemist)) {
+            rate += AlchemistJob.getSuccessRateBonus(alchemist);
+        } else {
+            rate -= 15.0;
+        }
+        return Math.max(5.0, Math.min(100.0, rate));
+    }
+
+    public PotionData evaluateFusion(PotionData base, PotionData catalyst, Player alchemist) {
+        if (validateFusion(base, catalyst) != null) return null;
+
+        PotionData result = new PotionData(UUID.randomUUID().toString());
+        double successRate = getFusionSuccessRate(base, catalyst, alchemist);
+        if (Math.random() * 100.0 > successRate) {
+            return makeRuined(result, "§8Dược Phẩm Phế Thải", "§c[Kinh Tởm]");
+        }
+
+        Map<String, Integer> baseEffects = extractEffectLevels(base);
+        boolean hasManaStat = false;
+        int highestNextLvl = 1;
+
+        mergeSourceHerbMeta(result.sourceHerbMeta, base.sourceHerbMeta);
+        mergeSourceHerbMeta(result.sourceHerbMeta, catalyst.sourceHerbMeta);
+
+        result.potionEffects.clear();
+        for (Map.Entry<String, Integer> entry : baseEffects.entrySet()) {
+            String key = entry.getKey();
+            int maxLvl = getMaxEffectLevel(key);
+            int sumPts = extractEffectPoints(base, key) + extractEffectPoints(catalyst, key);
+            int nextLvl = Math.min(maxLvl, Math.max(entry.getValue() + 1, calculateLevelFromPoints(sumPts, maxLvl)));
+            int cappedPts = Math.min(sumPts, getRequiredPointsForLevel(maxLvl));
+            result.potionEffects.add(key + ":" + nextLvl);
+            result.sourceHerbMeta.put(EFFECT_POINTS_META_PREFIX + key, String.valueOf(cappedPts));
+            if (nextLvl > highestNextLvl) highestNextLvl = nextLvl;
+        }
+
+        int maxRebrew = Math.max(getRebrewCount(base), getRebrewCount(catalyst));
+        if (maxRebrew > 0) {
+            result.sourceHerbMeta.put(REBREW_COUNT_META_KEY, String.valueOf(maxRebrew));
+        }
+
+        result.isEnhanced = true;
+        result.enhanceTier = Math.max(Math.max(base.enhanceTier, catalyst.enhanceTier) + 1, highestNextLvl - 1);
+        result.durationMinutes = Math.max(1, Math.max(base.durationMinutes, catalyst.durationMinutes));
+        result.toxicityPoints = Math.max(base.toxicityPoints, catalyst.toxicityPoints);
+        result.isManaPotion = base.isManaPotion || catalyst.isManaPotion;
+        result.isBound = base.isBound || catalyst.isBound;
+        result.colorR = base.colorR;
+        result.colorG = base.colorG;
+        result.colorB = base.colorB;
+
+        if (base.customStats != null) result.customStats.putAll(base.customStats);
+        if (catalyst.customStats != null) {
+            for (Map.Entry<String, Double> entry : catalyst.customStats.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null || !Double.isFinite(entry.getValue())) continue;
+                double existing = result.customStats.getOrDefault(entry.getKey(), Double.NEGATIVE_INFINITY);
+                result.customStats.put(entry.getKey(), Math.max(existing, entry.getValue()));
+                if (entry.getKey().toLowerCase(Locale.ROOT).contains("năng lượng")) hasManaStat = true;
+            }
+        }
+        if (hasManaStat) result.isManaPotion = true;
+
+        copyFusedTags(result.flavorTags, base.flavorTags);
+        copyFusedTags(result.flavorTags, catalyst.flavorTags);
+        addUniqueTag(result.flavorTags, "§d[Hiệu Ứng Bậc " + (result.enhanceTier + 1) + "]");
+
+        if (isPotionThermal(base) || isPotionThermal(catalyst)) {
+            result.isThermalFlask = true;
+            if (!result.specialEffects.contains("THERMAL_FLASK")) {
+                result.specialEffects.add("THERMAL_FLASK");
+            }
+        }
+
+        boolean hasStats = false;
+        for (String key : result.customStats.keySet()) {
+            if (!key.contains("tức thì")) {
+                hasStats = true;
+                break;
+            }
+        }
+        String baseName = hasStats ? "Thuốc Hỗn Hợp" : "Thuốc Đa Dụng";
+        result.name = "§d§l" + baseName + " Tiến Hóa";
+        return result;
+    }
+
+    // ==========================================
+    // OVERLOAD TƯƠNG THÍCH NGƯỢC
     // ==========================================
     @Deprecated
     public double getSuccessRate(List<ItemData> ingredients, Player alchemist, boolean isEnhancing) {
@@ -139,7 +423,7 @@ public class BrewingEngine {
     }
 
     // ==========================================
-    // HÀM CHUẨN ĐỢT 1: TÍNH TỈ LỆ THÀNH CÔNG
+    // HÀM CHUẨN: TÍNH TỈ LỆ THÀNH CÔNG
     // ==========================================
     public double getSuccessRate(
             List<ItemData> mainIngredients,
@@ -161,7 +445,6 @@ public class BrewingEngine {
         int mainHerbCount = 0;
         boolean hasDryVine = false;
 
-        // CHỈ Thảo Dược Chính mới bị trừ % tỉ lệ thành công
         for (ItemData ing : safeMain) {
             if (ing == null || ing.id == null) continue;
             if (ing.category == ItemManager.Category.MISC
@@ -189,7 +472,6 @@ public class BrewingEngine {
             successRate -= (drop * penaltyMultiplier);
         }
 
-        // Phạt thiếu chất kết dính herb_dry_vine khi kết hợp >= 2 thảo dược chính
         if (mainHerbCount >= 2 && !hasDryVine) {
             successRate -= BINDER_MISSING_PENALTY;
         }
@@ -202,7 +484,6 @@ public class BrewingEngine {
             successRate -= 20.0;
         }
 
-        // Xử lý Dung Môi sau cùng (Huyết Tế chốt cứng 100%)
         for (ItemData solv : safeSolvents) {
             if (solv == null || solv.id == null) continue;
             if ("herb_solvent_dilution".equals(solv.id)) successRate += 20.0;
@@ -215,7 +496,7 @@ public class BrewingEngine {
     }
 
     // ==========================================
-    // HÀM CHUẨN ĐỢT 1: ĐÁNH GIÁ & TIẾN HÓA THUỐC
+    // HÀM CHUẨN: NẤU MỚI & BỒI DƯỢC CỘNG DỒN NHỊ PHÂN (1->I, 2-3->II, 4-7->III, >=8->IV)
     // ==========================================
     public PotionData evaluate(
             List<ItemData> mainIngredients,
@@ -239,7 +520,9 @@ public class BrewingEngine {
         int alchLevel = isAlchemist ? Math.max(0, jobData.getLevel("ALCHEMIST")) : 0;
 
         String waterId = waterItem != null ? waterItem.id : null;
-        boolean isThermalFlask = isFilledThermalFlask(waterId);
+        boolean waterIsThermal = isFilledThermalFlask(waterId);
+        boolean baseIsThermal = isPotionThermal(basePotion);
+        boolean isThermalBacked = waterIsThermal || baseIsThermal;
         String normalizedWaterId = normalizeWaterId(waterId);
 
         // 1. Kiểm tra Công thức Thất truyền (so khớp multiset, hỗ trợ bình sứ cách nhiệt)
@@ -252,11 +535,12 @@ public class BrewingEngine {
                     result.colorG = matchedRecipe.g;
                     result.colorB = matchedRecipe.b;
                     result.durationMinutes = 30;
-                    result.toxicityPoints = 0.0; // SecretRecipe không tích độc nền
+                    result.toxicityPoints = 0.0;
                     if (matchedRecipe.specialEffect != null) {
                         result.specialEffects.add(matchedRecipe.specialEffect);
                     }
-                    if (isThermalFlask) {
+                    if (waterIsThermal) {
+                        result.isThermalFlask = true;
                         result.specialEffects.add("THERMAL_FLASK");
                     }
                     result.customStats.putAll(matchedRecipe.customStats);
@@ -292,21 +576,24 @@ public class BrewingEngine {
             }
         }
 
-        // 3. Quay tỉ lệ thành công TRƯỚC khi gắn bất kỳ tag nào (chống rò tag sang thuốc hỏng)
+        // 3. Quay tỉ lệ thành công TRƯỚC khi gắn tag
         double successRate = getSuccessRate(safeMain, safeFlavors, safeSolvents, alchemist, basePotion != null);
         if (Math.random() * 100.0 > successRate) {
             return makeRuined(result, "§8Dược Phẩm Phế Thải", "§c[Kinh Tởm]");
         }
 
-        // 4. Kế thừa dữ liệu gốc nếu là Cường Hóa / Tiến Hóa thuốc
+        // 4. Kế thừa dữ liệu gốc nếu bồi thêm thảo dược / gia vị vào bình sẵn có
         Map<String, Integer> effectLevels = new LinkedHashMap<>();
+        Set<String> lockedBaseEffectKeys = new HashSet<>();
         int baseDuration = 10;
+        double baseToxCarried = 0.0;
 
         if (basePotion != null) {
             result.isEnhanced = true;
-            result.enhanceTier = basePotion.enhanceTier + 1;
+            result.enhanceTier = basePotion.enhanceTier;
+            result.isBound = basePotion.isBound;
             baseDuration = Math.max(1, basePotion.durationMinutes);
-            result.toxicityPoints = basePotion.toxicityPoints;
+            baseToxCarried = basePotion.toxicityPoints;
             result.isManaPotion = basePotion.isManaPotion;
             if (basePotion.customStats != null) result.customStats.putAll(basePotion.customStats);
             if (basePotion.specialEffects != null) {
@@ -322,34 +609,16 @@ public class BrewingEngine {
             if (basePotion.flavorTags != null) {
                 for (String tag : basePotion.flavorTags) {
                     if (tag == null || tag.trim().isEmpty()) continue;
-                    // Không kế thừa [Song Sinh] để tránh dupe x2 miễn phí khi cường hóa lại
-                    if (tag.contains("[Song Sinh]")) continue;
-                    // Dung môi purifying dọn tag vị gắt cũ
+                    if (tag.contains("[Song Sinh]") || tag.contains("[Bản sao") || tag.contains("[Không hoàn vỏ]")) continue;
                     if (hasPurifying && isHarshTag(tag)) continue;
                     addUniqueTag(result.flavorTags, tag);
                 }
             }
-            // Nạp toàn bộ potionEffects cũ vào Map để tiến hóa cộng dồn cấp bậc (không trùng dòng)
-            if (basePotion.potionEffects != null) {
-                for (String eff : basePotion.potionEffects) {
-                    if (eff == null || eff.isBlank()) continue;
-                    String[] parts = eff.split(":");
-                    String key = normalizeEffectKey(parts[0]);
-                    if (key == null) continue;
-                    int lvl = 1;
-                    if (parts.length > 1) {
-                        try {
-                            lvl = Math.max(1, Integer.parseInt(parts[1].trim()));
-                        } catch (NumberFormatException ignored) {
-                            lvl = 1;
-                        }
-                    }
-                    effectLevels.put(key, effectLevels.getOrDefault(key, 0) + lvl);
-                }
-            }
+            effectLevels.putAll(extractEffectLevels(basePotion));
+            lockedBaseEffectKeys.addAll(effectLevels.keySet());
         }
 
-        // 5. Phân tích Ngũ Vị (chỉ Thảo Dược Chính chịu phạt trùng > 3)
+        // 5. Phân tích Ngũ Vị
         FlavorStats flavors = new FlavorStats(safeMain, safeFlavors, waterItem);
 
         double efficiencyMultiplier = 0.5;
@@ -365,7 +634,7 @@ public class BrewingEngine {
             }
         }
 
-        // 6. Tính Độc Tính & Hình Phạt Vị Gắt (vị ngọt gánh 0.5; Cam Thảo Dại khử riêng Đắng/Chua)
+        // 6. Tính Độc Tính & Hình Phạt Vị Gắt
         double harshPoints = flavors.getHarshFlavors();
         double sweetCap = flavors.sweet * 0.5;
 
@@ -374,44 +643,43 @@ public class BrewingEngine {
         double overSour = Math.max(0.0, flavors.sour - sweetCap - flavors.licoriceSourNeutralize);
         double finalToxicity = overSpicy + overBitter + overSour;
 
-        // Độc tính nền 3.0 - 5.0 điểm/bình (chặn spam bình ngọt)
         double baseToxicity = safeMain.isEmpty() ? 3.0 : Math.min(5.0, 3.0 + Math.max(0, safeMain.size() - 1) * 0.5);
+        double addedToxicity = 0.0;
 
         boolean hasHarshPenalty = false;
         if (!hasPurifying) {
-            result.toxicityPoints += baseToxicity + (finalToxicity * 10.0);
+            addedToxicity = baseToxicity + (finalToxicity * 10.0);
 
-            // Rà bậc an toàn theo RPG_OVERRIDE (WITHER:1 / POISON:1 thay vì :2 tránh DoT giết tức khắc)
             if (overSpicy > 2.0) {
-                addEffectLevel(effectLevels, "WITHER", 1);
+                ensureEffectAtLeastOne(effectLevels, lockedBaseEffectKeys, "WITHER");
                 addUniqueTag(result.flavorTags, "§c[Rát Dạ Dày]");
                 hasHarshPenalty = true;
             }
             if (overBitter > 2.0) {
-                addEffectLevel(effectLevels, "BLINDNESS", 1);
+                ensureEffectAtLeastOne(effectLevels, lockedBaseEffectKeys, "BLINDNESS");
                 addUniqueTag(result.flavorTags, "§8[Mờ Mắt]");
                 hasHarshPenalty = true;
             }
             if (overSour > 2.0) {
-                addEffectLevel(effectLevels, "POISON", 1);
+                ensureEffectAtLeastOne(effectLevels, lockedBaseEffectKeys, "POISON");
                 addUniqueTag(result.flavorTags, "§2[Trào Ngược]");
                 hasHarshPenalty = true;
             }
 
             if (hasHarshPenalty) {
-                efficiencyMultiplier *= 0.6; // Mất 40% chỉ số nếu dính debuff vị gắt
+                efficiencyMultiplier *= 0.6;
             } else if (finalToxicity > 3.0) {
                 efficiencyMultiplier *= 0.8;
                 addUniqueTag(result.flavorTags, "§c[Quá Khó Uống] §7- Bị giảm dược tính");
             }
         }
 
-        // 7. THỨ TỰ DUNG MÔI (1): Hệ số nhân hiệu quả
+        // 7. Hệ số nhân hiệu quả dung môi
         if (hasDilution) efficiencyMultiplier *= 0.8;
         if (hasVolatile) efficiencyMultiplier *= 1.3;
         if (hasResonance) efficiencyMultiplier *= 0.7;
 
-        // 8. THỨ TỰ DUNG MÔI (2): Thời lượng vị Mặn & bảo toàn duration gốc khi cường hóa
+        // 8. Thời lượng vị Mặn & bảo toàn duration gốc khi bồi dược
         int addedDuration = (int) (flavors.salty * 2);
         if (basePotion != null) {
             int scaledAdded = efficiencyMultiplier < 1.0 ? (int) Math.floor(addedDuration * efficiencyMultiplier) : addedDuration;
@@ -423,7 +691,9 @@ public class BrewingEngine {
                     : Math.max(1, rawDuration);
         }
 
-        // 9. Đổ dữ liệu stats & effects CHỈ từ Thảo Dược Chính
+        // 9. Đổ stats & cộng điểm tiến hóa nhị phân từng hiệu ứng thể chất
+        Map<String, Integer> addedEffectPoints = new LinkedHashMap<>();
+
         for (ItemData item : safeMain) {
             if (item.id == null) continue;
             String id = item.id.toLowerCase(Locale.ROOT);
@@ -456,15 +726,12 @@ public class BrewingEngine {
             else if (effect.contains("xuyên kháng phép")) addStat(result, "Tỉ lệ xuyên kháng phép", finalVal);
             else if (effect.contains("hồi máu tức thì")) addStat(result, "Hồi máu tức thì (%)", finalVal);
             else if (effect.contains("hồi năng lượng tức thì")) addStat(result, "Hồi năng lượng tức thì (%)", finalVal);
-                // Bổ sung herb_venom_tongue: Sát thương phép thuật
             else if ((effect.contains("sát thương phép thuật") || effect.contains("sát thương phép") || "herb_venom_tongue".equals(id))
                     && !effect.contains("xuyên")) {
                 if (value > 0.0) {
                     addStat(result, "Sát thương phép thuật", finalVal);
                 }
-            }
-            // Bổ sung herb_wisdom_fruit: +100% Kinh nghiệm
-            else if (effect.contains("kinh nghiệm") || "herb_wisdom_fruit".equals(id)) {
+            } else if (effect.contains("kinh nghiệm") || "herb_wisdom_fruit".equals(id)) {
                 double expBase = value > 0.0 ? value : 100.0;
                 addStat(result, "Kinh nghiệm", expBase * efficiencyMultiplier);
             }
@@ -474,42 +741,86 @@ public class BrewingEngine {
             if (effect.contains("độc tử thần") && !result.specialEffects.contains("EXECUTE_POISON")) result.specialEffects.add("EXECUTE_POISON");
             if (effect.contains("hồi sinh tại chỗ") && !result.specialEffects.contains("RESURRECTION")) result.specialEffects.add("RESURRECTION");
 
-            // Hiệu ứng thể chất (chuẩn hóa JUMP_BOOST + bổ sung 4 thảo dược còn thiếu)
-            if (effect.contains("nhảy cao")) addEffectLevel(effectLevels, "JUMP_BOOST", 1);
-            if (effect.contains("kháng lửa")) addEffectLevel(effectLevels, "FIRE_RESISTANCE", 1);
-            if (effect.contains("tàng hình")) addEffectLevel(effectLevels, "INVISIBILITY", 1);
-            if (effect.contains("thở dưới nước")) addEffectLevel(effectLevels, "WATER_BREATHING", 1);
-            if ("herb_toxic_toadstool".equals(id)) addEffectLevel(effectLevels, "POISON", 1);
-            if ("herb_wither_weed".equals(id)) addEffectLevel(effectLevels, "SLOWNESS", 1);
-            if ("herb_glow_bloom".equals(id)) addEffectLevel(effectLevels, "NIGHT_VISION", 1);
-            if ("herb_feather_leaf".equals(id)) addEffectLevel(effectLevels, "SLOW_FALLING", 1);
+            int herbPts = getHerbEffectPoints(item);
+            for (String effKey : extractHerbEffectKeys(item)) {
+                String normalized = normalizeEffectKey(effKey);
+                if (normalized != null) {
+                    addedEffectPoints.put(normalized, addedEffectPoints.getOrDefault(normalized, 0) + herbPts);
+                }
+            }
 
             if (id.contains("mana_shroom") || id.contains("mana_root")) {
                 result.isManaPotion = true;
             }
         }
 
+        // Quy đổi cộng dồn nhị phân: 1->I | 2-3->II | 4-7->III | >=8->IV
+        boolean upgradedByHerbs = false;
+        int highestEvolvedLevel = 0;
+
+        for (Map.Entry<String, Integer> entry : addedEffectPoints.entrySet()) {
+            String key = entry.getKey();
+            int addedPts = entry.getValue();
+            int maxLvl = getMaxEffectLevel(key);
+            int basePts = (basePotion != null && lockedBaseEffectKeys.contains(key))
+                    ? extractEffectPoints(basePotion, key)
+                    : 0;
+            int totalPts = basePts + addedPts;
+            int newLvl = calculateLevelFromPoints(totalPts, maxLvl);
+            int prevLvl = effectLevels.getOrDefault(key, 0);
+            int finalLvl = Math.max(prevLvl, newLvl);
+            int cappedPts = Math.min(totalPts, getRequiredPointsForLevel(maxLvl));
+
+            effectLevels.put(key, finalLvl);
+            result.sourceHerbMeta.put(EFFECT_POINTS_META_PREFIX + key, String.valueOf(cappedPts));
+
+            if (basePotion != null && lockedBaseEffectKeys.contains(key) && finalLvl > prevLvl) {
+                upgradedByHerbs = true;
+            }
+            if (finalLvl >= 2 && finalLvl > highestEvolvedLevel) {
+                highestEvolvedLevel = finalLvl;
+            }
+        }
+
+        if (upgradedByHerbs || (basePotion == null && highestEvolvedLevel >= 2)) {
+            int baseTier = basePotion != null ? basePotion.enhanceTier : 0;
+            result.enhanceTier = Math.max(baseTier, highestEvolvedLevel - 1);
+            result.flavorTags.removeIf(t -> t != null && t.contains("[Tiến Hóa Bậc"));
+            addUniqueTag(result.flavorTags, "§d[Tiến Hóa Bậc " + (result.enhanceTier + 1) + "]");
+        }
+
+        // Đánh dấu đã dùng 1 lượt bồi thảo dược (nấu mới từ nước không tăng cờ này, kể cả khi Alchemist crit)
+        if (basePotion != null) {
+            result.sourceHerbMeta.put(REBREW_COUNT_META_KEY, String.valueOf(getRebrewCount(basePotion) + 1));
+        }
+
         // Xuất lại potionEffects từ Map duy nhất (đã kẹp trần cấp)
         result.potionEffects.clear();
         for (Map.Entry<String, Integer> entry : effectLevels.entrySet()) {
-            int maxLvl = MAX_EFFECT_LEVELS.getOrDefault(entry.getKey(), 3);
+            int maxLvl = getMaxEffectLevel(entry.getKey());
             int capped = Math.max(1, Math.min(maxLvl, entry.getValue()));
             result.potionEffects.add(entry.getKey() + ":" + capped);
         }
 
         recordSourceHerbs(result, safeMain);
 
-        // 10. THỨ TỰ DUNG MÔI (3): Thời lượng, độc tính và tag đặc biệt
-        if (hasStasis) {
-            result.durationMinutes *= 2;
-            result.toxicityPoints += 10.0;
-        }
-        if (hasPurifying) {
+        // 10. Độc tính bình sứ & dung môi (chỉ giảm 20% lên phần độc mới khi tái nấu)
+        if (!hasPurifying) {
+            if (isThermalBacked) {
+                addedToxicity *= 0.8;
+            }
+            result.toxicityPoints = baseToxCarried + addedToxicity;
+        } else {
             result.toxicityPoints = 0.0;
             result.durationMinutes = Math.max(1, result.durationMinutes / 2);
         }
+
+        if (hasStasis) {
+            result.durationMinutes *= 2;
+            result.toxicityPoints += hasPurifying ? 0.0 : (isThermalBacked ? 8.0 : 10.0);
+        }
         if (hasSacrifice) {
-            result.toxicityPoints += 20.0;
+            result.toxicityPoints += hasPurifying ? 0.0 : (isThermalBacked ? 16.0 : 20.0);
             addUniqueTag(result.flavorTags, "§4[Huyết Tế]");
         }
         if (hasResonance) {
@@ -519,21 +830,16 @@ public class BrewingEngine {
             addUniqueTag(result.flavorTags, "§d[Song Sinh]");
         }
 
-        // 11. THỨ TỰ DUNG MÔI (4): Bình sứ cách nhiệt giảm 20% độc cuối cùng
-        if (isThermalFlask) {
-            if (!hasPurifying) {
-                result.toxicityPoints *= 0.8;
-            }
+        if (isThermalBacked) {
+            result.isThermalFlask = true;
             if (!result.specialEffects.contains("THERMAL_FLASK")) {
                 result.specialEffects.add("THERMAL_FLASK");
             }
         }
 
-        // 12. THỨ TỰ DUNG MÔI (5): Pha màu (sửa màu mặc định hợp lý cho thuốc hoàn toàn Vô vị)
+        // 11. Pha màu
         if (flavors.isCompletelyTasteless()) {
-            result.colorR = 130;
-            result.colorG = 180;
-            result.colorB = 220;
+            result.colorR = 130; result.colorG = 180; result.colorB = 220;
         } else if (flavors.spicy > 0 && flavors.spicy >= Math.max(flavors.sweet, Math.max(flavors.bitter, Math.max(flavors.salty, flavors.sour)))) {
             result.colorR = 255; result.colorG = 50; result.colorB = 50;
         } else if (flavors.sweet >= Math.max(flavors.bitter, Math.max(flavors.salty, flavors.sour))) {
@@ -546,7 +852,7 @@ public class BrewingEngine {
             result.colorR = 255; result.colorG = 255; result.colorB = 50;
         }
 
-        // 13. Định danh tên thuốc
+        // 12. Định danh tên thuốc
         boolean hasHeal = result.customStats.containsKey("Hồi máu tức thì (%)") || result.specialEffects.contains("HEAL_INSTANT");
         boolean hasMana = result.customStats.containsKey("Hồi năng lượng tức thì (%)") || result.specialEffects.contains("RESTORE_MANA");
         boolean hasVanilla = !result.potionEffects.isEmpty();
@@ -566,7 +872,8 @@ public class BrewingEngine {
         else if (hasStats) baseName = "Thuốc Tăng Cường";
         else if (hasVanilla) baseName = "Thuốc Đa Dụng";
 
-        if (basePotion != null) result.name = "§d§l" + baseName + " Cường Hóa";
+        if (upgradedByHerbs || (basePotion == null && highestEvolvedLevel >= 2)) result.name = "§d§l" + baseName + " Tiến Hóa";
+        else if (basePotion != null) result.name = "§d§l" + baseName + " Cường Hóa";
         else if (result.isEnhanced && alchemist != null && AlchemistJob.hasUltimate(alchemist, "ALCH_ULT_1")) result.name = "§5§l" + baseName + " Siêu Cấp";
         else if (isAlchemist && alchLevel >= 40) result.name = "§6" + baseName + " Cô Đặc";
         else if (isAlchemist && alchLevel >= 20) result.name = "§e" + baseName + " Tinh Khiết";
@@ -583,6 +890,47 @@ public class BrewingEngine {
     // ==========================================
     // HELPERS
     // ==========================================
+    private static boolean hasNonFusableSpecial(PotionData data) {
+        if (data == null || data.specialEffects == null) return false;
+        for (String spec : data.specialEffects) {
+            if (spec != null && NON_FUSABLE_SPECIALS.contains(spec)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void mergeSourceHerbMeta(Map<String, String> target, Map<String, String> src) {
+        if (target == null || src == null) return;
+        for (Map.Entry<String, String> entry : src.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || entry.getValue() == null) continue;
+            if (REBREW_COUNT_META_KEY.equals(key) || key.startsWith(EFFECT_POINTS_META_PREFIX)) continue;
+            int add = 0;
+            try { add = Integer.parseInt(entry.getValue().trim()); } catch (NumberFormatException ignored) {}
+            int prev = 0;
+            String old = target.get(key);
+            if (old != null) {
+                try { prev = Integer.parseInt(old.trim()); } catch (NumberFormatException ignored) {}
+            }
+            target.put(key, String.valueOf(prev + Math.max(0, add)));
+        }
+    }
+
+    private static void copyFusedTags(List<String> target, List<String> src) {
+        if (src == null) return;
+        for (String tag : src) {
+            if (tag == null || tag.trim().isEmpty()) continue;
+            if (tag.contains("[Song Sinh]")
+                    || tag.contains("[Bản sao")
+                    || tag.contains("[Không hoàn vỏ]")
+                    || tag.contains("[Tiến Hóa Bậc")) {
+                continue;
+            }
+            addUniqueTag(target, tag);
+        }
+    }
+
     private static boolean isAlchemistJob(Player player) {
         if (player == null) return false;
         PlayerJobData data = JobManager.getPlayerData(player);
@@ -624,6 +972,7 @@ public class BrewingEngine {
 
     private static PotionData makeRuined(PotionData result, String name, String tag) {
         result.isRuined = true;
+        result.isThermalFlask = false;
         result.name = name;
         result.toxicityPoints = 0.0;
         result.customStats.clear();
@@ -638,10 +987,11 @@ public class BrewingEngine {
         result.customStats.put(key, result.customStats.getOrDefault(key, 0.0) + value);
     }
 
-    private static void addEffectLevel(Map<String, Integer> map, String key, int add) {
+    private static void ensureEffectAtLeastOne(Map<String, Integer> map, Set<String> lockedBaseKeys, String key) {
         String normalized = normalizeEffectKey(key);
         if (normalized == null) return;
-        map.put(normalized, map.getOrDefault(normalized, 0) + add);
+        if (lockedBaseKeys.contains(normalized)) return;
+        map.putIfAbsent(normalized, 1);
     }
 
     private static String normalizeEffectKey(String raw) {
