@@ -140,7 +140,7 @@ public class MerchantJob extends RPGJob {
         ItemStack item = baseItem.clone(); ItemMeta meta = item.getItemMeta();
         int currentBought = data.getPurchasedAmount(purchaseId);
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA MỞ KHÓA"); meta.setLore(Arrays.asList("§7Yêu cầu Cấp độ Thương Nhân: §b" + reqLevel)); item.setType(Material.BARRIER);
+            meta.setDisplayName("§c§lCHƯA MỞ KHÓA"); meta.setLore(Arrays.asList("§7Yêu cầu Cấp độ Thương Nhân: §b" + reqLevel)); item.setType(Material.BARRIER);
         } else if (currentBought >= maxStock) {
             meta.setDisplayName("§8§m" + org.bukkit.ChatColor.stripColor(meta.getDisplayName())); meta.setLore(Arrays.asList("§c§lĐÃ HẾT HÀNG THÁNG NÀY"));
         } else {

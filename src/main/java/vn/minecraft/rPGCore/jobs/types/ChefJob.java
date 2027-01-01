@@ -209,7 +209,7 @@ public class ChefJob extends RPGJob {
         int currentBought = data.getPurchasedAmount(purchaseId);
 
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA M mở KHÓA");
+            meta.setDisplayName("§c§lCHƯA MỞ KHÓA");
             meta.setLore(java.util.Arrays.asList("§7Yêu cầu Cấp độ Đầu Bếp: §b" + reqLevel));
             item.setType(Material.BARRIER);
         } else if (currentBought >= maxStock) {
@@ -236,7 +236,7 @@ public class ChefJob extends RPGJob {
         int currentBought = data.getPurchasedAmount(purchaseId);
 
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA MỞ KHÓA");
+            meta.setDisplayName("§c§lCHƯA MỞ KHÓA");
             meta.setLore(java.util.Arrays.asList("§7Yêu cầu Cấp độ Đầu Bếp: §b" + reqLevel));
             item.setType(Material.BARRIER);
         } else if (currentBought >= maxStock) {

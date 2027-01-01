@@ -270,7 +270,6 @@ public class AlchemistJob extends RPGJob {
 
         int currentBought = data.getPurchasedAmount(purchaseId);
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA MỞ KHÓA"); meta.setLore(Arrays.asList("§7Yêu cầu Cấp độ Dược Sư: §d" + reqLevel)); item.setType(Material.BARRIER);
             meta.setDisplayName("§c§lCHƯA MỞ KHÓA");
             meta.setLore(Collections.singletonList("§7Yêu cầu Cấp độ Dược Sư: §d" + reqLevel));
             item.setType(Material.BARRIER);

@@ -175,7 +175,7 @@ public class FarmerJob extends RPGJob {
         int currentBought = data.getPurchasedAmount(purchaseId);
 
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA MỞ KHÓA");
+            meta.setDisplayName("§c§lsCHƯA MỞ KHÓA");
             meta.setLore(java.util.Arrays.asList("§7Yêu cầu Cấp độ Nông Dân: §b" + reqLevel));
             item.setType(Material.BARRIER);
         } else if (currentBought >= maxStock) {
@@ -202,7 +202,7 @@ public class FarmerJob extends RPGJob {
         int currentBought = data.getPurchasedAmount(purchaseId);
 
         if (!isUnlocked) {
-            meta.setDisplayName("§c§l🔒 CHƯA MỞ KHÓA");
+            meta.setDisplayName("§c§lCHƯA MỞ KHÓA");
             meta.setLore(java.util.Arrays.asList("§7Yêu cầu Cấp độ Nông Dân: §b" + reqLevel));
             item.setType(Material.BARRIER);
         } else if (currentBought >= maxStock) {
