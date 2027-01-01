@@ -18,6 +18,7 @@ import vn.minecraft.rPGCore.RPGCore;
 import vn.minecraft.rPGCore.classes.ClassManager;
 import vn.minecraft.rPGCore.classes.RPGClass;
 import vn.minecraft.rPGCore.database.MongoManager;
+import vn.minecraft.rPGCore.managers.ToxicityManager;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -53,6 +54,11 @@ public class PlayerManager {
         return accountCollection;
     }
 
+    private ToxicityManager getToxicityManager() {
+        RPGCore core = RPGCore.getInstance();
+        return (core != null) ? core.getToxicityManager() : null;
+    }
+
     /**
      * Lấy số slot tối đa của tài khoản từ collection player_accounts (mặc định = 2, tối đa = 10)
      */
@@ -65,7 +71,7 @@ public class PlayerManager {
     }
 
     /**
-     * Giá mở khóa (VNĐ) đồng giá 100.000đ cho mỗi Slot từ 3 -> 10
+     * Giá mở khóa (VNĐ) đồng giá 100.000đ cho mỗi Slot từ 3 -> 10 (code hiện trả 50_000)
      */
     public int getSlotUnlockCostVnd(int slotNum) {
         if (slotNum <= 2) return 0;
@@ -144,10 +150,10 @@ public class PlayerManager {
                             return;
                         }
 
-                        // Bước A: Lưu đồng bộ slot hiện tại vào MongoDB
+                        // Bước A: Lưu đồng bộ slot hiện tại vào MongoDB (bao gồm cả toxicity của slot cũ)
                         savePlayer(uuid, false, false);
 
-                        // Bước B: Dọn dẹp trạng thái slot cũ & nạp dữ liệu targetSlot
+                        // Bước B: Dọn dẹp trạng thái slot cũ & nạp dữ liệu targetSlot (bao gồm toxicity của slot mới)
                         applySlotDocument(player, rpgPlayer, targetSlotDoc);
 
                         // Bước C: Cập nhật active_slot & mốc cooldown 15 phút
@@ -384,6 +390,12 @@ public class PlayerManager {
             rpgPlayer.setClass(defaultClass);
         }
 
+        // [ĐỘC TÍNH]: Nạp toxicityPoints & manaSickness theo từng Slot (chặn relog & reset đúng khi tạo Slot mới)
+        ToxicityManager toxManager = getToxicityManager();
+        if (toxManager != null) {
+            toxManager.loadPlayer(player.getUniqueId(), doc != null ? doc : new Document());
+        }
+
         rpgPlayer.updateMaxStats();
         rpgPlayer.updateExpBar();
         rpgPlayer.updateEquipmentStats();
@@ -429,7 +441,7 @@ public class PlayerManager {
             enderChestBase64 = itemArrayToBase64(bukkitPlayer.getEnderChest().getContents());
         }
 
-        return new Document("class", rpgPlayer.getCurrentClass().getId())
+        Document slotDoc = new Document("class", rpgPlayer.getCurrentClass().getId())
                 .append("level", rpgPlayer.getLevel())
                 .append("resource", rpgPlayer.getCurrentResource())
                 .append("exp", rpgPlayer.getCurrentExp())
@@ -440,6 +452,16 @@ public class PlayerManager {
                 .append("skills_data", skillsDoc)
                 .append("vanilla_inventory", inventoryBase64)
                 .append("ender_chest", enderChestBase64);
+
+        // [ĐỘC TÍNH]: Ghi snapshot toxicityPoints & manaSickness vào Document của Slot hiện tại
+        if (bukkitPlayer != null) {
+            ToxicityManager toxManager = getToxicityManager();
+            if (toxManager != null) {
+                toxManager.savePlayer(bukkitPlayer.getUniqueId(), slotDoc);
+            }
+        }
+
+        return slotDoc;
     }
 
     // --- CƠ CHẾ LƯU DỮ LIỆU THEO ACTIVE SLOT ---
@@ -450,6 +472,14 @@ public class PlayerManager {
             Document slotDoc = buildSlotDocument(rpgPlayer);
 
             Player bukkitPlayer = rpgPlayer.getBukkitPlayer();
+            if (bukkitPlayer == null) {
+                // Fallback nếu Bukkit Player đã null: vẫn ghi toxicity theo uuid truyền vào
+                ToxicityManager toxManager = getToxicityManager();
+                if (toxManager != null) {
+                    toxManager.savePlayer(uuid, slotDoc);
+                }
+            }
+
             String playerName = (bukkitPlayer != null && bukkitPlayer.isOnline()) ? bukkitPlayer.getName() : "Unknown";
 
             Bson updates = Updates.combine(
@@ -462,16 +492,25 @@ public class PlayerManager {
 
             if (isAsync) {
                 Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                    collection.updateOne(Filters.eq("_id", uuid.toString()), updates, options);
+                    try {
+                        collection.updateOne(Filters.eq("_id", uuid.toString()), updates, options);
+                    } catch (Exception e) {
+                        plugin.getLogger().severe("[RPGCore] Lỗi lưu dữ liệu người chơi bất đồng bộ cho UUID: " + uuid);
+                        e.printStackTrace();
+                    }
                 });
             } else {
                 collection.updateOne(Filters.eq("_id", uuid.toString()), updates, options);
             }
         }
 
-        // [QUAN TRỌNG]: Tách lệnh xóa RAM ra khỏi quá trình lưu
+        // [QUAN TRỌNG]: Tách lệnh xóa RAM ra khỏi quá trình lưu (chỉ dọn RAM khi thực sự Quit/Shutdown)
         if (removeFromRAM) {
             activePlayers.remove(uuid);
+            ToxicityManager toxManager = getToxicityManager();
+            if (toxManager != null) {
+                toxManager.cleanupPlayer(uuid);
+            }
         }
     }
 

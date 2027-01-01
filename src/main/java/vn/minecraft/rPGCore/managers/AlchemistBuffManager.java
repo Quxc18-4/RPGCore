@@ -3,15 +3,17 @@ package vn.minecraft.rPGCore.managers;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class AlchemistBuffManager {
 
     private static class ActivePotionBuff {
-        double amount;
-        long expiryTime;
+        final double amount;
+        final long expiryTime;
 
         ActivePotionBuff(double amount, long expiryTime) {
             this.amount = amount;
@@ -19,37 +21,105 @@ public class AlchemistBuffManager {
         }
     }
 
-    // [ĐÃ SỬA] Đổi List thành Object đơn để GHI ĐÈ
-    private final Map<UUID, Map<String, ActivePotionBuff>> playerBuffs = new HashMap<>();
+    // ConcurrentHashMap an toàn đa luồng; dọn luôn entry UUID khi map con rỗng
+    private final Map<UUID, Map<String, ActivePotionBuff>> playerBuffs = new ConcurrentHashMap<>();
 
     public AlchemistBuffManager(JavaPlugin plugin) {
         new BukkitRunnable() {
             @Override
             public void run() {
                 long now = System.currentTimeMillis();
-                for (Map<String, ActivePotionBuff> types : playerBuffs.values()) {
-                    types.entrySet().removeIf(entry -> now > entry.getValue().expiryTime);
-                }
+                playerBuffs.entrySet().removeIf(playerEntry -> {
+                    Map<String, ActivePotionBuff> types = playerEntry.getValue();
+                    types.entrySet().removeIf(buffEntry -> now >= buffEntry.getValue().expiryTime);
+                    return types.isEmpty();
+                });
             }
         }.runTaskTimer(plugin, 20L, 20L);
     }
 
     public void applyBuff(UUID uuid, String statName, double amount, int durationMinutes) {
-        if (amount == 0 || durationMinutes <= 0) return;
+        if (durationMinutes <= 0) return;
+        applyBuffSeconds(uuid, statName, amount, durationMinutes * 60);
+    }
 
-        playerBuffs.putIfAbsent(uuid, new HashMap<>());
-        long expiry = System.currentTimeMillis() + (durationMinutes * 60000L);
+    public void applyBuffSeconds(UUID uuid, String statName, double amount, int durationSeconds) {
+        if (uuid == null || statName == null || statName.isEmpty()) return;
+        if (amount == 0 || Double.isNaN(amount) || Double.isInfinite(amount) || durationSeconds <= 0) return;
 
+        long expiry = System.currentTimeMillis() + (durationSeconds * 1000L);
+        Map<String, ActivePotionBuff> map = playerBuffs.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>());
         // [CƠ CHẾ GHI ĐÈ]: Thuốc mới sẽ ghi đè hoàn toàn thuốc cũ cùng loại
-        playerBuffs.get(uuid).put(statName, new ActivePotionBuff(amount, expiry));
+        map.put(statName, new ActivePotionBuff(amount, expiry));
     }
 
     public double getBonus(UUID uuid, String statName) {
-        if (!playerBuffs.containsKey(uuid)) return 0;
+        if (uuid == null || statName == null || statName.isEmpty()) return 0;
 
-        ActivePotionBuff buff = playerBuffs.get(uuid).get(statName);
-        if (buff == null || System.currentTimeMillis() > buff.expiryTime) return 0;
+        Map<String, ActivePotionBuff> types = playerBuffs.get(uuid);
+        if (types == null) return 0;
 
+        ActivePotionBuff buff = types.get(statName);
+        if (buff == null) return 0;
+
+        if (System.currentTimeMillis() >= buff.expiryTime) {
+            types.remove(statName);
+            if (types.isEmpty()) {
+                playerBuffs.remove(uuid, types);
+            }
+            return 0;
+        }
         return buff.amount;
+    }
+
+    public long getRemainingSeconds(UUID uuid, String statName) {
+        if (uuid == null || statName == null || statName.isEmpty()) return 0L;
+
+        Map<String, ActivePotionBuff> types = playerBuffs.get(uuid);
+        if (types == null) return 0L;
+
+        ActivePotionBuff buff = types.get(statName);
+        if (buff == null) return 0L;
+
+        long remainingMs = buff.expiryTime - System.currentTimeMillis();
+        if (remainingMs <= 0L) {
+            types.remove(statName);
+            if (types.isEmpty()) {
+                playerBuffs.remove(uuid, types);
+            }
+            return 0L;
+        }
+        return (remainingMs + 999L) / 1000L;
+    }
+
+    public Map<String, Double> getActiveBuffs(UUID uuid) {
+        if (uuid == null) return Collections.emptyMap();
+
+        Map<String, ActivePotionBuff> types = playerBuffs.get(uuid);
+        if (types == null || types.isEmpty()) return Collections.emptyMap();
+
+        long now = System.currentTimeMillis();
+        Map<String, Double> snapshot = new HashMap<>();
+        for (Map.Entry<String, ActivePotionBuff> entry : types.entrySet()) {
+            if (now < entry.getValue().expiryTime) {
+                snapshot.put(entry.getKey(), entry.getValue().amount);
+            }
+        }
+        return Collections.unmodifiableMap(snapshot);
+    }
+
+    public void clearBuff(UUID uuid, String statName) {
+        if (uuid == null || statName == null || statName.isEmpty()) return;
+        Map<String, ActivePotionBuff> types = playerBuffs.get(uuid);
+        if (types == null) return;
+        types.remove(statName);
+        if (types.isEmpty()) {
+            playerBuffs.remove(uuid, types);
+        }
+    }
+
+    public void clearPlayer(UUID uuid) {
+        if (uuid == null) return;
+        playerBuffs.remove(uuid);
     }
 }
