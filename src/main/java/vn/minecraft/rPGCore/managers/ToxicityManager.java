@@ -99,13 +99,6 @@ public class ToxicityManager {
     }
 
     /**
-     * Overload giữ tương thích ngược cho PotionListener_5 (trước khi Đợt 2 truyền cờ bình sứ).
-     */
-    public void addToxicity(UUID uuid, double amount) {
-        addToxicity(uuid, amount, false);
-    }
-
-    /**
      * Cộng điểm độc khi uống thuốc, áp dụng giảm độc độc quyền của ALCHEMIST (trần 65% tính cả bình sứ)
      * và kích hoạt phản ứng sốc tức thì nếu người chơi cố nốc thêm ở nấc 40 / 70 / 125+.
      */

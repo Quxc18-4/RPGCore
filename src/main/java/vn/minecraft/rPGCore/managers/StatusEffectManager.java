@@ -106,10 +106,10 @@ public class StatusEffectManager {
         reg(PotionEffectType.INVISIBILITY, EffectGroup.BUFF, null, false, "Tàng Hình");
         reg(PotionEffectType.NIGHT_VISION, EffectGroup.BUFF, null, false, "Nhìn Trong Đêm");
         reg(PotionEffectType.ABSORPTION, EffectGroup.BUFF, null, false, "Hấp Thụ");
-        reg(PotionEffectType.SATURATION, EffectGroup.BUFF, null, false, "No Đủ");
+        reg(PotionEffectType.SATURATION, EffectGroup.BUFF, null, false, "No Nê");
         reg(PotionEffectType.SLOW_FALLING, EffectGroup.BUFF, null, false, "Rơi Chậm");
-        reg(PotionEffectType.CONDUIT_POWER, EffectGroup.BUFF, null, false, "Sức Mạnh Thủy Cung");
-        reg(PotionEffectType.DOLPHINS_GRACE, EffectGroup.BUFF, null, false, "Uyển Chuyển");
+        reg(PotionEffectType.CONDUIT_POWER, EffectGroup.BUFF, null, false, "Phước Lành Biển Sâu");
+        reg(PotionEffectType.DOLPHINS_GRACE, EffectGroup.BUFF, null, false, "Lướt Sóng");
         reg(PotionEffectType.HERO_OF_THE_VILLAGE, EffectGroup.BUFF, null, false, "Anh Hùng Làng");
 
         // 2. Nhóm DEBUFF giữ nguyên Vanilla + Kháng hiệu ứng (3)
@@ -127,19 +127,19 @@ public class StatusEffectManager {
         // Đợt 2 — 4 buff + 2 DoT debuff
         reg(PotionEffectType.RESISTANCE, EffectGroup.RPG_OVERRIDE, CustomEffectType.RESISTANCE, false, "Đề Kháng");
         reg(PotionEffectType.STRENGTH, EffectGroup.RPG_OVERRIDE, CustomEffectType.STRENGTH, false, "Sức Mạnh");
-        reg(PotionEffectType.SPEED, EffectGroup.RPG_OVERRIDE, CustomEffectType.SPEED, false, "Tăng Tốc");
+        reg(PotionEffectType.SPEED, EffectGroup.RPG_OVERRIDE, CustomEffectType.SPEED, false, "Gia Tốc");
         reg(PotionEffectType.REGENERATION, EffectGroup.RPG_OVERRIDE, CustomEffectType.REGENERATION, false, "Hồi Phục");
         reg(PotionEffectType.POISON, EffectGroup.RPG_OVERRIDE, CustomEffectType.POISON, true, "Trúng Độc");
-        reg(PotionEffectType.WITHER, EffectGroup.RPG_OVERRIDE, CustomEffectType.WITHER, true, "Héo Úa");
+        reg(PotionEffectType.WITHER, EffectGroup.RPG_OVERRIDE, CustomEffectType.WITHER, true, "Mục Rữa");
         // Đợt 3 — 3 buff, 5 debuff & 2 instant
-        reg(PotionEffectType.HASTE, EffectGroup.RPG_OVERRIDE, CustomEffectType.HASTE, false, "Đào Nhanh");
+        reg(PotionEffectType.HASTE, EffectGroup.RPG_OVERRIDE, CustomEffectType.HASTE, false, "Khéo Tay");
         reg(PotionEffectType.LUCK, EffectGroup.RPG_OVERRIDE, CustomEffectType.LUCK, false, "May Mắn");
         reg(PotionEffectType.HEALTH_BOOST, EffectGroup.RPG_OVERRIDE, CustomEffectType.HEALTH_BOOST, false, "Tăng Sinh Lực");
-        reg(PotionEffectType.MINING_FATIGUE, EffectGroup.RPG_OVERRIDE, CustomEffectType.MINING_FATIGUE, true, "Mệt Mỏi");
+        reg(PotionEffectType.MINING_FATIGUE, EffectGroup.RPG_OVERRIDE, CustomEffectType.MINING_FATIGUE, true, "Kiệt Sức");
         reg(PotionEffectType.UNLUCK, EffectGroup.RPG_OVERRIDE, CustomEffectType.UNLUCK, true, "Xui Xẻo");
         reg(PotionEffectType.BLINDNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.BLINDNESS, true, "Mù Lòa");
         reg(PotionEffectType.DARKNESS, EffectGroup.RPG_OVERRIDE, CustomEffectType.DARKNESS, true, "Bóng Tối");
-        reg(PotionEffectType.NAUSEA, EffectGroup.RPG_OVERRIDE, CustomEffectType.NAUSEA, true, "Buồn Nôn");
+        reg(PotionEffectType.NAUSEA, EffectGroup.RPG_OVERRIDE, CustomEffectType.NAUSEA, true, "Choáng Váng");
         reg(PotionEffectType.INSTANT_HEALTH, EffectGroup.RPG_OVERRIDE, CustomEffectType.INSTANT_HEALTH, false, "Hồi Máu Tức Thì");
         reg(PotionEffectType.INSTANT_DAMAGE, EffectGroup.RPG_OVERRIDE, CustomEffectType.INSTANT_DAMAGE, false, "Sát Thương Tức Thì");
     }

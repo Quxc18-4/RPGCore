@@ -17,20 +17,20 @@ public final class EffectModels {
         // Đợt 2 — 4 buff & 2 DoT debuff
         RESISTANCE(PotionEffectType.RESISTANCE, "Đề Kháng", true, false),
         STRENGTH(PotionEffectType.STRENGTH, "Sức Mạnh", true, false),
-        SPEED(PotionEffectType.SPEED, "Tăng Tốc", true, false),
+        SPEED(PotionEffectType.SPEED, "Gia Tốc", true, false),
         REGENERATION(PotionEffectType.REGENERATION, "Hồi Phục", true, false),
         POISON(PotionEffectType.POISON, "Trúng Độc", false, false),
-        WITHER(PotionEffectType.WITHER, "Héo Úa", false, false),
+        WITHER(PotionEffectType.WITHER, "Mục Rữa", false, false),
 
         // Đợt 3 — 3 buff, 5 debuff & 2 instant
-        HASTE(PotionEffectType.HASTE, "Đào Nhanh", true, false),
+        HASTE(PotionEffectType.HASTE, "Khéo Tay", true, false),
         LUCK(PotionEffectType.LUCK, "May Mắn", true, false),
         HEALTH_BOOST(PotionEffectType.HEALTH_BOOST, "Tăng Sinh Lực", true, false),
-        MINING_FATIGUE(PotionEffectType.MINING_FATIGUE, "Mệt Mỏi", false, false),
+        MINING_FATIGUE(PotionEffectType.MINING_FATIGUE, "Kiệt Sức", false, false),
         UNLUCK(PotionEffectType.UNLUCK, "Xui Xẻo", false, false),
         BLINDNESS(PotionEffectType.BLINDNESS, "Mù Lòa", false, false),
         DARKNESS(PotionEffectType.DARKNESS, "Bóng Tối", false, false),
-        NAUSEA(PotionEffectType.NAUSEA, "Buồn Nôn", false, false),
+        NAUSEA(PotionEffectType.NAUSEA, "Choáng Váng", false, false),
         INSTANT_HEALTH(PotionEffectType.INSTANT_HEALTH, "Hồi Máu Tức Thì", true, true),
         INSTANT_DAMAGE(PotionEffectType.INSTANT_DAMAGE, "Sát Thương Tức Thì", false, true);
 
