@@ -597,6 +597,11 @@ public class BrewingManager implements Listener {
 
             PotionData basePreview = loadPotionFromDB(baseUuid);
             PotionData catPreview = loadPotionFromDB(catUuid);
+            if (isTwinCloneData(basePreview) || isTwinCloneData(catPreview)) {
+                inv.setItem(BUTTON_SLOT, createPane(Material.RED_STAINED_GLASS_PANE, "§c§l[ KHÔNG THỂ GỘP ]",
+                        "§cBình §5[Song Sinh — Bản Sao] §ckhông thể pha chế hoặc gộp tiếp."));
+                return;
+            }
             String err = engine.validateFusion(basePreview, catPreview);
             if (err != null) {
                 inv.setItem(BUTTON_SLOT, createPane(Material.RED_STAINED_GLASS_PANE, "§c§l[ KHÔNG THỂ GỘP ]", err));
@@ -641,6 +646,11 @@ public class BrewingManager implements Listener {
         if (isEnhancing) {
             String baseUuid = getPotionUuid(in.waterSlotItem);
             PotionData basePreview = baseUuid != null ? loadPotionFromDB(baseUuid) : null;
+            if (isTwinCloneData(basePreview)) {
+                inv.setItem(BUTTON_SLOT, createPane(Material.RED_STAINED_GLASS_PANE, "§c§l[ KHÔNG THỂ TÁI NẤU ]",
+                        "§cBình §5[Song Sinh — Bản Sao] §ckhông thể đưa lại vào vạc."));
+                return;
+            }
             if (basePreview != null && BrewingEngine.hasReachedMaxRebrew(basePreview)) {
                 inv.setItem(BUTTON_SLOT, createPane(Material.RED_STAINED_GLASS_PANE, "§c§l[ ĐÃ TINH CHIẾT ]",
                         "§cBình này đã §d[Tinh Chiết]§c!",
@@ -832,6 +842,12 @@ public class BrewingManager implements Listener {
                         player.updateInventory();
                         return;
                     }
+                    if (isTwinCloneItem(cursor)) {
+                        event.setCancelled(true);
+                        player.sendMessage("§c§l[!] §cBình thuốc §5[Song Sinh — Bản Sao] §ckhông thể đưa lại vào vạc để pha chế tiếp!");
+                        player.updateInventory();
+                        return;
+                    }
                 }
             } else if (isHerbSlot(slot)) {
                 if (cursorIsPotion) {
@@ -845,6 +861,12 @@ public class BrewingManager implements Listener {
                     if (isRuined == 1) {
                         event.setCancelled(true);
                         player.sendMessage("§c§l[!] §cKhông thể gộp Dược Phẩm Phế Thải!");
+                        player.updateInventory();
+                        return;
+                    }
+                    if (isTwinCloneItem(cursor)) {
+                        event.setCancelled(true);
+                        player.sendMessage("§c§l[!] §cBình thuốc §5[Song Sinh — Bản Sao] §ckhông thể dùng để gộp dược lực!");
                         player.updateInventory();
                         return;
                     }
@@ -977,6 +999,11 @@ public class BrewingManager implements Listener {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
                 return;
             }
+            if (isTwinCloneData(preview)) {
+                player.sendMessage("§c§l[!] §cBình thuốc §5[Song Sinh — Bản Sao] §ckhông thể đưa lại vào vạc để pha chế tiếp!");
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+                return;
+            }
             if (BrewingEngine.hasReachedMaxRebrew(preview)) {
                 player.sendMessage("§c§l[!] §cBình thuốc này đã §d[Tinh Chiết]§c! Hãy gộp 2 bình thuốc đã điều chế để cộng dồn điểm.");
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
@@ -1102,6 +1129,11 @@ public class BrewingManager implements Listener {
 
         PotionData basePreview = loadPotionFromDB(baseUuid);
         PotionData catPreview = loadPotionFromDB(catUuid);
+        if (isTwinCloneData(basePreview) || isTwinCloneData(catPreview)) {
+            player.sendMessage("§c§l[!] §cBình thuốc §5[Song Sinh — Bản Sao] §ckhông thể dùng để gộp dược lực!");
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+            return;
+        }
         String err = engine.validateFusion(basePreview, catPreview);
         if (err != null) {
             player.sendMessage(err);
@@ -1647,5 +1679,22 @@ public class BrewingManager implements Listener {
                 inv.setItem(slot, null);
             }
         }
+    }
+    private boolean isTwinCloneItem(ItemStack item) {
+        if (!isCustomPotionItem(item)) return false;
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return false;
+        if (meta.getPersistentDataContainer().getOrDefault(POTION_NO_RETURN_KEY, PersistentDataType.INTEGER, 0) == 1) {
+            return true;
+        }
+        return meta.hasLore() && meta.getLore() != null
+                && meta.getLore().stream().anyMatch(l -> l != null && l.toLowerCase(Locale.ROOT).contains("bản sao"));
+    }
+
+    private boolean isTwinCloneData(PotionData data) {
+        if (data == null) return false;
+        if (data.noBottleReturn) return true;
+        return data.flavorTags != null && data.flavorTags.stream()
+                .anyMatch(t -> t != null && t.toLowerCase(Locale.ROOT).contains("bản sao"));
     }
 }
